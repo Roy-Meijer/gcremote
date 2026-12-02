@@ -33,6 +33,7 @@ typedef struct {
 	dirlist dl;               /* directory listing, taken on the first query */
 	int dl_loaded, dl_pos;
 	char pattern[128];
+	time_t mtime;
 } smb_open;
 
 static struct smb2_server smb_srv;
@@ -105,6 +106,7 @@ static int smb_path(const char *name, char *out)
 	return 0;
 }
 
+static void smb_dc_forget(void);
 static smb_open *smb_last;               /* the file id 0xFF.. in a compound request means this one */
 
 static smb_open *smb_handle(struct smb2_context *smb2, const smb2_file_id id)
@@ -152,6 +154,7 @@ static void smb_release(smb_open *h)
 	int r = smb_io_close(h);
 	if (r > 0 && devices[h->vf.dev].kind == DEV_MEMCARD) say("SMB: %s not imported: %s\n", h->path, refusal_text(r));
 	if (h->delete_on_close) {
+		smb_dc_forget();
 		int d = v_delete(h->path);
 		say("SMB delete %s -> %d\n", h->path, d);
 	}
@@ -177,6 +180,33 @@ static u32 smb_attrs(const char *name, int isdir)
 	b = b ? b + 1 : name;
 	int hidden = b[0] == '.' && strcmp(b, ".") && strcmp(b, "..");
 	return (isdir ? SMB2_FILE_ATTRIBUTE_DIRECTORY : SMB2_FILE_ATTRIBUTE_ARCHIVE) | (hidden ? SMB2_FILE_ATTRIBUTE_HIDDEN : 0);
+}
+
+/* A file's date, from its folder's listing (the FlippyDrive has no stat). The last listing is
+ * kept two seconds: Explorer asks for many files of one folder in a row. */
+static struct { char dir[PATH_MAX_LEN]; dirlist dl; u32 when; } smb_dc;
+
+static void smb_dc_forget(void) { smb_dc.when = 0; smb_dc.dir[0] = 0; }
+
+static time_t smb_mtime(const char *path)
+{
+	char dir[PATH_MAX_LEN];
+	snprintf(dir, sizeof(dir), "%s", path);
+	char *sl = strrchr(dir, '/');
+	if (!sl || sl == dir) return smb_day(2026, 1, 1);          /* the share root and the cards themselves */
+	*sl = 0;
+	const char *name = sl + 1;
+	if (strcmp(smb_dc.dir, dir) || !smb_dc.when || now_ms() - smb_dc.when > 2000) {
+		free(smb_dc.dl.e);
+		memset(&smb_dc.dl, 0, sizeof(smb_dc.dl));
+		smb_dc_forget();
+		if (v_listdir(dir, &smb_dc.dl)) return time(NULL);
+		snprintf(smb_dc.dir, sizeof(smb_dc.dir), "%s", dir);
+		smb_dc.when = now_ms() ? now_ms() : 1;
+	}
+	for (int i = 0; i < smb_dc.dl.n; i++)
+		if (!strcasecmp(smb_dc.dl.e[i].name, name)) return smb_day(smb_dc.dl.e[i].year, smb_dc.dl.e[i].mon, smb_dc.dl.e[i].day);
+	return time(NULL);
 }
 
 /* ---------- session ---------- */
@@ -261,8 +291,10 @@ static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct
 		action = disp == SMB2_FILE_SUPERSEDE ? SMB_SUPERSEDED : SMB_OVERWRITTEN;
 	}
 	if (opts & SMB2_FILE_DELETE_ON_CLOSE) h->delete_on_close = 1;
+	if (action != SMB_OPENED) smb_dc_forget();
+	h->mtime = action == SMB_OPENED ? smb_mtime(path) : time(NULL);
 
-	u64 now = smb2_timeval_to_win(&(struct smb2_timeval){ time(NULL), 0 });
+	u64 now = smb2_timeval_to_win(&(struct smb2_timeval){ h->mtime, 0 });
 	rep->oplock_level = 0;
 	rep->create_action = action;
 	rep->creation_time = rep->last_access_time = rep->last_write_time = rep->change_time = now;
@@ -326,6 +358,8 @@ static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct 
 	free(buf);
 	if (r) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
 	if (req->offset + req->length > h->size) h->size = req->offset + req->length;
+	h->mtime = time(NULL);
+	smb_dc_forget();
 	rep->count = req->length;
 	return 0;
 }
@@ -448,7 +482,7 @@ static int smb_query_info(struct smb2_server *srv, struct smb2_context *smb2, st
 {
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_QUERY_INFO, SMB2_STATUS_FILE_CLOSED);
-	struct smb2_timeval now = { time(NULL), 0 };
+	struct smb2_timeval now = { h->mtime, 0 };
 	u64 eof = h->isdir ? 0 : h->size, alloc = (eof + 4095) & ~4095ULL;
 	u32 attrs = smb_attrs(h->path, h->isdir);
 	void *b = NULL;
@@ -614,6 +648,7 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 			int d = v_delete(to);
 			if (d) return smb_fail(smb2, SMB2_SET_INFO, smb_status(d));
 		}
+		smb_dc_forget();
 		int r = do_rename(&smb_sess, h->path, to);
 		say("SMB rename %s -> %s: %d\n", h->path, to, r);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));

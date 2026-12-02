@@ -113,6 +113,12 @@ if m.returncode == 0:
     try:
         src = os.path.join(W, "big.bin")
         sh = lambda c: subprocess.run(c, shell=True, capture_output=True, timeout=120)
+        open(os.path.join(SDA, "dated.bin"), "w").write("x")
+        os.utime(os.path.join(SDA, "dated.bin"), (1600000000, 1600000000))
+        m1 = os.stat(os.path.join(MNT, "sda", "dated.bin")).st_mtime; time.sleep(11)
+        m2 = os.stat(os.path.join(MNT, "sda", "dated.bin")).st_mtime
+        check("mount: a file keeps its own date (caches like rclone rely on it)", m1 == m2 and time.gmtime(m1).tm_year == 2020, (m1, m2))
+        os.remove(os.path.join(SDA, "dated.bin"))
         sh("cp %s %s/sda/k.bin" % (src, MNT))
         check("mount: copy in", open(os.path.join(SDA, "k.bin"), "rb").read() == data)
         sh("printf tail >> %s/sda/k.bin" % MNT)
