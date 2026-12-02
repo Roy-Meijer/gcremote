@@ -28,7 +28,7 @@ def draw(w, h):
     big = ImageFont.truetype(BOLD, size)
     small = ImageFont.truetype(BOLD, max(7, int(7 * s)))
     d.text((x, int(3 * s)), NAME, font=big, fill=(255, 255, 255))
-    d.text((x + 1, int(20 * s)), "FTP SSH SFTP", font=small, fill=(200, 195, 245))
+    d.text((x + 1, int(20 * s)), "SMB FTP SSH", font=small, fill=(200, 195, 245))
     return img
 
 

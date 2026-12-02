@@ -1,12 +1,14 @@
 # gcremote
 
 Network access to a GameCube's SD cards and memory cards, over the Broadband Adapter.
-Start it on the console, then use any FTP, SFTP or SSH client on your PC.
+Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, SFTP or SSH client.
 
 ![gcremote](package/hero.png)
 
 ## What it does
 
+- **SMB** (Windows file sharing): open `\\gamecube\gc` in Explorer or map it as a network drive.
+  Any user name; the password is `gamecube` until you set your own with `passwd`.
 - **FTP** (port 21, any user name and password), **SFTP** and **SSH** (port 22), **telnet** (port 23)
 - Every card shows up as a folder:
 
@@ -45,7 +47,7 @@ Press START on the controller to leave.
 Settings live in `.gcremote/` on the card gcremote was started from (hidden folder):
 
 - `config.txt`: `name=` (network name), `timezone=` (set with `date zone`)
-- `ssh_password`: SSH has no password until you set one with `passwd`; `passwd` with an empty entry removes it
+- `ssh_password`: set with `passwd`, removed with an empty `passwd`. Without it SSH needs no password and SMB uses `gamecube`
 - `ssh_host_ed25519_key.der`: the SSH host key, made on first start
 - `backups/`: memory card save backups
 
@@ -60,7 +62,7 @@ make
 ```
 
 `tests/run.sh <temp dir>` builds a Linux version with emulated cards and runs the protocol tests
-(needs gcc, python3, the OpenSSH client and sshpass).
+(needs gcc, python3, the OpenSSH client, sshpass and smbclient).
 `tools/deploy.py` installs a new build on a running console over FTP and only replaces the
 working copy once the new build answers.
 
@@ -69,5 +71,6 @@ working copy once the new build answers.
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
 Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file API, SideStep DOL loader, GPL-2.0-or-later),
-[wolfSSL](https://github.com/wolfSSL/wolfssl) and [wolfSSH](https://github.com/wolfSSL/wolfssh) (GPL-3.0).
+[wolfSSL](https://github.com/wolfSSL/wolfssl) and [wolfSSH](https://github.com/wolfSSL/wolfssh) (GPL-3.0),
+[libsmb2](https://github.com/sahlberg/libsmb2) (LGPL-2.1).
 Game Boy Player register layout from [Dolphin](https://github.com/dolphin-emu/dolphin).
