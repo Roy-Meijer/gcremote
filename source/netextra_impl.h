@@ -214,28 +214,27 @@ static void nb_encode(const char *name, u8 suffix, u8 out[32])
 	for (int i = 0; i < 16; i++) { out[2 * i] = 'A' + ((u8)n[i] >> 4); out[2 * i + 1] = 'A' + ((u8)n[i] & 15); }
 }
 
-static void *nbns_thread(void *arg)
+/* answers one name query if one comes within a second (background thread, main.c) */
+static void nbns_poll(s32 s)
 {
-	s32 s = udp_open(NBNS_PORT);
-	if (s < 0) { say("Name service: port 137 not available\n"); return NULL; }
 	u8 q[600], r[128];
-	for (;;) {
+	{
 		fd_set rf;
 		FD_ZERO(&rf);
 		FD_SET(s, &rf);
 		struct timeval tv = { 1, 0 };
-		if (net_select(s + 1, &rf, NULL, NULL, &tv) <= 0) { if (quitting) break; continue; }
+		if (net_select(s + 1, &rf, NULL, NULL, &tv) <= 0) return;
 		struct sockaddr_in from;
 		socklen_t fl = sizeof(from);
 		int n = net_recvfrom(s, q, sizeof(q), 0, (struct sockaddr *)&from, &fl);
 		gcremote_entropy_add((u32)gettime() ^ from.sin_addr.s_addr);
 		/* a name query: opcode 0, one question, 32-byte encoded name, type NB (0x20), class IN */
-		if (n < 12 + 34 + 4 || (q[2] & 0xF8) != 0 || q[5] != 1 || q[12] != 32) continue;
-		if (q[12 + 34] != 0 || q[12 + 35] != 0x20) continue;            /* only NB queries (not node status) */
+		if (n < 12 + 34 + 4 || (q[2] & 0xF8) != 0 || q[5] != 1 || q[12] != 32) return;
+		if (q[12 + 34] != 0 || q[12 + 35] != 0x20) return;              /* only NB queries (not node status) */
 		u8 want0[32], want20[32];
 		nb_encode(host_name, 0x00, want0);
 		nb_encode(host_name, 0x20, want20);
-		if (memcmp(q + 13, want0, 32) && memcmp(q + 13, want20, 32)) continue;
+		if (memcmp(q + 13, want0, 32) && memcmp(q + 13, want20, 32)) return;
 		/* positive answer: id, flags 0x8500, 0 questions, 1 answer: name, NB, IN, TTL 300, 6 bytes: flags + our address */
 		int k = 0;
 		r[k++] = q[0]; r[k++] = q[1]; r[k++] = 0x85; r[k++] = 0x00;
@@ -248,26 +247,11 @@ static void *nbns_thread(void *arg)
 		memcpy(r + k, &me, 4); k += 4;
 		net_sendto(s, r, k, 0, (struct sockaddr *)&from, fl);
 	}
-	net_close(s);
-	return NULL;
-}
-
-/* sets the clock at start (tries again after 30 s if offline), then every 6 hours */
-static void *clock_thread(void *arg)
-{
-	while (!quitting) {
-		int ok = !clock_sync();
-		for (int i = 0; i < (ok ? 6 * 3600 : 30) && !quitting; i++) usleep(1000 * 1000);
-	}
-	return NULL;
 }
 
 static void netextra_start(const char *gateway)
 {
 	dns_server = inet_addr(cfg.dns[0] ? cfg.dns : gateway);
-	lwp_t th;
-	if (cfg.netbios) start_thread(&th, nbns_thread, NULL, 32 * 1024, "the name service");
-	if (cfg.clock_sync) start_thread(&th, clock_thread, NULL, 32 * 1024, "the clock");
 	if (cfg.netbios) say("Name: %s (Windows: \\\\%s)\n", host_name, host_name);
 }
 
