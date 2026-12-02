@@ -109,7 +109,7 @@ for name, data in bad.items():
         a.sendcmd("SITE RUN /sda/" + name)
         check("run: %s refused" % name, False, "was accepted")
     except ftplib.error_perm as e:
-        check("run: %s refused" % name, "Cannot start it" in str(e) or "Not a DOL" in str(e), str(e))
+        check("run: %s refused" % name, "cannot start it" in str(e).lower() or "not a dol" in str(e).lower(), str(e))
 check("run: still serving after refusals", a.voidcmd("NOOP").startswith("200"))
 r = a.sendcmd("SITE RUN /flippy/Apps/good.dol")
 check("run: accepted", r.startswith("200 Starting /flippy/Apps/good.dol (%d bytes)" % len(good)), r)

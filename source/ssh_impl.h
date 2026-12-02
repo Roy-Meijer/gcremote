@@ -1,6 +1,6 @@
 /*
  * ssh_impl.h - SSH and SFTP server (wolfSSH), included into main.c after shell_impl.h.
- * The ed25519 host key and optional password are kept in /<card>/.gcremote/.
+ * The ed25519 host key is kept in /<card>/.gcremote/, the password in config.ini.
  */
 #include <wolfssh/ssh.h>
 #include <wolfssh/internal.h>
@@ -16,105 +16,6 @@ void gcremote_entropy_add(u32 v);
 
 static session sshs[MAX_SSH];
 static WOLFSSH_CTX *ssh_ctx;
-static char conf_card[16];               /* card that holds /.gcremote/ */
-
-/* ---------- small file helpers (main thread at start, or a shell session) ---------- */
-
-static flippyfileinfo conf_fi ATTRIBUTE_ALIGN(32);
-static u8 conf_buf[4096] ATTRIBUTE_ALIGN(32);
-
-/* Older builds kept everything in /<card>/gcremote; it becomes /<card>/.gcremote (same SSH key).
- * If the rename fails, the old folder stays in use. */
-static void conf_migrate(void)
-{
-	char olddir[64], newdir[64], r1[PATH_MAX_LEN], r2[PATH_MAX_LEN];
-	snprintf(olddir, sizeof(olddir), "/%s/gcremote", conf_card);
-	snprintf(newdir, sizeof(newdir), "/%s/.gcremote", conf_card);
-	ST_LOCK();
-	if (x_isdir(olddir) && !x_exists(newdir)) {
-		int dev = split_path(olddir, r1);
-		split_path(newdir, r2);
-		int r;
-		if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
-		else {
-			char f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
-			fat_path(dev, r1, f1, sizeof(f1));
-			fat_path(dev, r2, f2, sizeof(f2));
-			r = rename(f1, f2) == 0 ? 0 : 100 + errno;
-		}
-		if (r || !x_isdir(newdir)) { conf_dir = "gcremote"; say("Settings: could not rename %s (%d), using it as it is\n", olddir, r); }
-		else say("Settings: moved %s to %s\n", olddir, newdir);
-	}
-	if (x_isdir(newdir)) hide_dir(newdir);
-	ST_UNLOCK();
-}
-
-/* A card without settings takes a copy of another card's, so the SSH key stays the same */
-static void conf_adopt(void)
-{
-	char mine[64], src[64], from[PATH_MAX_LEN], to[PATH_MAX_LEN];
-	snprintf(mine, sizeof(mine), "/%s/%s", conf_card, conf_dir);
-	ST_LOCK();
-	for (int i = 0; i < NDEV && !x_isdir(mine); i++) {
-		if (!devices[i].mounted || devices[i].kind == DEV_MEMCARD || !strcmp(devices[i].name, conf_card)) continue;
-		for (int k = 0; k < 2; k++) {
-			snprintf(src, sizeof(src), "/%s/%s", devices[i].name, k ? "gcremote" : ".gcremote");
-			dirlist dl = { 0 };
-			if (!x_isdir(src) || x_listdir(src, &dl) || x_mkdir(mine)) { free(dl.e); continue; }
-			hide_dir(mine);
-			for (int j = 0; j < dl.n; j++) {
-				vfile vf;
-				if (dl.e[j].isdir || dl.e[j].size > sizeof(conf_buf)) continue;
-				snprintf(from, sizeof(from), "%s/%s", src, dl.e[j].name);
-				snprintf(to, sizeof(to), "%s/%s", mine, dl.e[j].name);
-				u32 n = (u32)dl.e[j].size;
-				if (x_open(from, &vf, &conf_fi, 0, 0)) continue;
-				int r = n ? x_read(&vf, conf_buf, n, 0) : 0;
-				x_close(&vf);
-				if (r || x_open(to, &vf, &conf_fi, 1, 0)) continue;
-				if ((n && x_write(&vf, conf_buf, n, 0)) | x_close(&vf)) x_delete(to);
-			}
-			free(dl.e);
-			say("Settings: copied from %s to %s\n", src, mine);
-			break;
-		}
-	}
-	ST_UNLOCK();
-}
-
-static int conf_path(const char *name, char *out, int len)
-{
-	return snprintf(out, len, "/%s/%s/%s", conf_card, conf_dir, name) < len ? 0 : -1;
-}
-
-static int conf_read(const char *name, u8 *out, int max)
-{
-	char path[PATH_MAX_LEN];
-	vfile vf;
-	if (!conf_card[0] || conf_path(name, path, sizeof(path))) return -1;
-	if (v_open(path, &vf, &conf_fi, 0, 0)) return -1;
-	int n = vf.size < (u64)max ? (int)vf.size : max;
-	int r = n > 0 ? v_read(&vf, conf_buf, n, 0) : 0;
-	v_close(&vf);
-	if (r) return -1;
-	memcpy(out, conf_buf, n);
-	return n;
-}
-
-static int conf_write(const char *name, const u8 *data, int n)
-{
-	char path[PATH_MAX_LEN], dir[PATH_MAX_LEN];
-	vfile vf;
-	if (!conf_card[0] || conf_path(name, path, sizeof(path)) || n > (int)sizeof(conf_buf)) return -1;
-	snprintf(dir, sizeof(dir), "/%s/%s", conf_card, conf_dir);
-	if (!v_isdir(dir) && v_mkdir(dir)) return -1;
-	if (v_open(path, &vf, &conf_fi, 1, 0)) return -1;
-	memcpy(conf_buf, data, n);
-	int r = n ? v_write(&vf, conf_buf, n, 0) : 0;
-	if (v_close(&vf)) r = -1;
-	return r ? -1 : 0;
-}
-
 /* ---------- keys and password ---------- */
 
 static void b64(const u8 *in, int n, char *out)
@@ -146,37 +47,11 @@ static void make_fingerprint(const u8 pub[32])
 	snprintf(ssh_fingerprint, sizeof(ssh_fingerprint), "SHA256:%s", enc);
 }
 
-/* "" removes the password: SSH is open again */
-static int set_password(const char *pw)
-{
-	if (!*pw) {
-		char path[PATH_MAX_LEN];
-		if (conf_card[0] && !conf_path("ssh_password", path, sizeof(path)) && v_exists(path) && v_delete(path)) return -1;
-		ssh_password[0] = 0;
-		return 0;
-	}
-	if (strlen(pw) < 4 || strlen(pw) >= sizeof(ssh_password)) return -1;
-	if (conf_write("ssh_password", (const u8 *)pw, strlen(pw))) return -1;
-	snprintf(ssh_password, sizeof(ssh_password), "%s", pw);
-	return 0;
-}
-
 static int ssh_load_keys(void)
 {
-	int home = home_dev();
-	if (home < 0) { conf_card[0] = 0; say("SSH: no card to keep its key on\n"); return -1; }
-	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].name);
-	conf_migrate();
-	conf_adopt();
-
+	if (!conf_card[0]) { say("SSH: no card to keep its key on\n"); return -1; }
 	WC_RNG rng;
 	if (wc_InitRng(&rng)) { say("SSH: random generator failed\n"); return -1; }
-
-	u8 pw[64];
-	int n = conf_read("ssh_password", pw, sizeof(pw) - 1);
-	while (n > 0 && (pw[n - 1] == '\n' || pw[n - 1] == '\r' || pw[n - 1] == ' ')) n--;
-	if (n >= 4) { pw[n] = 0; snprintf(ssh_password, sizeof(ssh_password), "%s", (char *)pw); }
-	else ssh_password[0] = 0;                     /* no password: open, until passwd sets one */
 
 	ed25519_key key;
 	u8 der[256];
@@ -474,7 +349,7 @@ static void cmd_passwd(term *t)
 	int n = 0;
 	for (int round = 0; round < 2; round++) {
 		char *dst = round ? b : a;
-		term_puts(t, round ? "Again: " : "New SSH password (4 or more characters, or just Enter for none): ");
+		term_puts(t, round ? "Again: " : "New password (4 or more characters, or just Enter for none): ");
 		n = 0;
 		for (;;) {
 			int k = term_key(t);
@@ -488,6 +363,6 @@ static void cmd_passwd(term *t)
 	}
 	if (strcmp(a, b)) { term_err(t, "%s", "They differ, nothing changed.\n"); return; }
 	if (set_password(a)) term_err(t, "%s", "Not changed: use 4 to 62 characters (and a card must be in).\n");
-	else if (!a[0]) { term_puts(t, "SSH password removed: logging in needs no password now.\n"); say("SSH password removed\n"); }
-	else { term_puts(t, "SSH password set. It is also on the TV.\n"); say("SSH password set\n"); }
+	else if (!a[0]) { term_puts(t, "Password removed: FTP, telnet and SSH need none now, SMB uses \"" SMB_DEFAULT_PW "\".\n"); say("Password removed\n"); }
+	else { term_puts(t, "Password set for FTP, telnet, SSH, SFTP and SMB. It is also on the TV.\n"); say("Password set\n"); }
 }

@@ -36,6 +36,7 @@ kill $NTP 2>/dev/null
 kill -TERM $SRV 2>/dev/null
 for i in $(seq 50); do kill -0 $SRV 2>/dev/null || break; sleep 0.1; done
 kill -KILL $SRV 2>/dev/null && echo "SERVER DID NOT EXIT ON START BUTTON"
+FTP_PORT=$PORT python3 "$HERE/test_config.py" "$HERE/gcremote_host" "$PARENT" "$HERE/../gcremote.dol" || RC=1
 echo "--- server log: problems"
 grep -n -E "MISUSE|ERROR|runtime error|Sanitizer|SUMMARY|leak|WARNING: Thread|data race|SHIM sockets" "$RUN/server.log" | head -40
 echo "--- server log: last lines"

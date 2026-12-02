@@ -372,6 +372,7 @@ static int mc_write_gci(int chn, const u8 *h, u32 n, const char *nm)
 /* a copy of the save in the backups folder; 0 when it is safely there */
 static int mc_backup(int dev, const char *nm, const vfile *cur)
 {
+	if (!cfg.mc_backup) return 0;                   /* switched off in config.ini */
 	return backup_save(mc_chan(dev) ? "mcb" : "mca", nm, cur->mem, (u32)cur->size);
 }
 
@@ -395,6 +396,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 		if (!r) say("Memory card %c: imported %s\n", chn ? 'B' : 'A', nm);
 		return r;
 	}
+	if (!cfg.mc_replace) return FLIPPY_RESULT_EXIST;
 	/* replacing a save: keep a copy first, and put the old one back if the new one fails */
 	vfile old = { 0 };
 	int r = mc_open_read(dev, nm, &old);
@@ -406,7 +408,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	if (r) {
 		int r2 = mc_write_gci(chn, old.mem, (u32)old.size, nm);
 		say("Memory card %c: replacing %s failed, old save %s\n", chn ? 'B' : 'A', nm, r2 ? "NOT put back (it is in the backups folder)" : "put back");
-	} else say("Memory card %c: replaced %s (old one in the backups folder)\n", chn ? 'B' : 'A', nm);
+	} else say("Memory card %c: replaced %s%s\n", chn ? 'B' : 'A', nm, cfg.mc_backup ? " (old one in the backups folder)" : "");
 	free(old.mem);
 	return r;
 }

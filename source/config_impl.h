@@ -1,0 +1,357 @@
+/*
+ * config_impl.h - settings: /<card>/.gcremote/config.ini on the card gcremote was started from,
+ * included into main.c after memcard_impl.h. Missing keys keep their defaults.
+ */
+
+#define CONF_MAX 4096
+#define SMB_DEFAULT_PW "gamecube"
+
+static char conf_card[16];               /* card that holds .gcremote/ */
+static flippyfileinfo conf_fi ATTRIBUTE_ALIGN(32);
+static u8 conf_buf[CONF_MAX] ATTRIBUTE_ALIGN(32);
+
+static const char conf_default[] =
+	"; gcremote settings. Lines starting with ; are comments. Changes take effect after a restart\n"
+	"; (the restart command, or the settings menu on the TV: press Y).\n"
+	"\n"
+	"[network]\n"
+	"; name on the network: \\\\gamecube in Windows\n"
+	"name = gamecube\n"
+	"; dhcp = off uses the address below\n"
+	"dhcp = on\n"
+	"address = \n"
+	"netmask = 255.255.255.0\n"
+	"gateway = \n"
+	"; empty: the gateway\n"
+	"dns = \n"
+	"\n"
+	"[security]\n"
+	"; one password for FTP, telnet, SSH, SFTP and SMB. Empty: FTP, telnet and SSH need none,\n"
+	"; SMB uses \"gamecube\" (Windows needs one). Also set with the passwd command.\n"
+	"password = \n"
+	"\n"
+	"[ftp]\n"
+	"enabled = on\n"
+	"\n"
+	"[telnet]\n"
+	"enabled = on\n"
+	"\n"
+	"[ssh]\n"
+	"; SSH and SFTP\n"
+	"enabled = on\n"
+	"\n"
+	"[smb]\n"
+	"; Windows file sharing\n"
+	"enabled = on\n"
+	"; guests (no password) are let in while no password is set\n"
+	"guest = on\n"
+	"\n"
+	"[netbios]\n"
+	"; answers to the name above, so \\\\gamecube works in Windows\n"
+	"enabled = on\n"
+	"\n"
+	"[clock]\n"
+	"; minutes from UTC, \"eu\" for European summer time\n"
+	"timezone = +60 eu\n"
+	"; set the clock from the internet\n"
+	"sync = on\n"
+	"\n"
+	"[memcard]\n"
+	"; keep a copy in .gcremote/backups before a save is deleted or replaced\n"
+	"backup = on\n"
+	"; an upload may replace a save that is already on the card\n"
+	"replace = on\n";
+
+/* ---------- files in .gcremote ---------- */
+
+static int conf_path(const char *name, char *out, int len)
+{
+	return snprintf(out, len, "/%s/%s/%s", conf_card, conf_dir, name) < len ? 0 : -1;
+}
+
+static int conf_read(const char *name, u8 *out, int max)
+{
+	char path[PATH_MAX_LEN];
+	vfile vf;
+	if (!conf_card[0] || conf_path(name, path, sizeof(path))) return -1;
+	if (v_open(path, &vf, &conf_fi, 0, 0)) return -1;
+	int n = vf.size < (u64)max ? (int)vf.size : max;
+	int r = n > 0 ? v_read(&vf, conf_buf, n, 0) : 0;
+	v_close(&vf);
+	if (r) return -1;
+	memcpy(out, conf_buf, n);
+	return n;
+}
+
+static int conf_write(const char *name, const u8 *data, int n)
+{
+	char path[PATH_MAX_LEN], dir[PATH_MAX_LEN];
+	vfile vf;
+	if (!conf_card[0] || conf_path(name, path, sizeof(path)) || n > (int)sizeof(conf_buf)) return -1;
+	snprintf(dir, sizeof(dir), "/%s/%s", conf_card, conf_dir);
+	if (!v_isdir(dir) && v_mkdir(dir)) return -1;
+	if (v_open(path, &vf, &conf_fi, 1, 0)) return -1;
+	memcpy(conf_buf, data, n);
+	int r = n ? v_write(&vf, conf_buf, n, 0) : 0;
+	if (v_close(&vf)) r = -1;
+	return r ? -1 : 0;
+}
+
+static void conf_remove(const char *name)
+{
+	char path[PATH_MAX_LEN];
+	if (conf_card[0] && !conf_path(name, path, sizeof(path)) && v_exists(path)) v_delete(path);
+}
+
+/* Older builds kept everything in /<card>/gcremote; it becomes /<card>/.gcremote (same SSH key).
+ * If the rename fails, the old folder stays in use. */
+static void conf_migrate(void)
+{
+	char olddir[64], newdir[64], r1[PATH_MAX_LEN], r2[PATH_MAX_LEN];
+	snprintf(olddir, sizeof(olddir), "/%s/gcremote", conf_card);
+	snprintf(newdir, sizeof(newdir), "/%s/.gcremote", conf_card);
+	ST_LOCK();
+	if (x_isdir(olddir) && !x_exists(newdir)) {
+		int dev = split_path(olddir, r1);
+		split_path(newdir, r2);
+		int r;
+		if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
+		else {
+			char f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
+			fat_path(dev, r1, f1, sizeof(f1));
+			fat_path(dev, r2, f2, sizeof(f2));
+			r = rename(f1, f2) == 0 ? 0 : 100 + errno;
+		}
+		if (r || !x_isdir(newdir)) { conf_dir = "gcremote"; say("Settings: could not rename %s (%d), using it as it is\n", olddir, r); }
+		else say("Settings: moved %s to %s\n", olddir, newdir);
+	}
+	if (x_isdir(newdir)) hide_dir(newdir);
+	ST_UNLOCK();
+}
+
+/* A card without settings takes a copy of another card's, so the SSH key stays the same */
+static void conf_adopt(void)
+{
+	char mine[64], src[64], from[PATH_MAX_LEN], to[PATH_MAX_LEN];
+	snprintf(mine, sizeof(mine), "/%s/%s", conf_card, conf_dir);
+	ST_LOCK();
+	for (int i = 0; i < NDEV && !x_isdir(mine); i++) {
+		if (!devices[i].mounted || devices[i].kind == DEV_MEMCARD || !strcmp(devices[i].name, conf_card)) continue;
+		for (int k = 0; k < 2; k++) {
+			snprintf(src, sizeof(src), "/%s/%s", devices[i].name, k ? "gcremote" : ".gcremote");
+			dirlist dl = { 0 };
+			if (!x_isdir(src) || x_listdir(src, &dl) || x_mkdir(mine)) { free(dl.e); continue; }
+			hide_dir(mine);
+			for (int j = 0; j < dl.n; j++) {
+				vfile vf;
+				if (dl.e[j].isdir || dl.e[j].size > sizeof(conf_buf)) continue;
+				snprintf(from, sizeof(from), "%s/%s", src, dl.e[j].name);
+				snprintf(to, sizeof(to), "%s/%s", mine, dl.e[j].name);
+				u32 n = (u32)dl.e[j].size;
+				if (x_open(from, &vf, &conf_fi, 0, 0)) continue;
+				int r = n ? x_read(&vf, conf_buf, n, 0) : 0;
+				x_close(&vf);
+				if (r || x_open(to, &vf, &conf_fi, 1, 0)) continue;
+				if ((n && x_write(&vf, conf_buf, n, 0)) | x_close(&vf)) x_delete(to);
+			}
+			free(dl.e);
+			say("Settings: copied from %s to %s\n", src, mine);
+			break;
+		}
+	}
+	ST_UNLOCK();
+}
+
+/* ---------- ini text ---------- */
+
+static char *ini_trim(char *s)
+{
+	while (*s == ' ' || *s == '\t') s++;
+	char *e = s + strlen(s);
+	while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) *--e = 0;
+	return s;
+}
+
+/* finds "key = value" in [section]; 0 when found */
+static int ini_get(const char *text, const char *section, const char *key, char *out, int max)
+{
+	char line[256];
+	int in = 0;
+	out[0] = 0;
+	for (const char *p = text; *p; ) {
+		int n = strcspn(p, "\n");
+		snprintf(line, sizeof(line), "%.*s", n < 255 ? n : 255, p);
+		p += n + (p[n] == '\n');
+		char *l = ini_trim(line);
+		if (*l == '[') { char *e = strchr(l, ']'); in = e && (int)strlen(section) == e - l - 1 && !strncasecmp(l + 1, section, e - l - 1); continue; }
+		if (!in || *l == ';' || *l == '#') continue;
+		char *eq = strchr(l, '=');
+		if (!eq) continue;
+		*eq = 0;
+		if (strcasecmp(ini_trim(l), key)) continue;
+		char *v = ini_trim(eq + 1);
+		char *c = strchr(v, ';');
+		if (c && (c == v || c[-1] == ' ' || c[-1] == '\t')) { *c = 0; v = ini_trim(v); }
+		snprintf(out, max, "%s", v);
+		return 0;
+	}
+	return -1;
+}
+
+/* sets key in [section], keeping every other line; adds the key or section when missing */
+static int ini_set(const char *text, const char *section, const char *key, const char *value, char *out, int max)
+{
+	char line[256];
+	int in = 0, done = 0, o = 0;
+	for (const char *p = text; *p; ) {
+		int n = strcspn(p, "\n");
+		snprintf(line, sizeof(line), "%.*s", n < 255 ? n : 255, p);
+		const char *raw = p;
+		p += n + (p[n] == '\n');
+		char *l = ini_trim(line);
+		if (*l == '[') {
+			if (in && !done) {                     /* key missing in its section: add it at the end of it */
+				o += snprintf(out + o, max - o, "%s = %s\n", key, value);
+				done = 1;
+			}
+			char *e = strchr(l, ']');
+			in = e && (int)strlen(section) == e - l - 1 && !strncasecmp(l + 1, section, e - l - 1);
+		} else if (in && !done && *l != ';' && *l != '#') {
+			char *eq = strchr(l, '=');
+			if (eq) {
+				*eq = 0;
+				if (!strcasecmp(ini_trim(l), key)) {
+					o += snprintf(out + o, max - o, "%s = %s\n", key, value);
+					done = 1;
+					continue;
+				}
+			}
+		}
+		o += snprintf(out + o, max - o, "%.*s\n", n, raw);
+		if (o >= max - 64) return -1;
+	}
+	if (!done && in) o += snprintf(out + o, max - o, "%s = %s\n", key, value);
+	else if (!done) o += snprintf(out + o, max - o, "\n[%s]\n%s = %s\n", section, key, value);
+	return o < max ? o : -1;
+}
+
+static int conf_text(char *buf, int max)
+{
+	int n = conf_read("config.ini", (u8 *)buf, max - 1);
+	if (n < 0) return -1;
+	buf[n] = 0;
+	return n;
+}
+
+/* changes one setting in config.ini */
+static int conf_set(const char *section, const char *key, const char *value)
+{
+	char *in = malloc(CONF_MAX), *out = malloc(CONF_MAX + 256);
+	int r = -1;
+	if (in && out) {
+		if (conf_text(in, CONF_MAX) < 0) snprintf(in, CONF_MAX, "%s", conf_default);
+		int n = ini_set(in, section, key, value, out, CONF_MAX);
+		if (n > 0) r = conf_write("config.ini", (const u8 *)out, n);
+	}
+	free(in);
+	free(out);
+	return r;
+}
+
+/* ---------- loading ---------- */
+
+static int conf_bool(const char *v, int def)
+{
+	if (!strcasecmp(v, "on") || !strcasecmp(v, "yes") || !strcasecmp(v, "true") || !strcmp(v, "1")) return 1;
+	if (!strcasecmp(v, "off") || !strcasecmp(v, "no") || !strcasecmp(v, "false") || !strcmp(v, "0")) return 0;
+	return def;
+}
+
+static int conf_ip(const char *v)
+{
+	unsigned a, b, c, d;
+	char x;
+	return sscanf(v, "%u.%u.%u.%u%c", &a, &b, &c, &d, &x) == 4 && a < 256 && b < 256 && c < 256 && d < 256;
+}
+
+static void conf_apply_name(const char *v);
+static void conf_apply_timezone(const char *v);
+
+static void conf_load(const char *text)
+{
+	char v[96];
+#define B(sec, key, field) if (!ini_get(text, sec, key, v, sizeof(v))) cfg.field = conf_bool(v, cfg.field)
+#define IP(sec, key, field) if (!ini_get(text, sec, key, v, sizeof(v)) && conf_ip(v)) snprintf(cfg.field, sizeof(cfg.field), "%s", v)
+	B("network", "dhcp", dhcp);
+	IP("network", "address", address);
+	IP("network", "netmask", netmask);
+	IP("network", "gateway", gateway);
+	IP("network", "dns", dns);
+	B("ftp", "enabled", ftp);
+	B("telnet", "enabled", telnet);
+	B("ssh", "enabled", ssh);
+	B("smb", "enabled", smb);
+	B("smb", "guest", smb_guest);
+	B("netbios", "enabled", netbios);
+	B("clock", "sync", clock_sync);
+	B("memcard", "backup", mc_backup);
+	B("memcard", "replace", mc_replace);
+#undef B
+#undef IP
+	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; say("Settings: dhcp is off but there is no address, using DHCP\n"); }
+	if (!ini_get(text, "network", "name", v, sizeof(v)) && v[0]) conf_apply_name(v);
+	if (!ini_get(text, "clock", "timezone", v, sizeof(v)) && v[0]) conf_apply_timezone(v);
+	if (!ini_get(text, "security", "password", v, sizeof(v))) snprintf(ssh_password, sizeof(ssh_password), "%s", strlen(v) >= 4 ? v : "");
+}
+
+/* Picks the settings card, moves older settings into config.ini and loads it. Before the network. */
+static void conf_init(void)
+{
+	int home = home_dev();
+	if (home < 0) { say("Settings: no card, using the defaults\n"); return; }
+	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].name);
+	conf_migrate();
+	conf_adopt();
+	char *text = malloc(CONF_MAX);
+	if (!text) return;
+	if (conf_text(text, CONF_MAX) < 0) {
+		/* first start, or settings from an older build: config.txt and ssh_password */
+		char *out = malloc(CONF_MAX + 256), old[256], v[64];
+		snprintf(text, CONF_MAX, "%s", conf_default);
+		int n = conf_read("config.txt", (u8 *)old, sizeof(old) - 1);
+		if (out && n > 0) {
+			old[n] = 0;
+			for (char *l = strtok(old, "\r\n"); l; l = strtok(NULL, "\r\n")) {
+				char *eq = strchr(l, '=');
+				if (!eq) continue;
+				*eq = 0;
+				int r = !strcmp(l, "name") ? ini_set(text, "network", "name", eq + 1, out, CONF_MAX)
+				      : !strcmp(l, "timezone") ? ini_set(text, "clock", "timezone", eq + 1, out, CONF_MAX) : -1;
+				if (r > 0) snprintf(text, CONF_MAX, "%s", out);
+			}
+		}
+		n = conf_read("ssh_password", (u8 *)v, sizeof(v) - 1);
+		while (n > 0 && (v[n - 1] == '\n' || v[n - 1] == '\r' || v[n - 1] == ' ')) n--;
+		if (out && n >= 4) {
+			v[n] = 0;
+			if (ini_set(text, "security", "password", v, out, CONF_MAX) > 0) snprintf(text, CONF_MAX, "%s", out);
+		}
+		free(out);
+		if (!conf_write("config.ini", (const u8 *)text, strlen(text))) {
+			conf_remove("config.txt");
+			conf_remove("ssh_password");
+			say("Settings: made %s/config.ini\n", conf_dir);
+		}
+	}
+	conf_load(text);
+	free(text);
+}
+
+/* "" removes the password */
+static int set_password(const char *pw)
+{
+	if (*pw && (strlen(pw) < 4 || strlen(pw) >= sizeof(ssh_password) || strpbrk(pw, ";\r\n"))) return -1;
+	if (conf_set("security", "password", pw)) return -1;
+	snprintf(ssh_password, sizeof(ssh_password), "%s", pw);
+	return 0;
+}

@@ -44,15 +44,19 @@ def interactive(keys, pw=None, waits=None):
 
 
 # no password set: logs in without one
-check("no password file at start", not os.path.exists(os.path.join(RUN, "flippyroot/.gcremote/ssh_password")))
+def conf_pw():
+    import re
+    m = re.search(r"^password = (.*)$", open(os.path.join(RUN, "flippyroot/.gcremote/config.ini")).read(), re.M)
+    return m.group(1).strip() if m else None
+check("no password at start", conf_pw() == "")
 rc, out, err = sshcmd("pwd")
 check("login without password or key", rc == 0 and out.strip() == "/", (rc, out, err))
 rc, out, err = sshcmd("pwd", pw="anything")
 check("any password is fine while none is set", rc == 0, (rc, err))
 # set one with passwd
 rc, out = interactive(["passwd\r", "secret1\r", "secret1\r", "exit\r"])
-check("passwd sets a password", "password set" in out, out[-300:])
-check("password saved on the card", open(os.path.join(RUN, "flippyroot/.gcremote/ssh_password")).read() == "secret1")
+check("passwd sets a password", "assword set" in out, out[-300:])
+check("password saved in config.ini", conf_pw() == "secret1")
 rc, out, err = sshcmd("pwd")
 check("now a login without password is refused", rc != 0, (rc, out, err))
 rc, out, err = sshcmd("pwd", pw="secret1")
@@ -144,8 +148,8 @@ except subprocess.TimeoutExpired:
 check("idle session still answers", b"/\r\n" in out or b"\n/" in out, out[-200:])
 # remove the password again: open
 rc, out = interactive(["passwd\r", "\r", "\r", "exit\r"], pw=PW)
-check("passwd with empty entry removes it", "password removed" in out, out[-300:])
-check("password file gone", not os.path.exists(os.path.join(RUN, "flippyroot/.gcremote/ssh_password")))
+check("passwd with empty entry removes it", "assword removed" in out, out[-300:])
+check("password removed from config.ini", conf_pw() == "")
 rc, out, err = sshcmd("pwd")
 check("open again without password", rc == 0, (rc, err))
 

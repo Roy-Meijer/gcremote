@@ -17,51 +17,21 @@ static u32 clock_synced;            /* now_ms() when the clock was last set from
 static char clock_source[48] = "the console's own clock";
 static u32 dns_server;               /* network order; the DHCP gateway usually answers DNS */
 
-/* ---------- settings file ---------- */
+/* ---------- settings from config.ini ---------- */
 
-static void conf_get(const char *key, char *out, int max)
+static void conf_apply_name(const char *v)
 {
-	char buf[1024];
-	int n = conf_read("config.txt", (u8 *)buf, sizeof(buf) - 1);
-	out[0] = 0;
-	if (n <= 0) return;
-	buf[n] = 0;
-	int kl = strlen(key);
-	for (char *line = strtok(buf, "\r\n"); line; line = strtok(NULL, "\r\n")) {
-		while (*line == ' ') line++;
-		if (!strncmp(line, key, kl) && line[kl] == '=') { snprintf(out, max, "%s", line + kl + 1); return; }
-	}
+	int k = 0;
+	char n[16];
+	for (int i = 0; v[i] && k < 15; i++) if (isalnum((unsigned char)v[i]) || v[i] == '-') n[k++] = tolower((unsigned char)v[i]);
+	n[k] = 0;
+	if (k) snprintf(host_name, sizeof(host_name), "%s", n);
 }
 
-static int conf_set(const char *key, const char *value)
+static void conf_apply_timezone(const char *v)
 {
-	char buf[1024], out[1100];
-	int n = conf_read("config.txt", (u8 *)buf, sizeof(buf) - 1), o = 0, done = 0, kl = strlen(key);
-	if (n < 0) n = 0;
-	buf[n] = 0;
-	for (char *line = strtok(buf, "\r\n"); line; line = strtok(NULL, "\r\n")) {
-		if (!strncmp(line, key, kl) && line[kl] == '=') { if (!done) o += snprintf(out + o, sizeof(out) - o, "%s=%s\n", key, value); done = 1; }
-		else o += snprintf(out + o, sizeof(out) - o, "%s\n", line);
-		if (o >= (int)sizeof(out) - 64) break;
-	}
-	if (!done) o += snprintf(out + o, sizeof(out) - o, "%s=%s\n", key, value);
-	return conf_write("config.txt", (const u8 *)out, o);
-}
-
-static void load_settings(void)
-{
-	char v[64];
-	conf_get("name", v, sizeof(v));
-	if (v[0]) {
-		int k = 0;
-		for (int i = 0; v[i] && k < 15; i++) if (isalnum((unsigned char)v[i]) || v[i] == '-') host_name[k++] = tolower((unsigned char)v[i]);
-		if (k) host_name[k] = 0;
-	}
-	conf_get("timezone", v, sizeof(v));
-	if (v[0]) {
-		tz_minutes = atoi(v);
-		tz_eu = strstr(v, "eu") != NULL;
-	}
+	tz_minutes = atoi(v);
+	tz_eu = strstr(v, "eu") != NULL;
 }
 
 /* ---------- local time ---------- */
@@ -294,12 +264,11 @@ static void *clock_thread(void *arg)
 
 static void netextra_start(const char *gateway)
 {
-	load_settings();
-	dns_server = inet_addr(gateway);
+	dns_server = inet_addr(cfg.dns[0] ? cfg.dns : gateway);
 	lwp_t th;
-	start_thread(&th, nbns_thread, NULL, 32 * 1024, "the name service");
-	start_thread(&th, clock_thread, NULL, 32 * 1024, "the clock");
-	say("Name: %s (Windows: \\\\%s)\n", host_name, host_name);
+	if (cfg.netbios) start_thread(&th, nbns_thread, NULL, 32 * 1024, "the name service");
+	if (cfg.clock_sync) start_thread(&th, clock_thread, NULL, 32 * 1024, "the clock");
+	if (cfg.netbios) say("Name: %s (Windows: \\\\%s)\n", host_name, host_name);
 }
 
 /* ---------- shell commands: date, hostname ---------- */
@@ -328,7 +297,7 @@ static void cmd_date(term *t, int argc, char **argv)
 		int eu = argc >= 4 ? !strcmp(argv[3], "eu") : tz_eu;
 		char v[32];
 		snprintf(v, sizeof(v), "%+d %s", mins, eu ? "eu" : "none");
-		if (conf_set("timezone", v)) { term_err(t, "%s", "Could not save the setting.\n"); return; }
+		if (conf_set("clock", "timezone", v)) { term_err(t, "%s", "Could not save the setting.\n"); return; }
 		tz_minutes = mins;
 		tz_eu = eu;
 		term_printf(t, "timezone: %+d minutes from UTC, %s. Run date sync to apply.\n", tz_minutes, tz_eu ? "EU summer time" : "no summer time");
@@ -357,7 +326,7 @@ static void cmd_hostname(term *t, int argc, char **argv)
 		v[k++] = tolower((unsigned char)c);
 	}
 	v[k] = 0;
-	if (!k || conf_set("name", v)) { term_err(t, "%s", "Could not save the name.\n"); return; }
+	if (!k || conf_set("network", "name", v)) { term_err(t, "%s", "Could not save the name.\n"); return; }
 	snprintf(host_name, sizeof(host_name), "%s", v);
 	term_printf(t, "Name is now %s (Windows: \\\\%s). It works right away.\n", host_name, host_name);
 }

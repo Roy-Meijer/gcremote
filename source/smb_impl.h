@@ -16,7 +16,6 @@
 #endif
 #define SMB_MAX_OPEN   64
 #define SMB_IO_MAX     (256 * 1024)
-#define SMB_DEFAULT_PW "gamecube"
 enum { SMB_SUPERSEDED, SMB_OPENED, SMB_CREATED, SMB_OVERWRITTEN };   /* create actions */
 
 typedef struct {
@@ -184,7 +183,7 @@ static u32 smb_attrs(const char *name, int isdir)
 
 static int smb_authorize(struct smb2_server *srv, struct smb2_context *smb2, const char *user, const char *domain, const char *ws)
 {
-	srv->allow_anonymous = !ssh_password[0];      /* guests only while no password is set */
+	srv->allow_anonymous = !ssh_password[0] && cfg.smb_guest;    /* guests only while no password is set */
 	smb2_set_password(smb2, smb_password());
 	say("SMB login %s%s%s\n", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
 	return 0;
@@ -694,7 +693,7 @@ static void smb_start(void)
 	smb_srv.handlers = &smb_handlers;
 	smb_srv.port = SMB_PORT;
 	smb_srv.signing_enabled = 1;
-	smb_srv.allow_anonymous = !ssh_password[0];
+	smb_srv.allow_anonymous = !ssh_password[0] && cfg.smb_guest;
 	smb_srv.max_transact_size = 65536;
 	smb_srv.max_read_size = SMB_IO_MAX;
 	smb_srv.max_write_size = SMB_IO_MAX;

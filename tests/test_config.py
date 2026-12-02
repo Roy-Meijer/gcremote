@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""config.ini tests: each case starts its own server. usage: test_config.py <host binary> <parent dir> <a real .dol>"""
+import ftplib, io, os, shutil, socket, subprocess, sys, tempfile, time
+BIN, PARENT, DOL = sys.argv[1:4]
+PORT = int(os.environ.get("FTP_PORT", "2121"))
+passes, fails = 0, []
+def check(n, c, d=""):
+    global passes
+    if c: passes += 1
+    else: fails.append(n); print("FAIL", n, repr(d)[:500])
+
+class Server:
+    def __init__(self, ini=None, files=None, argv0=None):
+        self.run = tempfile.mkdtemp(prefix="conf.", dir=PARENT)
+        os.makedirs(os.path.join(self.run, "flippyroot", "Apps"))
+        os.mkdir(os.path.join(self.run, "sda:"))
+        shutil.copy(DOL, os.path.join(self.run, "flippyroot", "Apps", "good.dol"))
+        conf = os.path.join(self.run, "flippyroot", ".gcremote")
+        if ini is not None or files:
+            os.makedirs(conf)
+        if ini is not None: open(os.path.join(conf, "config.ini"), "w").write(ini)
+        for k, v in (files or {}).items(): open(os.path.join(conf, k), "w").write(v)
+        self.log = open(os.path.join(self.run, "server.log"), "wb")
+        self.p = subprocess.Popen([argv0 or BIN], executable=BIN, cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT,
+                                  env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+        time.sleep(2.5)
+    def ini(self): return open(os.path.join(self.run, "flippyroot", ".gcremote", "config.ini")).read()
+    def text(self): self.log.flush(); return open(os.path.join(self.run, "server.log"), errors="replace").read()
+    def stop(self):
+        try: self.p.send_signal(15); return self.p.wait(8)
+        except subprocess.TimeoutExpired: self.p.kill(); return "killed"
+def port_open(p):
+    try: socket.create_connection(("127.0.0.1", p), timeout=1).close(); return True
+    except OSError: return False
+def ftp(user="a", pw="b"):
+    f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=20); f.login(user, pw); return f
+def smb(cmd, user="gc%gamecube"):
+    p = subprocess.run(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gc", "-m", "SMB3", "-U", user, "-c", cmd], capture_output=True, timeout=60)
+    return p.returncode, (p.stdout + p.stderr).decode(errors="replace")
+def ssh(cmd, pw=None):
+    base = ["-p", str(PORT + 1), "-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "PubkeyAuthentication=no", "-o", "LogLevel=ERROR"]
+    argv = (["sshpass", "-p", pw, "ssh"] + base + ["-o", "PreferredAuthentications=password"]) if pw else (["ssh"] + base + ["-o", "BatchMode=yes"])
+    p = subprocess.run(argv + ["gc@127.0.0.1", cmd], capture_output=True, timeout=60)
+    return p.returncode, p.stdout.decode(errors="replace")
+def telnet(lines):
+    s = socket.create_connection(("127.0.0.1", PORT + 202), timeout=10); time.sleep(0.6)
+    out = b""
+    for l in lines:
+        s.sendall(l.encode() + b"\r\n"); time.sleep(0.6)
+    s.settimeout(1)
+    try:
+        while True:
+            d = s.recv(4096)
+            if not d: break
+            out += d
+    except OSError: pass
+    s.close(); return out.decode(errors="replace")
+
+# 1. first start: settings from an older build move into config.ini
+s = Server(files={"config.txt": "name=cube7\ntimezone=+120 none\n", "ssh_password": "secret77\n"})
+ini = s.ini()
+check("config.ini made, old name and timezone kept", "name = cube7" in ini and "timezone = +120 none" in ini, ini)
+check("old password moved into config.ini", "password = secret77" in ini, ini)
+gc = os.path.join(s.run, "flippyroot", ".gcremote")
+check("old files removed", not os.path.exists(os.path.join(gc, "config.txt")) and not os.path.exists(os.path.join(gc, "ssh_password")))
+check("config.ini explains itself", "[memcard]" in ini and "; keep a copy" in ini, ini)
+try: ftp("a", "wrong"); check("FTP refuses a wrong password", False)
+except ftplib.error_perm as e: check("FTP refuses a wrong password", "530" in str(e), str(e))
+try:
+    f = ftp("a", "secret77"); f.nlst("/"); f.quit(); check("FTP takes the password", True)
+except Exception as e: check("FTP takes the password", False, str(e))
+out = telnet(["wrong", "secret77", "pwd", "exit"])
+check("telnet asks for the password, a wrong one is refused", out.count("Password:") == 2 and "shell on GameCube" in out, out[-300:])
+rc, out = smb("ls", "gc%secret77")
+check("SMB uses the same password", rc == 0, out)
+rc, out = ssh("config", "secret77")
+check("config shows the file", "[network]" in out and "name = cube7" in out, out[-300:])
+rc, out = ssh("config smb.enabled", "secret77")
+check("config section.key", out.strip() == "on", out)
+check("server ok", s.stop() in (0, -15, "killed"))
+
+# 2. services switched off stay off; config + restart switch them back
+ini = "[ftp]\nenabled = off\n[smb]\nenabled = off\n[telnet]\nenabled = off ; comment\n"
+s = Server(ini=ini, argv0="flippy:/Apps/good.dol")
+check("FTP off: port closed", not port_open(PORT))
+check("SMB off: port closed", not port_open(PORT + 3))
+check("telnet off: port closed", not port_open(PORT + 202))
+check("SSH still on", port_open(PORT + 1))
+check("log says which services run", "Services: FTP off, telnet off, SSH on, SMB off" in s.text(), s.text()[-400:])
+rc, out = ssh("config ftp.enabled on && config smb.enabled on")
+ini = s.ini()
+check("config writes the file, other lines kept", "[ftp]\nenabled = on" in ini and "[smb]\nenabled = on" in ini and "enabled = off ; comment" in ini, ini)
+rc, out = ssh("config network.newkey 5")
+check("config adds a missing key in its section", "newkey = 5" in s.ini(), s.ini())
+rc, out = ssh("config extra.thing yes")
+check("config adds a missing section", "[extra]\nthing = yes" in s.ini(), s.ini())
+rc, out = ssh("restart")
+check("restart starts gcremote's own file again", "Restarting" in out and s.p.wait(10) == 77 and "FAKE BOOT" in s.text(), (out, s.text()[-300:]))
+
+# 3. memory card settings
+def gci(game, name, blocks, seed):
+    import struct
+    h = bytearray(b"\xff" * 64); h[0:4] = game; h[4:6] = b"01"; h[6] = 0xFF; h[7] = 0x02; h[8:40] = name.ljust(32, b"\0")
+    struct.pack_into(">IIHHBBHHHI", h, 0x28, 1, 0x40, 0x5555, 0xAAAA, 0x04, 0, 17, blocks, 0xFFFF, 0x20)
+    return bytes(h) + bytes((seed + i) & 0xFF for i in range(blocks * 8192))
+s = Server(ini="[memcard]\nreplace = off\nbackup = off\n")
+open(os.path.join(s.run, "mcb.present"), "w").close(); time.sleep(3.5)
+f = ftp()
+f.nlst("/")
+f.storbinary("STOR /mcb/a.gci", io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 1)))
+try:
+    f.storbinary("STOR /mcb/b.gci", io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 2))); check("replace = off refuses", False)
+except ftplib.error_perm as e: check("replace = off refuses, with the reason", "replacing is off" in str(e), str(e))
+f.delete("/mcb/01-GCFG-cfgsave.gci")
+check("backup = off: no backup made", not os.path.exists(os.path.join(s.run, "flippyroot", ".gcremote", "backups")))
+f.quit(); s.stop()
+
+# 4. dhcp = off without an address falls back to DHCP
+s = Server(ini="[network]\ndhcp = off\n")
+check("dhcp off without address: DHCP anyway, with a note", "no address, using DHCP" in s.text() and port_open(PORT), s.text()[-300:])
+s.stop()
+
+print("\nconfig: %d passed, %d failed" % (passes, len(fails)))
+for n in fails: print("  FAILED:", n)
+sys.exit(1 if fails else 0)
