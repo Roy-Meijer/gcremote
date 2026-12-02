@@ -40,12 +40,18 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 
 ## Play from the console in Dolphin or mGBA
 
-`tools/gcplay.py play gamecube "/flippy/Games/Game.iso"` (or a `.gba`, `.gbc`, `.gb` file) mounts the
-console with [rclone](https://rclone.org) (on Windows also [WinFsp](https://winfsp.dev)) and starts Dolphin
-or mGBA with the game. Everything read is kept in a cache on the PC and the whole file is read in the
-background, so the game soon plays from the cache, and from the next time on straight away.
-Saves the emulator writes next to the game (mGBA's `.sav`) go back to the card.
-`gcplay.py mount gamecube <folder>` only mounts, for use with the emulator's own game list.
+No extra software needed: point the emulator at the share.
+
+- **Dolphin:** Options > Configuration > Paths > Add `\\gamecube\gc\flippy\Games` (or any card folder),
+  then start games from the list. Dolphin reads only what the game needs; random reads take
+  about 30 ms over the network, faster than a real disc drive seeks.
+- **mGBA:** File > Load ROM from `\\gamecube\gc\sdb\...`. The ROM is loaded once; the `.sav` is written
+  next to it on the card.
+- On Linux and macOS: mount `//gamecube/gc` (smb) and use the mounted folder.
+
+Optional: `tools/gcplay.py play gamecube "/flippy/Games/Game.iso"` keeps a copy of everything read in a
+cache on the PC (needs [rclone](https://rclone.org), on Windows also [WinFsp](https://winfsp.dev)), so a game
+that was played once loads from the PC next time.
 
 ## Install
 
