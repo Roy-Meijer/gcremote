@@ -2,7 +2,7 @@
  * "boots" by printing a line and ending the process with exit code 77. */
 #include <stdio.h>
 #include <stdlib.h>
-#include "sidestep.h"
+#include "dolrun.h"
 
 int run_dol(unsigned char *dol, unsigned int len, const char *path)
 {
