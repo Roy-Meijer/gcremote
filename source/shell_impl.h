@@ -704,6 +704,7 @@ static const helpentry helptab[] = {
 	                                                                             "git pull [folder] fetches them again. Only fetching: no commits or pushing." },
 	{ "update",  "update [install [-f]]",       "update gcremote from GitHub",   "update shows the newest release; update install downloads it, checks its checksum, starts it, and "
 	                                                                             "replaces the old file once the new one has run for a minute. The old file stays until then." },
+	{ "bench",   "bench file [MB]",             "card read speed",               "Reads the file (or its first MB megabytes) from the card only, no network, and shows the speed." },
 	{ "screenshot", "screenshot",               "save the TV picture as a PNG",  "640x480, in screenshots/ on the card gcremote was started from." },
 	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether a Game Boy Player is attached and what is in its slot. Only reads; switches nothing on." },
 	{ "log",     "log [lines]",                 "recent activity",               "The same as the list on the TV." },
@@ -995,6 +996,29 @@ static void cmd_date(term *t, int argc, char **argv);
 static void cmd_hostname(term *t, int argc, char **argv);
 static void cmd_gbp(term *t, int argc, char **argv);
 static void cmd_screenshot(term *t);
+
+/* reads a file from its card only, to compare card speeds and settings */
+static void cmd_bench(cmdctx *c)
+{
+	char path[PATH_MAX_LEN];
+	vfile vf;
+	if (c->argc < 2) { term_err(c->t, "%s", "usage: bench file [MB]\n"); return; }
+	if (resolve(c, c->argv[1], path)) return;
+	int r = v_open(path, &vf, c->s->fi, 0, 0);
+	if (r) { term_err(c->t, "bench: %s: %s\n", path, errtext(r)); return; }
+	u64 n = vf.size;
+	if (c->argc > 2 && atoi(c->argv[2]) > 0 && (u64)atoi(c->argv[2]) << 20 < n) n = (u64)atoi(c->argv[2]) << 20;
+	u64 t0 = gettime(), off = 0;
+	while (!r && off < n && !term_interrupted(c->t)) {
+		u32 k = n - off > IO_SIZE ? IO_SIZE : (u32)(n - off);
+		r = v_read(&vf, c->s->buf, k, (u32)off);
+		off += k;
+	}
+	v_close(&vf);
+	u32 ms = diff_msec(t0, gettime());
+	if (r) term_err(c->t, "bench: read error at %llu\n", (unsigned long long)off);
+	else term_printf(c->t, "%llu KB in %u ms: %u KB/s\n", (unsigned long long)(off >> 10), ms, ms ? (u32)(off * 1000 / 1024 / ms) : 0);
+}
 static void cmd_wget(cmdctx *c);
 static void cmd_update(cmdctx *c);
 static void cmd_unzip(cmdctx *c);
@@ -1274,6 +1298,7 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "hostname")) cmd_hostname(t, argc, argv);
 	else if (!strcmp(cmd, "gbp")) cmd_gbp(t, argc, argv);
 	else if (!strcmp(cmd, "screenshot")) cmd_screenshot(t);
+	else if (!strcmp(cmd, "bench")) cmd_bench(&c);
 	else if (!strcmp(cmd, "wget")) cmd_wget(&c);
 	else if (!strcmp(cmd, "update")) cmd_update(&c);
 	else if (!strcmp(cmd, "unzip")) cmd_unzip(&c);

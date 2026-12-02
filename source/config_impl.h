@@ -56,6 +56,10 @@ static const char conf_default[] =
 	"; set the clock from the internet\n"
 	"sync = on\n"
 	"\n"
+	"[cards]\n"
+	"; SD card sectors read at a time: 8, 16, 32, 64 or 128. More is faster; some adapters fail at 64\n"
+	"sd_sectors = 8\n"
+	"\n"
 	"[update]\n"
 	"; GitHub repository the update command looks in\n"
 	"repo = Roy-Meijer/gcremote\n"
@@ -300,6 +304,10 @@ static void conf_load(const char *text)
 	B("clock", "sync", clock_sync);
 	B("memcard", "backup", mc_backup);
 	B("memcard", "replace", mc_replace);
+	if (!ini_get(text, "cards", "sd_sectors", v, sizeof(v))) {
+		int n = atoi(v);
+		if (n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;
+	}
 #undef B
 #undef IP
 	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; say("Settings: dhcp is off but there is no address, using DHCP\n"); }

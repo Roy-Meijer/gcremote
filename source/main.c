@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02aj"
+#define BUILD         "2026-12-02ak"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -45,7 +45,7 @@
 #define LOG_SIZE      16384
 #define RESCAN_MS     3000      /* look for inserted/removed cards at most this often */
 #define SD_CACHE_PAGES 16
-#define SD_PAGE_SECTORS 8       /* SD Gecko: reads of 64 sectors at once fail on some adapters */
+static int sd_page_sectors = 8;  /* sectors per card read; [cards] sd_sectors in config.ini (some adapters fail at 64) */
 #ifndef IDLE_KICK_MS
 #define IDLE_KICK_MS  30000      /* an idle session this old may be closed to make room */
 #endif
@@ -62,9 +62,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	char address[16], netmask[16], gateway[16], dns[16];
 	int ftp, telnet, ssh, smb, smb_guest, netbios, clock_sync;
 	int mc_backup, mc_replace;
+	int sd_sectors;
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -232,7 +233,7 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 		const char *fstype = !memcmp(sec + 3, "EXFAT   ", 8) ? "exfat" : "vfat";
 		DvmDisc *disc = dvmDiscCreate(io);
 		if (!disc) { say("%s: manual: dvmDiscCreate failed\n", devices[dev].label); return 0; }
-		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, SD_PAGE_SECTORS);
+		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, sd_page_sectors);
 		if (!cached) { say("%s: manual: cache create failed\n", devices[dev].label); disc->vt->destroy(disc); return 0; }
 		if (dvmMountVolume(devices[dev].name, cached, cand[c], fstype)) {
 			if (root_opens(dev)) {
@@ -255,7 +256,7 @@ static int fat_try_mount(int dev)
 {
 	DISC_INTERFACE *io = devices[dev].iface();
 	if (!io) return 0;
-	if (dvmProbeMountDiscIface(devices[dev].name, io, SD_CACHE_PAGES, SD_PAGE_SECTORS)) {
+	if (dvmProbeMountDiscIface(devices[dev].name, io, SD_CACHE_PAGES, sd_page_sectors)) {
 		if (root_opens(dev)) return 1;
 		fat_unmount_all(dev);               /* only an odd partition got mounted: not usable */
 	}
@@ -2049,6 +2050,22 @@ int main(int argc, char **argv)
 
 	conf_init();
 	update_startup();
+	if (cfg.sd_sectors != sd_page_sectors) {               /* remount the SD cards with the read size from config.ini */
+		sd_page_sectors = cfg.sd_sectors;
+		ST_LOCK();
+		for (int i = 1; i < NDEV; i++) {
+			if (devices[i].kind != DEV_FAT || !devices[i].mounted) continue;
+			fat_unmount_all(i);
+			devices[i].mounted = fat_try_mount(i);
+			if (!devices[i].mounted) {                         /* the adapter does not manage it: back to the safe size */
+				say("%s: does not work with %d sectors, using 8\n", devices[i].label, sd_page_sectors);
+				sd_page_sectors = 8;
+				devices[i].mounted = fat_try_mount(i);
+			}
+		}
+		ST_UNLOCK();
+		say("SD cards read %d sectors at a time\n", sd_page_sectors);
+	}
 
 	status_text = cfg.dhcp ? "Starting network adapter (DHCP)" : "Starting network adapter (fixed address)";
 	draw_screen();
