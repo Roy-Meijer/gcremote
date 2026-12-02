@@ -15,6 +15,9 @@
 #define SMB_PORT       445
 #endif
 #define SMB_MAX_OPEN   64
+#ifndef SMB_QUIET_MS
+#define SMB_QUIET_MS   60000     /* a full house gives up a client this long silent */
+#endif
 #define SMB_IO_MAX     (256 * 1024)
 enum { SMB_SUPERSEDED, SMB_OPENED, SMB_CREATED, SMB_OVERWRITTEN };   /* create actions */
 
@@ -49,6 +52,7 @@ static session smb_sess;                 /* buffers for moves across cards */
 static void *smb_scratch;                /* last reply buffer: libsmb2 does not free it */
 static atomic_int smb_running;
 static struct smb2_context *smb_ctx[4];  /* accepted clients, until destroyed */
+static u32 smb_seen[4];                  /* when each last sent something */
 
 #ifndef GCREMOTE_HOST
 int gethostname(char *name, size_t len)           /* libsmb2 links to it; libogc has none */
@@ -917,12 +921,28 @@ static struct smb2_server_request_handlers smb_handlers = {
 /* clients like rclone open several connections; each takes one of the console's 16 sockets */
 static void smb_new_client(struct smb2_context *smb2, void *arg)
 {
-	int free_slot = -1;
-	for (int i = 0; i < 4; i++) if (!smb_ctx[i]) free_slot = i;
+	int free_slot = -1, quiet = -1;
+	for (int i = 0; i < 4; i++) {
+		if (!smb_ctx[i]) free_slot = i;
+		else if (now_ms() - smb_seen[i] > SMB_QUIET_MS && (quiet < 0 || smb_seen[i] < smb_seen[quiet])) quiet = i;
+	}
+	if (free_slot < 0 && quiet >= 0) {        /* a client that vanished without closing: its slot goes to the new one */
+		smb2_close_context(smb_ctx[quiet]);
+		smb_ctx[quiet] = NULL;
+		smb_conns--;
+		free_slot = quiet;
+	}
 	if (free_slot < 0 || quitting || sockets_in_use() + 1 > SOCKET_LIMIT) { smb2_close_context(smb2); return; }
 	smb_ctx[free_slot] = smb2;
+	smb_seen[free_slot] = now_ms();
 	smb_conns++;
 	smb2_set_version(smb2, SMB2_VERSION_ANY);
+}
+
+static void smb_activity(struct smb2_server *srv, fd_set *rfds, fd_set *wfds)
+{
+	for (int i = 0; i < 4; i++)
+		if (smb_ctx[i] && smb2_get_fd(smb_ctx[i]) >= 0 && FD_ISSET(smb2_get_fd(smb_ctx[i]), rfds)) smb_seen[i] = now_ms();
 }
 
 static void *smb_thread(void *arg)
@@ -944,6 +964,7 @@ static void smb_start(void)
 	if (!smb_sess.buf || !smb_sess.fi || !smb_sess.fi2) { say("SMB: out of memory\n"); return; }
 	memset(&smb_srv, 0, sizeof(smb_srv));
 	smb_srv.handlers = &smb_handlers;
+	smb_srv.extra_service = smb_activity;
 	smb_srv.port = SMB_PORT;
 	smb_srv.signing_enabled = 1;
 	smb_srv.allow_anonymous = !ssh_password[0] && cfg.smb_guest;

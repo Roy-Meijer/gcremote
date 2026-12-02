@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02ap"
+#define BUILD         "2026-12-02au"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -65,9 +65,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int sd_sectors;
 	int disc;
 	int gba;
+	int fast_driver;
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -1842,6 +1843,7 @@ static const menu_item menu_items[] = {
 	{ "Memory card backups", "memcard", "backup", &cfg.mc_backup },
 	{ "Uploads replace saves", "memcard", "replace", &cfg.mc_replace },
 	{ "GBA on the link cable", "gba", "enabled", &cfg.gba },
+	{ "Faster network driver (test)", "network", "fast_driver", &cfg.fast_driver },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
 static int menu_open, menu_pos, menu_val[MENU_N];
@@ -2114,6 +2116,11 @@ int main(int argc, char **argv)
 		snprintf(netmask, sizeof(netmask), "%s", cfg.netmask);
 		snprintf(gateway, sizeof(gateway), "%s", cfg.gateway);
 	}
+#ifndef GCREMOTE_HOST
+	extern int bba_fast;
+	bba_fast = cfg.fast_driver;
+	if (bba_fast) say("Network: faster adapter driver (fast_driver in config.ini)\n");
+#endif
 	if (if_config(localip, netmask, gateway, cfg.dhcp) < 0) {
 		status_text = "Network setup failed. Is a network adapter connected?";
 		say("Network setup failed\n");
