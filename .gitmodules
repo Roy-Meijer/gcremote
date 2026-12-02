@@ -4,3 +4,6 @@
 [submodule "lib/wolfssh"]
 	path = lib/wolfssh
 	url = https://github.com/wolfSSL/wolfssh.git
+[submodule "lib/libsmb2"]
+	path = lib/libsmb2
+	url = https://github.com/sahlberg/libsmb2.git

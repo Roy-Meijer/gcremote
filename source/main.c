@@ -28,7 +28,7 @@
 #include "sidestep.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02w"
+#define BUILD         "2026-12-02x"
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
@@ -1290,6 +1290,7 @@ static void site_format(session *s, char *arg)
 #include "shell_impl.h"
 #include "ssh_impl.h"
 #include "netextra_impl.h"
+#include "smb_impl.h"
 #include "gbp_impl.h"
 
 static void cmd_site(session *s, char *arg)
@@ -1552,7 +1553,7 @@ static void draw_screen(void)
 	char buf[160];
 	int n = 0;
 
-	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 21, "");
+	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 21, "START: exit ");
 
 	if (server_ready) scr_row(2, C_LABEL, " Address   " C_VALUE "%s" C_DIM "   name " C_VALUE "%s", localip, host_name);
 	else scr_row(2, C_LABEL, " Status    " C_WARN "%s", status_text);
@@ -1575,8 +1576,8 @@ static void draw_screen(void)
 	if (ssh_ready && ssh_password[0]) scr_row(6, C_LABEL, " SSH       " C_VALUE "ssh gc@%s" C_DIM "  password " C_VALUE "%s", localip, ssh_password);
 	else if (ssh_ready) scr_row(6, C_LABEL, " SSH       " C_VALUE "ssh gc@%s" C_DIM "  no password (passwd sets one)", localip);
 	else scr_row(6, C_LABEL, " SSH       " C_DIM "%s", server_ready ? "off (see the log)" : "starting");
-	scr_row(7, C_LABEL, " SSH key   " C_DIM "%s", ssh_fingerprint);
-	scr_row(8, C_LABEL, " Exit      " C_VALUE "START");
+	scr_row(7, C_LABEL, " SMB       " C_VALUE "\\\\%s\\gc" C_DIM "  any user, password " C_VALUE "%s", host_name, smb_password());
+	scr_row(8, C_LABEL, " SSH key   " C_DIM "%s", ssh_fingerprint);
 	scr_row(9, C_DIM, " Activity %.*s", scr_cols - 12 > 0 ? scr_cols - 12 : 0,
 	        "--------------------------------------------------------------------------------------------");
 
@@ -1667,12 +1668,14 @@ static void do_action(int act)
 	status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
 	server_ready = 0;
 	quitting = 1;                 /* sessions say goodbye and close their connections */
+	smb_stop();
 	/* wait (up to 5 s) until every session has really closed, so clients notice at once */
 	for (int i = 0; i < 300; i++) {
 		int busy = 0;
 		for (int k = 0; k < MAX_SESSIONS; k++) busy += sessions[k].active;
 		for (int k = 0; k < MAX_SHELLS; k++) busy += shells[k].active;
 		for (int k = 0; k < MAX_SSH; k++) busy += sshs[k].active;
+		busy += smb_running;
 		if (!busy && i >= 30) break;
 		VIDEO_WaitVSync();
 		maybe_draw();
@@ -1747,6 +1750,7 @@ int main(int argc, char **argv)
 	start_thread(&th, accept_thread, NULL, 32 * 1024, "the FTP listener");
 	shell_start();
 	ssh_start();
+	smb_start();
 	netextra_start(gateway);
 
 	for (;;) {

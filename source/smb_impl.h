@@ -1,0 +1,710 @@
+/*
+ * smb_impl.h - SMB2/3 file server (libsmb2 server mode), included into main.c.
+ * One share, \\<name>\gc, with the cards as folders. Windows needs a signed, password
+ * login: any user name, the passwd password or "gamecube" when none is set.
+ */
+
+#include <smb2/smb2.h>
+#include <smb2/libsmb2.h>
+#include <smb2/libsmb2-raw.h>
+#include <smb2/smb2-errors.h>
+
+#ifdef GCREMOTE_HOST
+#define SMB_PORT       (HOST_CTRL_PORT + 3)
+#else
+#define SMB_PORT       445
+#endif
+#define SMB_MAX_OPEN   64
+#define SMB_IO_MAX     (256 * 1024)
+#define SMB_DEFAULT_PW "gamecube"
+enum { SMB_SUPERSEDED, SMB_OPENED, SMB_CREATED, SMB_OVERWRITTEN };   /* create actions */
+
+typedef struct {
+	int used;
+	u16 gen;
+	struct smb2_context *ctx;
+	char path[PATH_MAX_LEN];
+	int isdir;
+	int want_write;           /* opened with write access */
+	int mode;                 /* 0 closed, 1 reading, 2 writing */
+	vfile vf;
+	flippyfileinfo *fi;
+	u64 size;
+	int delete_on_close;
+	dirlist dl;               /* directory listing, taken on the first query */
+	int dl_loaded, dl_pos;
+	char pattern[128];
+} smb_open;
+
+static struct smb2_server smb_srv;
+static smb_open smb_files[SMB_MAX_OPEN];
+static session smb_sess;                 /* buffers for moves across cards */
+static void *smb_scratch;                /* last reply buffer: libsmb2 does not free it */
+static atomic_int smb_running;
+static struct smb2_context *smb_ctx[4];  /* accepted clients, until destroyed */
+
+#ifndef GCREMOTE_HOST
+int gethostname(char *name, size_t len)           /* libsmb2 links to it; libogc has none */
+{
+	snprintf(name, len, "%s", host_name);
+	return 0;
+}
+#endif
+
+static const char *smb_password(void) { return ssh_password[0] ? ssh_password : SMB_DEFAULT_PW; }
+
+static int smb_fail(struct smb2_context *smb2, int cmd, uint32_t status)
+{
+	struct smb2_error_reply err;
+	memset(&err, 0, sizeof(err));
+	struct smb2_pdu *pdu = smb2_cmd_error_reply_async(smb2, &err, cmd, status, NULL, NULL);
+	if (!pdu) return -1;
+	smb2_set_pdu_message_id(smb2, pdu, smb2_get_last_request_message_id(smb2));
+	smb2_queue_pdu(smb2, pdu);
+	return 1;
+}
+
+static uint32_t smb_status(int r)
+{
+	switch (r) {
+	case FLIPPY_RESULT_NO_FILE: return SMB2_STATUS_OBJECT_NAME_NOT_FOUND;
+	case FLIPPY_RESULT_NO_PATH: return SMB2_STATUS_OBJECT_PATH_NOT_FOUND;
+	case FLIPPY_RESULT_EXIST: return SMB2_STATUS_OBJECT_NAME_COLLISION;
+	case FLIPPY_RESULT_INVALID_NAME: return SMB2_STATUS_OBJECT_NAME_INVALID;
+	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return SMB2_STATUS_INSUFFICIENT_RESOURCES;
+	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return SMB2_STATUS_TOO_MANY_OPENED_FILES;
+	case FLIPPY_RESULT_WRITE_PROTECTED: return SMB2_STATUS_MEDIA_WRITE_PROTECTED;
+	case FLIPPY_RESULT_DENIED: case MC_RESULT_NO_BACKUP: return SMB2_STATUS_ACCESS_DENIED;
+	}
+	if (r >= 100) {
+		switch (r - 100) {
+		case ENOENT: return SMB2_STATUS_OBJECT_NAME_NOT_FOUND;
+		case EEXIST: return SMB2_STATUS_OBJECT_NAME_COLLISION;
+		case ENOTEMPTY: return SMB2_STATUS_DIRECTORY_NOT_EMPTY;
+		case ENOSPC: return SMB2_STATUS_DISK_FULL;
+		case EROFS: return SMB2_STATUS_MEDIA_WRITE_PROTECTED;
+		case EACCES: case EPERM: return SMB2_STATUS_ACCESS_DENIED;
+		}
+	}
+	return SMB2_STATUS_UNEXPECTED_IO_ERROR;
+}
+
+/* "Games\Zelda.iso" -> "/Games/Zelda.iso"; 0 when the name is usable */
+static int smb_path(const char *name, char *out)
+{
+	int o = 0;
+	out[o++] = '/';
+	for (const char *p = name ? name : ""; *p; p++) {
+		char c = *p == '\\' ? '/' : *p;
+		if (c == ':' || o >= PATH_MAX_LEN - 1) return -1;          /* no alternate data streams */
+		if (c == '/' && out[o - 1] == '/') continue;
+		out[o++] = c;
+	}
+	if (o > 1 && out[o - 1] == '/') o--;
+	out[o] = 0;
+	for (const char *p = out; (p = strstr(p, "/..")); p += 3) if (p[3] == '/' || !p[3]) return -1;
+	return 0;
+}
+
+static smb_open *smb_last;               /* the file id 0xFF.. in a compound request means this one */
+
+static smb_open *smb_handle(struct smb2_context *smb2, const smb2_file_id id)
+{
+	static const u8 related[SMB2_FD_SIZE] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+	if (!memcmp(id, related, SMB2_FD_SIZE)) return smb_last && smb_last->used && smb_last->ctx == smb2 ? smb_last : NULL;
+	u32 slot, gen;
+	memcpy(&slot, id, 4);
+	memcpy(&gen, id + 4, 4);
+	if (slot >= SMB_MAX_OPEN || !smb_files[slot].used || smb_files[slot].ctx != smb2 || smb_files[slot].gen != gen) return NULL;
+	return &smb_files[slot];
+}
+
+static void smb_file_id(smb_open *h, smb2_file_id id)
+{
+	u32 slot = h - smb_files, gen = h->gen;
+	memset(id, 0, SMB2_FD_SIZE);
+	memcpy(id, &slot, 4);
+	memcpy(id + 4, &gen, 4);
+}
+
+/* closes the card file behind a handle; the result of a memory card import shows here */
+static int smb_io_close(smb_open *h)
+{
+	int r = 0;
+	if (h->mode) r = v_close(&h->vf);
+	h->mode = 0;
+	return r;
+}
+
+static int smb_io_open(smb_open *h, int write, int truncate)
+{
+	if (h->mode == (write ? 2 : 1)) return 0;
+	if (h->mode) smb_io_close(h);
+	if (!h->fi && !(h->fi = memalign(32, sizeof(flippyfileinfo)))) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
+	int r = v_open(h->path, &h->vf, h->fi, write, write && !truncate);
+	if (r) return r;
+	h->mode = write ? 2 : 1;
+	if (!write || truncate) h->size = h->vf.size;
+	return 0;
+}
+
+static void smb_release(smb_open *h)
+{
+	int r = smb_io_close(h);
+	if (r > 0 && devices[h->vf.dev].kind == DEV_MEMCARD) say("SMB: %s not imported: %s\n", h->path, refusal_text(r));
+	if (h->delete_on_close) {
+		int d = v_delete(h->path);
+		say("SMB delete %s -> %d\n", h->path, d);
+	}
+	free(h->fi);
+	free(h->dl.e);
+	u16 gen = h->gen;
+	memset(h, 0, sizeof(*h));
+	h->gen = gen;                                /* a stale file id never matches a new handle */
+}
+
+static time_t smb_day(int y, int m, int d)
+{
+	y -= m <= 2;
+	int era = (y >= 0 ? y : y - 399) / 400;
+	int yoe = y - era * 400, mp = (m + 9) % 12;
+	int doy = (153 * mp + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return ((time_t)era * 146097 + doe - 719468) * 86400 + 12 * 3600;
+}
+
+static u32 smb_attrs(const char *name, int isdir)
+{
+	const char *b = strrchr(name, '/');
+	b = b ? b + 1 : name;
+	int hidden = b[0] == '.' && strcmp(b, ".") && strcmp(b, "..");
+	return (isdir ? SMB2_FILE_ATTRIBUTE_DIRECTORY : SMB2_FILE_ATTRIBUTE_ARCHIVE) | (hidden ? SMB2_FILE_ATTRIBUTE_HIDDEN : 0);
+}
+
+/* ---------- session ---------- */
+
+static int smb_authorize(struct smb2_server *srv, struct smb2_context *smb2, const char *user, const char *domain, const char *ws)
+{
+	srv->allow_anonymous = !ssh_password[0];      /* guests only while no password is set */
+	smb2_set_password(smb2, smb_password());
+	say("SMB login %s%s%s\n", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
+	return 0;
+}
+
+static int smb_tree_connect(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_tree_connect_request *req, struct smb2_tree_connect_reply *rep)
+{
+	int n = req->path_length / 2;
+	int ipc = n >= 4 && (req->path[n - 4] | 0x20) == 'i' && (req->path[n - 3] | 0x20) == 'p' && (req->path[n - 2] | 0x20) == 'c' && req->path[n - 1] == '$';
+	rep->share_type = ipc ? SMB2_SHARE_TYPE_PIPE : SMB2_SHARE_TYPE_DISK;
+	rep->maximal_access = ipc ? 0x1f00a9 : 0x1f01ff;
+	return 0;
+}
+
+static int smb_destroyed(struct smb2_server *srv, struct smb2_context *smb2)
+{
+	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used && smb_files[i].ctx == smb2) smb_release(&smb_files[i]);
+	for (int i = 0; i < 4; i++) if (smb_ctx[i] == smb2) smb_ctx[i] = NULL;
+	return 0;
+}
+
+static int smb_ok(struct smb2_server *srv, struct smb2_context *smb2) { return 0; }
+static int smb_tree_disconnect(struct smb2_server *srv, struct smb2_context *smb2, const uint32_t tree_id) { return 0; }
+
+/* ---------- open / close ---------- */
+
+static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_create_request *req, struct smb2_create_reply *rep)
+{
+	char path[PATH_MAX_LEN];
+	if (smb_path(req->name, path)) return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_OBJECT_NAME_INVALID);
+	int isdir = v_isdir(path);
+	s64 size = isdir ? 0 : v_filesize(path);
+	int exists = isdir || size >= 0;
+	int disp = req->create_disposition, opts = req->create_options;
+	int want_dir = opts & SMB2_FILE_DIRECTORY_FILE;
+	int want_write = (req->desired_access & 0x52000116) != 0;   /* write/append data, attributes, EA; generic write/all; maximum */
+	u32 action = SMB_OPENED;
+
+	if (exists && disp == SMB2_FILE_CREATE) return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_OBJECT_NAME_COLLISION);
+	if (!exists && (disp == SMB2_FILE_OPEN || disp == SMB2_FILE_OVERWRITE)) {
+		char parent[PATH_MAX_LEN];
+		snprintf(parent, sizeof(parent), "%s", path);
+		char *sl = strrchr(parent, '/');
+		if (sl && sl != parent) *sl = 0; else strcpy(parent, "/");
+		return smb_fail(smb2, SMB2_CREATE, v_isdir(parent) ? SMB2_STATUS_OBJECT_NAME_NOT_FOUND : SMB2_STATUS_OBJECT_PATH_NOT_FOUND);
+	}
+	if (isdir && (opts & SMB2_FILE_NON_DIRECTORY_FILE)) return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_FILE_IS_A_DIRECTORY);
+	if (exists && !isdir && want_dir) return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_NOT_A_DIRECTORY);
+
+	smb_open *h = NULL;
+	for (int i = 0; i < SMB_MAX_OPEN && !h; i++) if (!smb_files[i].used) h = &smb_files[i];
+	if (!h) return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_TOO_MANY_OPENED_FILES);
+	u16 gen = h->gen + 1;
+	memset(h, 0, sizeof(*h));
+	h->gen = gen;
+	h->used = 1;
+	h->ctx = smb2;
+	snprintf(h->path, sizeof(h->path), "%s", path);
+	h->isdir = isdir;
+	h->size = size > 0 ? (u64)size : 0;
+	h->want_write = want_write;
+
+	if (!exists) {
+		int r;
+		if (want_dir) {
+			r = v_mkdir(path);
+			h->isdir = 1;
+		} else r = smb_io_open(h, 1, 1);
+		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
+		action = SMB_CREATED;
+		say("SMB create %s\n", path);
+	} else if (!isdir && (disp == SMB2_FILE_SUPERSEDE || disp == SMB2_FILE_OVERWRITE || disp == SMB2_FILE_OVERWRITE_IF)) {
+		int r = smb_io_open(h, 1, 1);
+		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
+		action = disp == SMB2_FILE_SUPERSEDE ? SMB_SUPERSEDED : SMB_OVERWRITTEN;
+	}
+	if (opts & SMB2_FILE_DELETE_ON_CLOSE) h->delete_on_close = 1;
+
+	u64 now = smb2_timeval_to_win(&(struct smb2_timeval){ time(NULL), 0 });
+	rep->oplock_level = 0;
+	rep->create_action = action;
+	rep->creation_time = rep->last_access_time = rep->last_write_time = rep->change_time = now;
+	rep->end_of_file = h->size;
+	rep->allocation_size = (h->size + 4095) & ~4095ULL;
+	rep->file_attributes = smb_attrs(path, h->isdir);
+	smb_file_id(h, rep->file_id);
+	smb_last = h;
+	return 0;
+}
+
+static int smb_close(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_close_request *req, struct smb2_close_reply *rep)
+{
+	smb_open *h = smb_handle(smb2, req->file_id);
+	if (!h) return smb_fail(smb2, SMB2_CLOSE, SMB2_STATUS_FILE_CLOSED);
+	if (req->flags & 1) {                        /* SMB2_CLOSE_FLAG_POSTQUERY_ATTRIB */
+		rep->flags = 1;
+		rep->end_of_file = h->size;
+		rep->allocation_size = (h->size + 4095) & ~4095ULL;
+		rep->file_attributes = smb_attrs(h->path, h->isdir);
+	}
+	smb_release(h);
+	return 0;
+}
+
+/* ---------- data ---------- */
+
+static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_read_request *req, struct smb2_read_reply *rep)
+{
+	smb_open *h = smb_handle(smb2, req->file_id);
+	if (!h) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_FILE_CLOSED);
+	if (h->isdir) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INVALID_DEVICE_REQUEST);
+	if (h->mode != 2) {
+		int r = smb_io_open(h, 0, 0);
+		if (r) return smb_fail(smb2, SMB2_READ, smb_status(r));
+	}
+	if (req->offset >= h->size) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_END_OF_FILE);
+	u32 len = req->length;
+	if (len > SMB_IO_MAX) len = SMB_IO_MAX;
+	if (req->offset + len > h->size) len = h->size - req->offset;
+	u8 *buf = memalign(32, (len + 31) & ~31);
+	if (!buf) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INSUFFICIENT_RESOURCES);
+	if (v_read(&h->vf, buf, len, (u32)req->offset)) { free(buf); return smb_fail(smb2, SMB2_READ, SMB2_STATUS_UNEXPECTED_IO_ERROR); }
+	rep->data = buf;
+	rep->data_length = len;
+	return 0;
+}
+
+static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_write_request *req, struct smb2_write_reply *rep)
+{
+	smb_open *h = smb_handle(smb2, req->file_id);
+	if (!h) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_FILE_CLOSED);
+	if (h->isdir || !h->want_write) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_ACCESS_DENIED);
+	int r = smb_io_open(h, 1, 0);
+	if (r) return smb_fail(smb2, SMB2_WRITE, smb_status(r));
+	if (req->offset + req->length > 0xFFFFFFFFULL) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
+	u8 *buf = memalign(32, (req->length + 31) & ~31);       /* the FlippyDrive wants aligned buffers */
+	if (!buf) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_INSUFFICIENT_RESOURCES);
+	memcpy(buf, req->buf, req->length);
+	r = req->length ? v_write(&h->vf, buf, req->length, (u32)req->offset) : 0;
+	free(buf);
+	if (r) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
+	if (req->offset + req->length > h->size) h->size = req->offset + req->length;
+	rep->count = req->length;
+	return 0;
+}
+
+static int smb_flush(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_flush_request *req) { return 0; }
+static int smb_lock(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_lock_request *req) { return 0; }
+
+/* ---------- directories ---------- */
+
+static int smb_utf16_len(const char *s)
+{
+	int n = 0;
+	for (const u8 *p = (const u8 *)s; *p; p++) {
+		if ((*p & 0xC0) == 0x80) continue;
+		n += *p >= 0xF0 ? 2 : 1;
+	}
+	return n;
+}
+
+static int smb_match(const char *pat, const char *name)
+{
+	if (!*pat) return !*name;
+	if (*pat == '*' || *pat == '<') {
+		for (const char *n = name; ; n++) {
+			if (smb_match(pat + 1, n)) return 1;
+			if (!*n) return 0;
+		}
+	}
+	if (!*name) return (*pat == '.' || *pat == '"') && smb_match(pat + 1, name);
+	if (*pat == '?' || *pat == '>' || tolower((u8)*pat) == tolower((u8)*name)) return smb_match(pat + 1, name + 1);
+	return 0;
+}
+
+static int smb_dir_fixed(int cls)
+{
+	switch (cls) {
+	case SMB2_FILE_DIRECTORY_INFORMATION: return 64;
+	case SMB2_FILE_FULL_DIRECTORY_INFORMATION: return 68;
+	case SMB2_FILE_BOTH_DIRECTORY_INFORMATION: return 94;
+	case SMB2_FILE_ID_BOTH_DIRECTORY_INFORMATION: return 104;
+	case SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION: return 80;
+	case SMB2_FILE_NAMES_INFORMATION: return 12;
+	}
+	return 0;
+}
+
+static int smb_query_dir(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_query_directory_request *req, struct smb2_query_directory_reply *rep)
+{
+	smb_open *h = smb_handle(smb2, req->file_id);
+	if (!h) return smb_fail(smb2, SMB2_QUERY_DIRECTORY, SMB2_STATUS_FILE_CLOSED);
+	if (!h->isdir) return smb_fail(smb2, SMB2_QUERY_DIRECTORY, SMB2_STATUS_INVALID_PARAMETER);
+	int fixed = smb_dir_fixed(req->file_information_class);
+	if (!fixed) return smb_fail(smb2, SMB2_QUERY_DIRECTORY, SMB2_STATUS_INVALID_INFO_CLASS);
+	int first = !h->dl_loaded || (req->flags & (SMB2_RESTART_SCANS | SMB2_REOPEN));
+	if (first) {
+		free(h->dl.e);
+		memset(&h->dl, 0, sizeof(h->dl));
+		dirlist all = { 0 };
+		int r = v_listdir(h->path, &all);
+		if (!r && (dirlist_add(&h->dl, ".", 1, 0, 2026, 1, 1) || dirlist_add(&h->dl, "..", 1, 0, 2026, 1, 1))) r = -1;
+		for (int i = 0; !r && i < all.n; i++)
+			if (dirlist_add(&h->dl, all.e[i].name, all.e[i].isdir, all.e[i].size, all.e[i].year, all.e[i].mon, all.e[i].day)) r = -1;
+		free(all.e);
+		if (r) return smb_fail(smb2, SMB2_QUERY_DIRECTORY, r < 0 ? SMB2_STATUS_INSUFFICIENT_RESOURCES : smb_status(r));
+		h->dl_loaded = 1;
+		h->dl_pos = 0;
+		snprintf(h->pattern, sizeof(h->pattern), "%s", req->name && *req->name ? req->name : "*");
+	}
+	struct smb2_fileidbothdirectoryinformation *out = calloc(h->dl.n ? h->dl.n : 1, sizeof(*out) + 8);
+	if (!out) return smb_fail(smb2, SMB2_QUERY_DIRECTORY, SMB2_STATUS_INSUFFICIENT_RESOURCES);
+	int n = 0;
+	u32 used = 0;
+	int stride = (sizeof(*out) + 7) & ~7;
+	for (; h->dl_pos < h->dl.n; h->dl_pos++) {
+		fentry *e = &h->dl.e[h->dl_pos];
+		if (!smb_match(h->pattern, e->name)) continue;
+		u32 sz = (fixed + 2 * smb_utf16_len(e->name) + 7) & ~7;
+		if (used + sz > req->output_buffer_length) break;
+		struct smb2_fileidbothdirectoryinformation *f = (void *)((u8 *)out + n * stride);
+		time_t t = smb_day(e->year, e->mon, e->day);
+		f->creation_time.tv_sec = f->last_access_time.tv_sec = f->last_write_time.tv_sec = f->change_time.tv_sec = t;
+		f->end_of_file = e->isdir ? 0 : e->size;
+		f->allocation_size = (f->end_of_file + 4095) & ~4095ULL;
+		f->file_attributes = smb_attrs(e->name, e->isdir);
+		f->file_id = h->dl_pos + 1;
+		f->name = e->name;
+		used += sz;
+		n++;
+		if (req->flags & SMB2_RETURN_SINGLE_ENTRY) { h->dl_pos++; break; }
+	}
+	if (!n) {
+		free(out);
+		if (first) return smb_fail(smb2, SMB2_QUERY_DIRECTORY, SMB2_STATUS_NO_SUCH_FILE);
+		if (h->dl_pos < h->dl.n) return smb_fail(smb2, SMB2_QUERY_DIRECTORY, SMB2_STATUS_INFO_LENGTH_MISMATCH);
+		rep->output_buffer_length = 0;
+		return 0;
+	}
+	free(smb_scratch);
+	smb_scratch = out;
+	rep->output_buffer = (u8 *)out;
+	rep->output_buffer_length = n * stride;
+	return 0;
+}
+
+static int smb_notify(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_change_notify_request *req, struct smb2_change_notify_reply *rep)
+{
+	return smb_fail(smb2, SMB2_CHANGE_NOTIFY, SMB2_STATUS_NOT_SUPPORTED);
+}
+
+/* ---------- information ---------- */
+
+static void *smb_info_buf(size_t n)
+{
+	free(smb_scratch);
+	smb_scratch = calloc(1, n);
+	return smb_scratch;
+}
+
+static int smb_query_info(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_query_info_request *req, struct smb2_query_info_reply *rep)
+{
+	smb_open *h = smb_handle(smb2, req->file_id);
+	if (!h) return smb_fail(smb2, SMB2_QUERY_INFO, SMB2_STATUS_FILE_CLOSED);
+	struct smb2_timeval now = { time(NULL), 0 };
+	u64 eof = h->isdir ? 0 : h->size, alloc = (eof + 4095) & ~4095ULL;
+	u32 attrs = smb_attrs(h->path, h->isdir);
+	void *b = NULL;
+	u32 len = 0;
+
+	if (req->info_type == SMB2_0_INFO_FILE) {
+		switch (req->file_info_class) {
+		case SMB2_FILE_BASIC_INFORMATION: {
+			struct smb2_file_basic_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) { i->creation_time = i->last_access_time = i->last_write_time = i->change_time = now; i->file_attributes = attrs; }
+			break;
+		}
+		case SMB2_FILE_STANDARD_INFORMATION: {
+			struct smb2_file_standard_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) { i->allocation_size = alloc; i->end_of_file = eof; i->number_of_links = 1; i->delete_pending = h->delete_on_close; i->directory = h->isdir; }
+			break;
+		}
+		case SMB2_FILE_ALL_INFORMATION: {
+			struct smb2_file_all_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) {
+				i->basic.creation_time = i->basic.last_access_time = i->basic.last_write_time = i->basic.change_time = now;
+				i->basic.file_attributes = attrs;
+				i->standard.allocation_size = alloc;
+				i->standard.end_of_file = eof;
+				i->standard.number_of_links = 1;
+				i->standard.delete_pending = h->delete_on_close;
+				i->standard.directory = h->isdir;
+				i->index_number = (h - smb_files) + 1;
+				i->access_flags = 0x1f01ff;
+				i->name = (const u8 *)h->path;
+			}
+			break;
+		}
+		case SMB2_FILE_NETWORK_OPEN_INFORMATION: {
+			struct smb2_file_network_open_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) { i->creation_time = i->last_access_time = i->last_write_time = i->change_time = now; i->allocation_size = alloc; i->end_of_file = eof; i->file_attributes = attrs; }
+			break;
+		}
+		case SMB2_FILE_ATTRIBUTE_TAG_INFORMATION: {
+			struct smb2_file_attribute_tag_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) i->file_attributes = attrs;
+			break;
+		}
+		case SMB2_FILE_POSITION_INFORMATION:
+			b = smb_info_buf(len = sizeof(struct smb2_file_position_info));
+			break;
+		case SMB2_FILE_STREAM_INFORMATION: {
+			if (h->isdir) break;
+			struct smb2_file_stream_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) { i->stream_size = eof; i->stream_allocation_size = alloc; i->stream_name = "::$DATA"; }
+			break;
+		}
+		}
+	} else if (req->info_type == SMB2_0_INFO_FILESYSTEM) {
+		char rest[PATH_MAX_LEN];
+		int dev = split_path(h->path, rest);
+		u64 total = 0, avail = 0;
+		if (dev >= 0 && devices[dev].kind == DEV_FAT) {
+			struct statvfs st;
+			char root[16];
+			snprintf(root, sizeof(root), "%s:/", devices[dev].name);
+			if (statvfs(root, &st) == 0) { total = (u64)st.f_blocks * st.f_frsize / 4096; avail = (u64)st.f_bavail * st.f_frsize / 4096; }
+		}
+		if (!total) { total = 0x4000000; avail = 0x2000000; }     /* the FlippyDrive does not report sizes */
+		switch (req->file_info_class) {
+		case SMB2_FILE_FS_VOLUME_INFORMATION: {
+			struct smb2_file_fs_volume_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) { i->creation_time = now; i->volume_serial_number = 0x47435245; i->volume_label = (const u8 *)host_name; i->volume_label_length = strlen(host_name); }
+			break;
+		}
+		case SMB2_FILE_FS_SIZE_INFORMATION: {
+			struct smb2_file_fs_size_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) { i->total_allocation_units = total; i->available_allocation_units = avail; i->sectors_per_allocation_unit = 8; i->bytes_per_sector = 512; }
+			break;
+		}
+		case SMB2_FILE_FS_FULL_SIZE_INFORMATION: {
+			struct smb2_file_fs_full_size_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) { i->total_allocation_units = total; i->caller_available_allocation_units = i->actual_available_allocation_units = avail; i->sectors_per_allocation_unit = 8; i->bytes_per_sector = 512; }
+			break;
+		}
+		case SMB2_FILE_FS_ATTRIBUTE_INFORMATION: {
+			struct smb2_file_fs_attribute_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) { i->filesystem_attributes = 0x2 | 0x4; i->maximum_component_name_length = 255; i->filesystem_name = (const u8 *)"FAT"; i->filesystem_name_length = 3; }
+			break;
+		}
+		case SMB2_FILE_FS_DEVICE_INFORMATION: {
+			struct smb2_file_fs_device_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) i->device_type = FILE_DEVICE_DISK;
+			break;
+		}
+		case SMB2_FILE_FS_SECTOR_SIZE_INFORMATION: {
+			struct smb2_file_fs_sector_size_info *i = b = smb_info_buf(len = sizeof(*i));
+			if (i) i->logical_bytes_per_sector = i->physical_bytes_per_sector_for_atomicity = i->physical_bytes_per_sector_for_performance =
+			       i->file_system_effective_physical_bytes_per_sector_for_atomicity = 512;
+			break;
+		}
+		}
+	}
+	if (!b && len) return smb_fail(smb2, SMB2_QUERY_INFO, SMB2_STATUS_INSUFFICIENT_RESOURCES);
+	if (!b) return smb_fail(smb2, SMB2_QUERY_INFO, req->info_type == SMB2_0_INFO_FILE || req->info_type == SMB2_0_INFO_FILESYSTEM
+	                        ? SMB2_STATUS_INVALID_INFO_CLASS : SMB2_STATUS_NOT_SUPPORTED);
+	rep->output_buffer = b;
+	rep->output_buffer_length = len;
+	return 0;
+}
+
+static u32 smb_le32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+
+static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_set_info_request *req)
+{
+	smb_open *h = smb_handle(smb2, req->file_id);
+	if (!h) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_FILE_CLOSED);
+	const u8 *in = req->input_data;
+	u32 n = req->buffer_length;
+	if (req->info_type != SMB2_0_INFO_FILE) return 0;           /* security descriptors and quotas: ignored */
+	switch (req->file_info_class) {
+	case SMB2_FILE_BASIC_INFORMATION:
+	case SMB2_FILE_ALLOCATION_INFORMATION:
+	case SMB2_FILE_VALID_DATA_LENGTH_INFORMATION:
+		return 0;                                                  /* times are not kept */
+	case SMB2_FILE_DISPOSITION_INFORMATION:
+		if (n < 1) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_INVALID_PARAMETER);
+		if (in[0] && h->isdir) {
+			dirlist dl = { 0 };
+			int r = v_listdir(h->path, &dl);
+			int busy = r || dl.n;
+			free(dl.e);
+			if (busy) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_DIRECTORY_NOT_EMPTY);
+		}
+		h->delete_on_close = in[0] != 0;
+		return 0;
+	case SMB2_FILE_END_OF_FILE_INFORMATION: {
+		if (n < 8 || h->isdir) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_INVALID_PARAMETER);
+		u64 eof = smb_le32(in) | (u64)smb_le32(in + 4) << 32;
+		if (eof == h->size) return 0;
+		int r = smb_io_open(h, 1, eof == 0);
+		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
+		if (eof == 0) { h->size = 0; return 0; }
+		int kind = devices[h->vf.dev].kind;
+		if (kind == DEV_FAT) {
+			if (ftruncate(h->vf.fd, eof)) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_DISK_FULL);
+		} else if (kind == DEV_MEMCARD) {
+			if (eof > h->vf.mcap) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_DISK_FULL);
+			if (eof > h->vf.size) memset(h->vf.mem + h->vf.size, 0, eof - h->vf.size);
+			h->vf.size = eof;
+		} else if (eof < h->size) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_NOT_SUPPORTED);
+		h->size = eof;                                              /* FlippyDrive: grows as the data arrives */
+		return 0;
+	}
+	case SMB2_FILE_RENAME_INFORMATION: {
+		if (n < 20) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_INVALID_PARAMETER);
+		u32 nl = smb_le32(in + 16);
+		if (20 + nl > n || nl % 2) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_INVALID_PARAMETER);
+		const char *u8n = smb2_utf16_to_utf8((const uint16_t *)(in + 20), nl / 2);
+		char to[PATH_MAX_LEN];
+		int bad = !u8n || smb_path(u8n, to);
+		free((void *)u8n);
+		if (bad) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_OBJECT_NAME_INVALID);
+		if (!strcasecmp(to, h->path) && !strcmp(to, h->path)) return 0;
+		smb_io_close(h);
+		if (strcasecmp(to, h->path) && v_exists(to)) {
+			if (!in[0] || v_isdir(to)) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_OBJECT_NAME_COLLISION);
+			int d = v_delete(to);
+			if (d) return smb_fail(smb2, SMB2_SET_INFO, smb_status(d));
+		}
+		int r = do_rename(&smb_sess, h->path, to);
+		say("SMB rename %s -> %s: %d\n", h->path, to, r);
+		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
+		snprintf(h->path, sizeof(h->path), "%s", to);
+		return 0;
+	}
+	}
+	return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_NOT_SUPPORTED);
+}
+
+static int smb_ioctl(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_ioctl_request *req, struct smb2_ioctl_reply *rep)
+{
+	if (req->ctl_code == SMB2_FSCTL_VALIDATE_NEGOTIATE_INFO) {
+		memset(rep, 0, sizeof(*rep));
+		rep->ctl_code = req->ctl_code;
+		memcpy(rep->file_id, req->file_id, SMB2_FD_SIZE);
+		return 0;
+	}
+	if (req->ctl_code == SMB2_FSCTL_DFS_GET_REFERRALS || req->ctl_code == SMB2_FSCTL_DFS_GET_REFERRALS_EX)
+		return smb_fail(smb2, SMB2_IOCTL, SMB2_STATUS_FS_DRIVER_REQUIRED);
+	return smb_fail(smb2, SMB2_IOCTL, SMB2_STATUS_NOT_SUPPORTED);
+}
+
+static struct smb2_server_request_handlers smb_handlers = {
+	.destruction_event = smb_destroyed,
+	.authorize_user = smb_authorize,
+	.session_established = smb_ok,
+	.logoff_cmd = smb_ok,
+	.tree_connect_cmd = smb_tree_connect,
+	.tree_disconnect_cmd = smb_tree_disconnect,
+	.create_cmd = smb_create,
+	.close_cmd = smb_close,
+	.flush_cmd = smb_flush,
+	.read_cmd = smb_read,
+	.write_cmd = smb_write,
+	.lock_cmd = smb_lock,
+	.ioctl_cmd = smb_ioctl,
+	.cancel_cmd = smb_ok,
+	.echo_cmd = smb_ok,
+	.query_directory_cmd = smb_query_dir,
+	.change_notify_cmd = smb_notify,
+	.query_info_cmd = smb_query_info,
+	.set_info_cmd = smb_set_info,
+};
+
+/* one client at a time: the console has 16 sockets in total */
+static void smb_new_client(struct smb2_context *smb2, void *arg)
+{
+	int free_slot = -1, others = 0;
+	for (int i = 0; i < 4; i++) {
+		if (!smb_ctx[i]) free_slot = i;
+		else if (smb2_get_fd(smb_ctx[i]) >= 0) others++;
+	}
+	if (others || free_slot < 0 || quitting) { smb2_close_context(smb2); return; }
+	smb_ctx[free_slot] = smb2;
+	smb2_set_version(smb2, SMB2_VERSION_ANY);
+}
+
+static void *smb_thread(void *arg)
+{
+	smb_running = 1;
+	int r = smb2_serve_port(&smb_srv, 2, smb_new_client, NULL);
+	if (r) say("SMB server stopped: %s\n", smb_srv.error[0] ? smb_srv.error : strerror(-r));
+	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used) smb_release(&smb_files[i]);
+	smb_running = 0;
+	return NULL;
+}
+
+static void smb_start(void)
+{
+	smb_sess.id = MAX_SESSIONS + MAX_SHELLS + MAX_SSH + 1;
+	smb_sess.buf = memalign(32, IO_SIZE);
+	smb_sess.fi = memalign(32, sizeof(flippyfileinfo));
+	smb_sess.fi2 = memalign(32, sizeof(flippyfileinfo));
+	if (!smb_sess.buf || !smb_sess.fi || !smb_sess.fi2) { say("SMB: out of memory\n"); return; }
+	memset(&smb_srv, 0, sizeof(smb_srv));
+	smb_srv.handlers = &smb_handlers;
+	smb_srv.port = SMB_PORT;
+	smb_srv.signing_enabled = 1;
+	smb_srv.allow_anonymous = !ssh_password[0];
+	smb_srv.max_transact_size = 65536;
+	smb_srv.max_read_size = SMB_IO_MAX;
+	smb_srv.max_write_size = SMB_IO_MAX;
+	memcpy(smb_srv.guid, "gcremote-smb-srv", 16);
+	snprintf(smb_srv.hostname, sizeof(smb_srv.hostname), "%s", host_name);
+	lwp_t th;
+	start_thread(&th, smb_thread, NULL, 128 * 1024, "the SMB server");
+}
+
+static void smb_stop(void)
+{
+	smb_srv.stop_requested = 1;
+}
