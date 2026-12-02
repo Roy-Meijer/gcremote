@@ -119,8 +119,8 @@ static flippyfileinfo bk_fi ATTRIBUTE_ALIGN(32);
 /* the card for settings and backups: the one gcremote was started from, else the first card */
 static int home_dev(void)
 {
-	if (launch_dev >= 0 && launch_dev < NDEV && devices[launch_dev].mounted && devices[launch_dev].kind != DEV_MEMCARD) return launch_dev;
-	for (int i = 0; i < NDEV; i++) if (devices[i].mounted && devices[i].kind != DEV_MEMCARD) return i;
+	if (launch_dev >= 0 && launch_dev < NDEV && devices[launch_dev].mounted && devices[launch_dev].kind <= DEV_FAT) return launch_dev;
+	for (int i = 0; i < NDEV; i++) if (devices[i].mounted && devices[i].kind <= DEV_FAT) return i;
 	return -1;
 }
 

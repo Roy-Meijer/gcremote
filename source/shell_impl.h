@@ -653,6 +653,7 @@ static void cmd_df(cmdctx *c)
 	for (int i = 0; i < NDEV; i++) {
 		if (!devices[i].mounted) continue;
 		if (devices[i].kind == DEV_FLIPPY) { term_printf(c->t, "%-8s %10s %10s %10s  (the FlippyDrive does not report sizes)\n", devices[i].name, "?", "?", "?"); continue; }
+		if (devices[i].kind == DEV_DVD) { term_printf(c->t, "%-8s %10u %10u %10u  (read only)\n", devices[i].name, (u32)(dvd_size >> 20), (u32)(dvd_size >> 20), 0u); continue; }
 		struct statvfs st;
 		char root[16];
 		snprintf(root, sizeof(root), "%s:/", devices[i].name);
