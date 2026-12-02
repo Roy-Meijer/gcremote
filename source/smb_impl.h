@@ -34,6 +34,9 @@ typedef struct {
 	int dl_loaded, dl_pos;
 	char pattern[128];
 	time_t mtime;
+	int pipe;                 /* the srvsvc pipe: share lists for Explorer */
+	u8 *pout;                 /* its answer, waiting to be read */
+	int poutlen;
 } smb_open;
 
 static struct smb2_server smb_srv;
@@ -160,6 +163,7 @@ static void smb_release(smb_open *h)
 	}
 	free(h->fi);
 	free(h->dl.e);
+	free(h->pout);
 	u16 gen = h->gen;
 	memset(h, 0, sizeof(*h));
 	h->gen = gen;                                /* a stale file id never matches a new handle */
@@ -238,11 +242,173 @@ static int smb_destroyed(struct smb2_server *srv, struct smb2_context *smb2)
 static int smb_ok(struct smb2_server *srv, struct smb2_context *smb2) { return 0; }
 static int smb_tree_disconnect(struct smb2_server *srv, struct smb2_context *smb2, const uint32_t tree_id) { return 0; }
 
+/* ---------- srvsvc: the list of shares (DCE/RPC over the pipe) ---------- */
+
+static const u8 rpc_ndr[20] = { 0x04, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60, 2, 0, 0, 0 };
+static const u8 rpc_srvsvc[16] = { 0xc8, 0x4f, 0x32, 0x4b, 0x70, 0x16, 0xd3, 0x01, 0x12, 0x78, 0x5a, 0x47, 0xbf, 0x6e, 0xe1, 0x88 };
+
+static void put_le16(u8 *p, u32 v) { p[0] = v; p[1] = v >> 8; }
+static void put_le32(u8 *p, u32 v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static u32 get_le16(const u8 *p) { return p[0] | p[1] << 8; }
+
+/* a conformant varying UTF-16 string, padded to 4 bytes */
+static int rpc_wstr(u8 *o, const char *s)
+{
+	int n = strlen(s) + 1, k = 12;
+	put_le32(o, n); put_le32(o + 4, 0); put_le32(o + 8, n);
+	for (int i = 0; i < n; i++, k += 2) put_le16(o + k, (u8)s[i]);
+	while (k % 4) o[k++] = 0;
+	return k;
+}
+
+static const struct { const char *name, *remark; u32 type; } rpc_shares[] = {
+	{ "gc", "GameCube", 0 }, { "IPC$", "IPC", 0x80000003 },
+};
+#define RPC_NSHARES 2
+
+/* SHARE_INFO_0, _1 or _2 for every share (or one), with the deferred strings after the array */
+static int rpc_share_info(u8 *o, int level, int only)
+{
+	int k = 0, first = only < 0 ? 0 : only, last = only < 0 ? RPC_NSHARES : only + 1;
+	for (int i = first; i < last; i++) {
+		put_le32(o + k, 0x20008 + i * 16); k += 4;
+		if (level >= 1) { put_le32(o + k, rpc_shares[i].type); put_le32(o + k + 4, 0x2000C + i * 16); k += 8; }
+		if (level == 2) {
+			put_le32(o + k, 0); put_le32(o + k + 4, 0xFFFFFFFF); put_le32(o + k + 8, 0);   /* permissions, max and current users */
+			put_le32(o + k + 12, 0x20010 + i * 16); put_le32(o + k + 16, 0); k += 20;     /* path, no password */
+		}
+	}
+	for (int i = first; i < last; i++) {
+		k += rpc_wstr(o + k, rpc_shares[i].name);
+		if (level >= 1) k += rpc_wstr(o + k, rpc_shares[i].remark);
+		if (level == 2) k += rpc_wstr(o + k, i ? "" : "C:\\");
+	}
+	return k;
+}
+
+/* skips an optional server name: unique pointer + string */
+static int rpc_skip_name(const u8 *s, int n, int k, int unique)
+{
+	if (unique) {
+		if (k + 4 > n) return -1;
+		u32 ref = s[k] | s[k + 1] << 8 | s[k + 2] << 16 | (u32)s[k + 3] << 24;
+		k += 4;
+		if (!ref) return k;
+	}
+	if (k + 12 > n) return -1;
+	u32 actual = s[k + 8] | s[k + 9] << 8 | s[k + 10] << 16 | (u32)s[k + 11] << 24;
+	k += 12 + actual * 2;
+	return (k + 3) & ~3;
+}
+
+/* answers one DCE/RPC PDU; the length of the answer, 0 for none */
+static int rpc_answer(const u8 *in, int n, u8 *out)
+{
+	if (n < 16 || in[0] != 5 || !(in[4] & 0x10)) return 0;           /* version 5, little endian only */
+	int type = in[2];
+	memset(out, 0, 24);
+	out[0] = 5; out[2] = type == 11 ? 12 : 2; out[3] = 3; out[4] = 0x10;
+	memcpy(out + 12, in + 12, 4);                                       /* call id */
+	int k;
+	if (type == 11) {                                                    /* bind -> bind_ack */
+		if (n < 29) return 0;
+		put_le16(out + 16, 4280); put_le16(out + 18, 4280); put_le32(out + 20, 0x5347);
+		static const char addr[] = "\\PIPE\\srvsvc";
+		put_le16(out + 24, sizeof(addr));
+		memcpy(out + 26, addr, sizeof(addr));
+		k = (26 + sizeof(addr) + 3) & ~3;
+		int nctx = in[24], p = 28;
+		out[k] = nctx; k += 4;
+		for (int c = 0; c < nctx && p + 24 <= n; c++) {
+			int ntr = in[p + 2], ok = !memcmp(in + p + 4, rpc_srvsvc, 16), ndr = 0, feature = 0;
+			for (int t = 0; t < ntr && p + 24 + 20 * (t + 1) <= n; t++) {
+				const u8 *ts = in + p + 24 + 20 * t;
+				if (!memcmp(ts, rpc_ndr, 20)) ndr = 1;
+				if (ts[0] == 0x2c && ts[1] == 0x1c && ts[2] == 0xb7 && ts[3] == 0x6c) feature = 1;   /* bind time features */
+			}
+			if (ok && ndr) { put_le16(out + k, 0); memcpy(out + k + 4, rpc_ndr, 20); }
+			else if (feature) put_le16(out + k, 3);                         /* negotiate ack, no features */
+			else { put_le16(out + k, 2); put_le16(out + k + 2, 2); }       /* rejected: syntax not supported */
+			k += 24;
+			p += 24 + 20 * ntr;
+		}
+	} else if (type == 0) {                                              /* request -> response */
+		if (n < 24) return 0;
+		int opnum = get_le16(in + 22);
+		const u8 *st = in + 24;
+		int sn = n - 24, o = 24;
+		memcpy(out + 20, in + 20, 2);                                  /* context id */
+		u8 *r = out + o;
+		int level = -1, rk = 0;
+		if (opnum == 15) {                                               /* NetrShareEnum */
+			int q = rpc_skip_name(st, sn, 0, 1);
+			if (q >= 0 && q + 4 <= sn) level = st[q] | st[q + 1] << 8 | st[q + 2] << 16 | st[q + 3] << 24;
+			put_le32(r, level); put_le32(r + 4, level);
+			if (level >= 0 && level <= 2) {
+				put_le32(r + 8, 0x20000); put_le32(r + 12, RPC_NSHARES); put_le32(r + 16, 0x20004); put_le32(r + 20, RPC_NSHARES);
+				rk = 24 + rpc_share_info(r + 24, level, -1);
+				put_le32(r + rk, RPC_NSHARES); put_le32(r + rk + 4, 0); put_le32(r + rk + 8, 0);
+				rk += 12;
+			} else { put_le32(r + 8, 0); put_le32(r + 12, 0); put_le32(r + 16, 0); put_le32(r + 20, 0x7C); rk = 24; }
+		} else if (opnum == 16) {                                        /* NetrShareGetInfo */
+			int q = rpc_skip_name(st, sn, 0, 1), share = -1;
+			int q2 = q >= 0 ? rpc_skip_name(st, sn, q, 0) : -1;
+			if (q2 >= 0 && q2 + 4 <= sn) level = st[q2] | st[q2 + 1] << 8 | st[q2 + 2] << 16 | st[q2 + 3] << 24;
+			if (q >= 0 && q + 12 <= sn) {
+				char nm[16] = "";
+				u32 len = st[q + 8] | st[q + 9] << 8;
+				for (u32 i = 0; i + 1 < len && i < 15 && q + 12 + 2 * i < sn; i++) nm[i] = st[q + 12 + 2 * i];
+				for (int i = 0; i < RPC_NSHARES; i++) if (!strcasecmp(nm, rpc_shares[i].name)) share = i;
+			}
+			put_le32(r, level);
+			if (level >= 0 && level <= 2 && share >= 0) {
+				put_le32(r + 4, 0x20000);
+				rk = 8 + rpc_share_info(r + 8, level, share);
+				put_le32(r + rk, 0); rk += 4;
+			} else { put_le32(r + 4, 0); put_le32(r + 8, share < 0 ? 0x906 : 0x7C); rk = 12; }   /* no such share / bad level */
+		} else {                                                         /* anything else: fault, operation out of range */
+			out[2] = 3;
+			put_le32(r, 0x1c010002);
+			rk = 8;
+		}
+		put_le32(out + 16, rk);
+		k = o + rk;
+	} else return 0;
+	put_le16(out + 8, k);
+	return k;
+}
+
+static int smb_pipe_write(smb_open *h, const u8 *data, int n)
+{
+	u8 *out = malloc(4096);
+	if (!out) return -1;
+	free(h->pout);
+	h->pout = out;
+	h->poutlen = rpc_answer(data, n, out);
+	return 0;
+}
+
 /* ---------- open / close ---------- */
 
 static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_create_request *req, struct smb2_create_reply *rep)
 {
 	char path[PATH_MAX_LEN];
+	if (req->name && !strcasecmp(req->name, "srvsvc")) {
+		smb_open *h = NULL;
+		for (int i = 0; i < SMB_MAX_OPEN && !h; i++) if (!smb_files[i].used) h = &smb_files[i];
+		if (!h) return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_TOO_MANY_OPENED_FILES);
+		u16 gen = h->gen + 1;
+		memset(h, 0, sizeof(*h));
+		h->gen = gen;
+		h->used = h->pipe = 1;
+		h->ctx = smb2;
+		strcpy(h->path, "/srvsvc");
+		rep->create_action = SMB_OPENED;
+		rep->file_attributes = SMB2_FILE_ATTRIBUTE_NORMAL;
+		smb_file_id(h, rep->file_id);
+		smb_last = h;
+		return 0;
+	}
 	if (smb_path(req->name, path)) return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_OBJECT_NAME_INVALID);
 	int isdir = v_isdir(path);
 	s64 size = isdir ? 0 : v_filesize(path);
@@ -326,6 +492,14 @@ static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct s
 {
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_FILE_CLOSED);
+	if (h->pipe) {
+		if (!h->poutlen) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_END_OF_FILE);
+		rep->data = h->pout;
+		rep->data_length = h->poutlen;
+		h->pout = NULL;
+		h->poutlen = 0;
+		return 0;
+	}
 	if (h->isdir) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INVALID_DEVICE_REQUEST);
 	if (h->mode != 2) {
 		int r = smb_io_open(h, 0, 0);
@@ -347,6 +521,11 @@ static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct 
 {
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_FILE_CLOSED);
+	if (h->pipe) {
+		if (smb_pipe_write(h, req->buf, req->length)) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_INSUFFICIENT_RESOURCES);
+		rep->count = req->length;
+		return 0;
+	}
 	if (h->isdir || !h->want_write) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_ACCESS_DENIED);
 	int r = smb_io_open(h, 1, 0);
 	if (r) return smb_fail(smb2, SMB2_WRITE, smb_status(r));
@@ -661,10 +840,19 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 
 static int smb_ioctl(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_ioctl_request *req, struct smb2_ioctl_reply *rep)
 {
-	if (req->ctl_code == SMB2_FSCTL_VALIDATE_NEGOTIATE_INFO) {
+	if (req->ctl_code == SMB2_FSCTL_PIPE_TRANSCEIVE) {
+		smb_open *h = smb_handle(smb2, req->file_id);
+		if (!h || !h->pipe) return smb_fail(smb2, SMB2_IOCTL, SMB2_STATUS_INVALID_DEVICE_REQUEST);
+		if (smb_pipe_write(h, req->input, req->input_count)) return smb_fail(smb2, SMB2_IOCTL, SMB2_STATUS_INSUFFICIENT_RESOURCES);
 		memset(rep, 0, sizeof(*rep));
 		rep->ctl_code = req->ctl_code;
 		memcpy(rep->file_id, req->file_id, SMB2_FD_SIZE);
+		free(smb_scratch);
+		smb_scratch = h->pout;
+		rep->output = h->pout;
+		rep->output_count = h->poutlen;
+		h->pout = NULL;
+		h->poutlen = 0;
 		return 0;
 	}
 	if (req->ctl_code == SMB2_FSCTL_DFS_GET_REFERRALS || req->ctl_code == SMB2_FSCTL_DFS_GET_REFERRALS_EX)
