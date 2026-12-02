@@ -697,6 +697,9 @@ static const helpentry helptab[] = {
 	{ "format",  "format slot slot",            "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format sdb sdb. Cards: sda, sdb, sd2, gcl, mmca, mmcb, mmc2. "
 	                                                                             "The FlippyDrive card and the card gcremote was started from are refused." },
 	{ "info",    "info",                        "version, address, cards",       NULL },
+	{ "wget",    "wget [-q] [-O file] url",     "download from the internet",    "http and https (certificates checked; more authorities in .gcremote/cacert.pem). Saves in the current folder." },
+	{ "update",  "update [install [-f]]",       "update gcremote from GitHub",   "update shows the newest release; update install downloads it, checks its checksum, starts it, and "
+	                                                                             "replaces the old file once the new one has run for a minute. The old file stays until then." },
 	{ "screenshot", "screenshot",               "save the TV picture as a PNG",  "640x480, in screenshots/ on the card gcremote was started from." },
 	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether a Game Boy Player is attached and what is in its slot. Only reads; switches nothing on." },
 	{ "log",     "log [lines]",                 "recent activity",               "The same as the list on the TV." },
@@ -988,6 +991,8 @@ static void cmd_date(term *t, int argc, char **argv);
 static void cmd_hostname(term *t, int argc, char **argv);
 static void cmd_gbp(term *t, int argc, char **argv);
 static void cmd_screenshot(term *t);
+static void cmd_wget(cmdctx *c);
+static void cmd_update(cmdctx *c);
 
 static int shell_run_one(term *t, char *line);
 
@@ -1262,6 +1267,8 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "hostname")) cmd_hostname(t, argc, argv);
 	else if (!strcmp(cmd, "gbp")) cmd_gbp(t, argc, argv);
 	else if (!strcmp(cmd, "screenshot")) cmd_screenshot(t);
+	else if (!strcmp(cmd, "wget")) cmd_wget(&c);
+	else if (!strcmp(cmd, "update")) cmd_update(&c);
 	else if (!strcmp(cmd, "clear") || !strcmp(cmd, "cls")) term_puts(t, "\x1b[2J\x1b[H");
 	else if (!strcmp(cmd, "passwd")) cmd_passwd(t);
 	else if (!strcmp(cmd, "config")) cmd_config(t, argc, argv);

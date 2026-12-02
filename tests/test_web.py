@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""wget and update tests against local HTTP/HTTPS servers. usage: test_web.py <host binary> <parent dir> <a real .dol>"""
+import hashlib, http.server, json, os, random, shutil, socketserver, ssl, subprocess, sys, tempfile, threading, time
+BIN, PARENT, DOL = sys.argv[1:4]
+PORT = int(os.environ.get("FTP_PORT", "2121"))
+HTTP, HTTPS, BADTLS = PORT + 40, PORT + 41, PORT + 42
+passes, fails = 0, []
+def check(n, c, d=""):
+    global passes
+    if c: passes += 1
+    else: fails.append(n); print("FAIL", n, repr(d)[:500])
+
+W = tempfile.mkdtemp(prefix="web.", dir=PARENT)
+def openssl(*a): subprocess.run(["openssl"] + list(a), cwd=W, capture_output=True, check=True)
+for ca in ("ca", "badca"):
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", ca + ".key", "-out", ca + ".pem", "-days", "3", "-subj", "/CN=gcremote test " + ca)
+for name, ca in (("srv", "ca"), ("bad", "badca")):
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", name + ".key", "-out", name + ".csr", "-subj", "/CN=localhost")
+    open(os.path.join(W, name + ".ext"), "w").write("subjectAltName=DNS:localhost\n")
+    openssl("x509", "-req", "-in", name + ".csr", "-CA", ca + ".pem", "-CAkey", ca + ".key", "-CAcreateserial", "-out", name + ".pem", "-days", "2", "-extfile", name + ".ext")
+
+blob = random.Random(9).randbytes(3_000_000)
+dol = open(DOL, "rb").read()
+newdol = bytearray(dol); newdol[-1] ^= 0xFF; newdol = bytes(newdol)          # a different, still valid DOL
+digest = {"good": hashlib.sha256(newdol).hexdigest()}
+
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def send(self, code, body, headers=()):
+        self.send_response(code)
+        for k, v in headers: self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        p = self.path
+        if p == "/file.bin": self.send(200, blob)
+        elif p == "/redirect": self.send(302, b"", [("Location", "/file.bin")])
+        elif p == "/chunked":
+            self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
+            for k in range(0, len(blob), 70000):
+                part = blob[k:k + 70000]; self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+        elif p == "/nolen":
+            self.send_response(200); self.send_header("Connection", "close"); self.end_headers(); self.wfile.write(blob[:100000]); self.close_connection = True
+        elif p == "/api/latest":
+            asset = {"name": "gcremote.dol", "browser_download_url": "https://localhost:%d/dl/gcremote.dol" % HTTPS, "digest": "sha256:" + digest["good"]}
+            self.send(200, json.dumps({"tag_name": "v9.9.9", "assets": [{"name": "gcremote.zip", "browser_download_url": "x"}, asset]}, indent=2).encode())
+        elif p == "/dl/gcremote.dol": self.send(200, newdol)
+        else: self.send(404, b"nope")
+
+class TS(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
+def serve(port, cert=None):
+    s = TS(("127.0.0.1", port), H)
+    if cert:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(os.path.join(W, cert + ".pem"), os.path.join(W, cert + ".key"))
+        s.socket = ctx.wrap_socket(s.socket, server_side=True)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+serve(HTTP); serve(HTTPS, "srv"); serve(BADTLS, "bad")
+
+class Server:
+    def __init__(self, argv0, run=None, env=None):
+        self.run = run or tempfile.mkdtemp(prefix="websrv.", dir=PARENT)
+        os.makedirs(os.path.join(self.run, "flippyroot", "apps", "gcremote"), exist_ok=True)
+        os.makedirs(os.path.join(self.run, "flippyroot", ".gcremote"), exist_ok=True)
+        os.makedirs(os.path.join(self.run, "sda:"), exist_ok=True)
+        shutil.copy(os.path.join(W, "ca.pem"), os.path.join(self.run, "flippyroot", ".gcremote", "cacert.pem"))
+        e = dict(os.environ, TZ="UTC", GCREMOTE_TEST_UPDATE_API="https://localhost:%d/api/latest" % HTTPS,
+                 LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"))
+        e.update(env or {})
+        self.log = open(os.path.join(self.run, "server.log"), "ab")
+        self.p = subprocess.Popen([argv0], executable=BIN, cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT, env=e)
+        time.sleep(2.5)
+    def stop(self):
+        if self.p.poll() is None:
+            self.p.send_signal(15)
+            try: self.p.wait(8)
+            except subprocess.TimeoutExpired: self.p.kill()
+        t = open(os.path.join(self.run, "server.log"), errors="replace").read()
+        check("server clean", "Sanitizer" not in t and "runtime error" not in t, t[-500:])
+def ssh(cmd):
+    p = subprocess.run(["ssh", "-p", str(PORT + 1), "-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "LogLevel=ERROR",
+                        "-o", "BatchMode=yes", "-o", "PubkeyAuthentication=no", "gc@127.0.0.1", cmd], capture_output=True, timeout=120)
+    return p.stdout.decode(errors="replace") + p.stderr.decode(errors="replace")
+
+s = Server("flippy:/apps/gcremote/default.dol")
+fl = lambda *p: os.path.join(s.run, "flippyroot", *p)
+rd = lambda *p: open(fl(*p), "rb").read() if os.path.exists(fl(*p)) else None
+out = ssh("cd /flippy && wget -q http://localhost:%d/file.bin" % HTTP)
+check("wget http, name from the address", rd("file.bin") == blob, out)
+out = ssh("cd /flippy && wget http://localhost:%d/file.bin" % HTTP)
+check("wget will not overwrite without -O", "exists" in out and rd("file.bin") == blob, out)
+out = ssh("wget -q https://localhost:%d/file.bin -O /flippy/tls.bin" % HTTPS)
+check("wget https with a trusted certificate", rd("tls.bin") == blob, out)
+out = ssh("wget -q https://localhost:%d/redirect -O /flippy/redir.bin" % HTTPS)
+check("wget follows a redirect", rd("redir.bin") == blob, out)
+out = ssh("wget -q https://localhost:%d/chunked -O /flippy/chunked.bin" % HTTPS)
+check("wget chunked transfer", rd("chunked.bin") == blob, out)
+out = ssh("wget -q http://localhost:%d/nolen -O /flippy/nolen.bin" % HTTP)
+check("wget without a length (until the end)", rd("nolen.bin") == blob[:100000], out)
+out = ssh("wget -q https://localhost:%d/missing -O /flippy/missing.bin" % HTTPS)
+check("wget reports a 404 and keeps no file", "404" in out and rd("missing.bin") is None, out)
+out = ssh("wget -q https://localhost:%d/file.bin -O /flippy/bad.bin" % BADTLS)
+check("wget refuses an untrusted certificate", "unknown authority" in out and rd("bad.bin") is None, out)
+out = ssh("wget -q http://localhost:1/x -O /flippy/x.bin")
+check("wget reports a refused connection", "cannot connect" in out, out)
+
+out = ssh("update")
+check("update shows the newer release", "v9.9.9 (newer)" in out and "update install" in out, out)
+digest["good"] = "0" * 64
+out = ssh("update install")
+check("a download with the wrong checksum is not installed", "checksum" in out and rd("apps", "gcremote", "default-next.dol") is None, out)
+digest["good"] = hashlib.sha256(newdol).hexdigest()
+open(fl("apps", "gcremote", "default.dol"), "wb").write(dol)
+out = ssh("update install")
+code = s.p.wait(10) if s.p.poll() is None else s.p.returncode
+check("update install saves the new build next to the old one and starts it", rd("apps", "gcremote", "default-next.dol") == newdol and code == 77, (out, code))
+check("the old file stays until the new one has run", rd("apps", "gcremote", "default.dol") == dol)
+check("the update note is saved", os.path.exists(fl(".gcremote", "update")))
+s.stop()
+
+s2 = Server("flippy:/apps/gcremote/default-next.dol", run=s.run, env={"GCREMOTE_TEST_PROMOTE_MS": "1500"})
+time.sleep(3)
+check("the new build replaces the old file after running a while", rd("apps", "gcremote", "default.dol") == newdol and not os.path.exists(fl(".gcremote", "update")))
+s2.stop()
+
+print("\nweb: %d passed, %d failed" % (passes, len(fails)))
+for n in fails: print("  FAILED:", n)
+sys.exit(1 if fails else 0)

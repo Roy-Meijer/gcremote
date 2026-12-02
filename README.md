@@ -39,6 +39,8 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 - **Format SD cards** as FAT32 (never the card gcremote was started from)
 - **Remote restart and update:** upload a new `.dol` and start it with `run` or `SITE RUN`
 - **Clock** set from the internet, **network name** (NetBIOS), so Windows finds it as `gamecube`
+- **Internet:** `wget` (http and https, certificates checked) and `update`, which installs the newest gcremote release
+  from GitHub: checksum checked, the new build started, and the old file replaced only after the new one has run a minute
 - **Screenshots** of the TV picture as a 640x480 PNG (`screenshot`, or `SITE SCREENSHOT` over FTP)
 - **Game Boy Player** detection (`gbp`)
 
@@ -96,6 +98,9 @@ make
 `tools/deploy.py` installs a new build on a running console over FTP and only replaces the
 working copy once the new build answers.
 
+A release is tagged `v<VERSION>` (the `VERSION` in `source/main.c`) and carries the two files `make dist` makes:
+`gcremote-<VERSION>.zip` and `gcremote.dol` (the one `update` downloads).
+
 ## Not tested on real hardware yet
 
 These work in the emulated test setup but have not run on a console yet:
@@ -105,6 +110,7 @@ These work in the emulated test setup but have not run on a console yet:
 - The settings menu on the TV, a fixed IP address, services switched off
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
+- `wget` and `update` on the console (tested against local servers and real sites from the Linux build)
 - `gcplay.py` on Windows (tested on Linux with Dolphin 2503 and mGBA 0.10.5)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers), and the real TV picture in `screenshot`
@@ -116,4 +122,5 @@ GPL-3.0-or-later. See [LICENSE](LICENSE).
 Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file API, GPL-2.0-or-later),
 [wolfSSL](https://github.com/wolfSSL/wolfssl) and [wolfSSH](https://github.com/wolfSSL/wolfssh) (GPL-3.0),
 [libsmb2](https://github.com/sahlberg/libsmb2) (LGPL-2.1).
+Root certificates from the Mozilla CA list (`tools/make_cacerts.py`).
 Game Boy Player register layout from [Dolphin](https://github.com/dolphin-emu/dolphin).
