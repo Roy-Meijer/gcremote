@@ -34,8 +34,10 @@ CRYPT_C   := $(filter-out $(addprefix $(WOLFSSL)/wolfcrypt/src/,$(addsuffix .c,$
                $(wildcard $(WOLFSSL)/wolfcrypt/src/async*.c) $(wildcard $(WOLFSSL)/wolfcrypt/src/*_asm.c) \
                $(wildcard $(WOLFSSL)/wolfcrypt/src/*_test.c),$(wildcard $(WOLFSSL)/wolfcrypt/src/*.c))
 SSH_C     := $(addprefix $(WOLFSSH)/src/,internal.c ssh.c io.c log.c port.c keygen.c ossh.c)
+TLS_C     := $(addprefix $(WOLFSSL)/src/,internal.c wolfio.c keys.c ssl.c tls.c tls13.c)
 WOLF_O    := $(patsubst $(WOLFSSL)/wolfcrypt/src/%.c,$(BUILD)/wolf/crypt_%.o,$(CRYPT_C)) \
-             $(patsubst $(WOLFSSH)/src/%.c,$(BUILD)/wolf/ssh_%.o,$(SSH_C))
+             $(patsubst $(WOLFSSH)/src/%.c,$(BUILD)/wolf/ssh_%.o,$(SSH_C)) \
+             $(patsubst $(WOLFSSL)/src/%.c,$(BUILD)/wolf/tls_%.o,$(TLS_C))
 WOLF_FLAGS = -O2 -g $(MACHDEP) -ffunction-sections -fdata-sections $(DEFS) -I$(SOURCES) -I$(WOLFSSL) -I$(WOLFSSH) -I$(LIBOGC_INC) -Wno-cpp
 
 .PHONY: all clean dist
@@ -53,13 +55,18 @@ $(BUILD)/wolf/ssh_%.o: $(WOLFSSH)/src/%.c $(SOURCES)/user_settings.h
 	@echo $(notdir $<)
 	@$(CC) $(WOLF_FLAGS) -c $< -o $@
 
+$(BUILD)/wolf/tls_%.o: $(WOLFSSL)/src/%.c $(SOURCES)/user_settings.h
+	@mkdir -p $(dir $@)
+	@echo $(notdir $<)
+	@$(CC) $(WOLF_FLAGS) -c $< -o $@
+
 $(BUILD)/libgcssh.a: $(WOLF_O)
 	@rm -f $@
 	@$(AR) rcs $@ $^
 
-VERSION := $(shell sed -n 's/^\#define BUILD *"\(.*\)"/\1/p' $(SOURCES)/main.c)
+VERSION := $(shell sed -n 's/^\#define VERSION *"\(.*\)".*/\1/p' $(SOURCES)/main.c)
 
-# release zip: apps/gcremote/default.dol + opening.bnr
+# release files: gcremote-<version>.zip (apps/gcremote/default.dol + opening.bnr) and gcremote.dol for update
 dist: all
 	@rm -rf $(BUILD)/dist && mkdir -p $(BUILD)/dist/apps/$(TARGET)
 	@cp $(TARGET).dol $(BUILD)/dist/apps/$(TARGET)/default.dol

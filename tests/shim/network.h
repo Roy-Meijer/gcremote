@@ -50,6 +50,7 @@ static inline s32 net_bind(s32 s, struct sockaddr *a, socklen_t l)
 	return bind(s, a, l) ? -1 : 0;
 }
 static inline s32 net_listen(s32 s, u32 backlog) { return listen(s, backlog) ? -1 : 0; }
+static inline s32 net_connect(s32 s, struct sockaddr *a, socklen_t l) { return connect(s, a, l) ? -1 : 0; }
 static inline s32 net_accept(s32 s, struct sockaddr *a, socklen_t *l)
 {
 	int c = accept(s, a, l);

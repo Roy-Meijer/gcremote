@@ -9,7 +9,6 @@
 #define SIZEOF_LONG 4
 #define SIZEOF_LONG_LONG 8
 #endif
-#define WOLFCRYPT_ONLY               /* wolfSSH only needs the crypto part */
 #define WOLFSSL_WOLFSSH              /* the extras wolfSSH needs from wolfCrypt */
 #define NO_FILESYSTEM
 #define NO_WRITEV
@@ -40,8 +39,25 @@ int gcremote_rand_seed(unsigned char *output, unsigned int sz);
 #define WOLFSSL_HAVE_SP_ECC
 #define HAVE_HKDF
 
+/* what HTTPS (wget, update) needs: a TLS 1.2/1.3 client that checks certificates */
+#define NO_WOLFSSL_SERVER
+#define WOLFSSL_TLS13
+#define HAVE_TLS_EXTENSIONS
+#define HAVE_SNI
+#define HAVE_SUPPORTED_CURVES
+#define HAVE_EXTENDED_MASTER
+#define WC_RSA_PSS
+#define WC_RSA_BLINDING
+#define HAVE_CHACHA
+#define HAVE_POLY1305
+#define WOLFSSL_USER_IO              /* TLS sockets too go through net_* (https_impl.h) */
+#define WOLFSSL_NO_SOCK              /* no BSD sockets on the console */
+#define SP_INT_BITS 4096             /* RSA roots up to 4096 bits (ISRG Root X1 and others) */
+#define XTIME(t) gcremote_time(t)    /* certificates are checked against UTC; the console clock runs local */
+#include <time.h>
+time_t gcremote_time(time_t *t);
+
 /* not needed */
-#define NO_RSA
 #define NO_DH
 #define NO_DSA
 #define NO_RC4
@@ -57,7 +73,6 @@ int gcremote_rand_seed(unsigned char *output, unsigned int sz);
 #define NO_SESSION_CACHE
 #define WOLFSSL_NO_SHAKE128
 #define WOLFSSL_NO_SHAKE256
-#define NO_ASN_TIME
 
 /* wolfSSH */
 #define WOLFSSH_ALLOW_USERAUTH_NONE  /* no password set: log in without one */

@@ -31,7 +31,8 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02ag"
+#define BUILD         "2026-12-02ah"
+#define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
@@ -1279,6 +1280,7 @@ static void site_info(session *s)
 	int n = 0;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
 	reply(s, "211-gcremote " BUILD);
+	reply(s, " version %s", VERSION);
 	reply(s, " ip %s", localip);
 	reply(s, " uptime %u s", now_ms() / 1000);
 	reply(s, " cards%s", cards);
@@ -1498,6 +1500,7 @@ static void site_format(session *s, char *arg)
 #include "shell_impl.h"
 #include "ssh_impl.h"
 #include "netextra_impl.h"
+#include "https_impl.h"
 #include "smb_impl.h"
 #include "gbp_impl.h"
 #include "screenshot_impl.h"
@@ -2019,6 +2022,7 @@ int main(int argc, char **argv)
 	LWP_MutexInit(&st_lock, true);
 	LWP_MutexInit(&sess_lock, false);
 	LWP_MutexInit(&aio_lock, false);
+	LWP_MutexInit(&web_lock, false);
 	LWP_SemInit(&aio_wake, 0, 64);
 	{ lwp_t th; start_thread(&th, aio_thread, NULL, 64 * 1024, "the card worker"); }
 	init_video();
@@ -2043,6 +2047,7 @@ int main(int argc, char **argv)
 	say("Cards checked\n");
 
 	conf_init();
+	update_startup();
 
 	status_text = cfg.dhcp ? "Starting network adapter (DHCP)" : "Starting network adapter (fixed address)";
 	draw_screen();
@@ -2089,6 +2094,7 @@ int main(int argc, char **argv)
 		else
 #endif
 		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
+		update_tick();
 		if (pending_action) do_action(pending_action);
 	}
 	return 0;
