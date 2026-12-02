@@ -28,10 +28,31 @@
 #include <ogc/dvd.h>
 #include <ogc/mmce.h>
 #include "flippy.h"
+
+/* While the real drive has the disc bus (a disc in use, dvd_impl.h), FlippyDrive calls are
+ * refused; the bus goes back once the disc has been idle a while (main loop). */
+static int di_flippy_ok(void);
+static int disc_has_bus(void);
+static int disc_free(void);
+static void di_idle_tick(void);
+#ifndef GCREMOTE_HOST
+static void di_take_back(void);
+#endif
+#define flippy_open(...)      (di_flippy_ok() ? flippy_open(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_close(...)     (di_flippy_ok() ? flippy_close(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_pread(...)     (di_flippy_ok() ? flippy_pread(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_pwrite(...)    (di_flippy_ok() ? flippy_pwrite(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_opendir(...)   (di_flippy_ok() ? flippy_opendir(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_readdir(...)   (di_flippy_ok() ? flippy_readdir(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_closedir(...)  (di_flippy_ok() ? flippy_closedir(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_mkdir(...)     (di_flippy_ok() ? flippy_mkdir(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_unlink(...)    (di_flippy_ok() ? flippy_unlink(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_rename(...)    (di_flippy_ok() ? flippy_rename(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
+#define flippy_closefrom(...) (di_flippy_ok() ? flippy_closefrom(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02ax"
+#define BUILD         "2026-12-02bl"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -279,6 +300,9 @@ static void probe_devices(void)
 	dvmRegisterFsDriver(&g_vfatFsDriver);
 	dvmRegisterFsDriver(&g_exfatFsDriver);
 
+#ifndef GCREMOTE_HOST
+	di_take_back();
+#endif
 	int r = flippy_init();
 	devices[0].mounted = (r == FLIPPY_RESULT_OK);
 
@@ -597,6 +621,15 @@ static int mc_listdir(int dev, dirlist *dl);
 static int dvd_listdir(dirlist *dl);
 static int gba_listdir(dirlist *dl);
 
+/* The FlippyDrive and the disc share one bus: while one is in use the other is not shown */
+static int dev_shown(int i)
+{
+	if (!devices[i].mounted) return 0;
+	if (devices[i].kind == DEV_FLIPPY) return !disc_has_bus();
+	if (devices[i].kind == DEV_DVD) return disc_free();
+	return 1;
+}
+
 static int x_listdir(const char *path, dirlist *dl)
 {
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
@@ -605,7 +638,7 @@ static int x_listdir(const char *path, dirlist *dl)
 
 	if (dev == -1) {
 		for (int i = 0; i < NDEV; i++)
-			if (devices[i].mounted && dirlist_add(dl, devices[i].folder, 1, 0, 2026, 1, 1) < 0) return -1;
+			if (dev_shown(i) && dirlist_add(dl, devices[i].folder, 1, 0, 2026, 1, 1) < 0) return -1;
 		return 0;
 	}
 	if (dev < 0) return FLIPPY_RESULT_NO_PATH;
@@ -729,7 +762,7 @@ static int nthread_stacks;
 static int start_thread_prio(lwp_t *th, void *(*fn)(void *), void *arg, u32 stack, u8 prio, const char *what)
 {
 	void *mem = memalign(32, stack);
-	if (!mem || LWP_CreateThread(th, fn, arg, mem, stack, prio) < 0) {
+	if (!mem || LWP_CreateThread(th, fn, arg, mem, stack, prio) != 0) {    /* it returns EAGAIN etc., not negative */
 		say("Could not start %s (%s)\n", what, mem ? "thread" : "out of memory");
 		free(mem);
 		return -1;
@@ -1332,6 +1365,7 @@ static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out)
 	static char why[96];
 	vfile vf;
 	if (pending_action) return "already stopping or restarting";
+	ST_LOCK(); di_to_flippy(); ST_UNLOCK();      /* a restart or new program may come from the FlippyDrive */
 	int r = v_open(path, &vf, fi, 0, 0);
 	if (r) { snprintf(why, sizeof(why), "cannot open %s (%d)", path, r); return why; }
 	if (vf.size < 256 || vf.size > MAX_DOL_SIZE) {
@@ -1360,10 +1394,10 @@ static int own_path(char *out)
 	if (launch_dev >= 0 && c && devices[launch_dev].mounted)
 		return snprintf(out, PATH_MAX_LEN, "/%s%s%s", devices[launch_dev].folder, c[1] == '/' ? "" : "/", c + 1) < PATH_MAX_LEN ? 0 : -1;
 	/* started without a name (some loaders pass none): the usual places */
-	static const char *const where[] = { "/apps/gcremote/default.dol", "/Apps/gcremote.dol", "/gcremote.dol" };
+	static const char *const where[] = { "/apps/gcremote/default.dol", "/Apps/gcremote.dol", "/gcremote.dol", "/boot.dol" };
 	for (int i = 0; i < NDEV; i++) {
 		if (!devices[i].mounted || devices[i].kind > DEV_FAT) continue;
-		for (int k = 0; k < 3; k++) {
+		for (int k = 0; k < 4; k++) {
 			snprintf(out, PATH_MAX_LEN, "/%s%s", devices[i].folder, where[k]);
 			if (v_exists(out)) return 0;
 		}
@@ -1399,7 +1433,7 @@ static void site_cards(session *s)
 #ifndef GCREMOTE_HOST
 	static u8 sec[512] ATTRIBUTE_ALIGN(32);
 	for (int i = 1; i < NDEV; i++) {
-		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "drive found" : "not found"); continue; }
+		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? dvd_state : "not found"); continue; }
 		if (devices[i].kind == DEV_GBA) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "connected" : "not found"); continue; }
 		if (devices[i].kind == DEV_MEMCARD) {
 			reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "MOUNTED" :
@@ -1920,7 +1954,7 @@ static void draw_screen(void)
 	buf[0] = 0;
 	for (int i = 0; i < NDEV; i++) {                          /* only the cards that are there */
 		int len = strlen(buf);
-		if (devices[i].mounted) snprintf(buf + len, sizeof(buf) - len, C_GOOD "%s  ", devices[i].folder);
+		if (dev_shown(i)) snprintf(buf + len, sizeof(buf) - len, C_GOOD "%s  ", devices[i].folder);
 	}
 	if (!buf[0]) snprintf(buf, sizeof(buf), C_DIM "none");
 	scr_row(3, C_LABEL, " Cards     %s", buf);
@@ -2017,6 +2051,7 @@ static void init_video(void)
 static void stop_cards(void)
 {
 	ST_LOCK();                                   /* never released */
+	di_to_flippy();                              /* the next program finds the FlippyDrive as usual */
 	if (devices[0].mounted) flippy_closefrom(1);
 	for (int i = 1; i < NDEV; i++)
 		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else if (devices[i].kind == DEV_FAT) fat_unmount_all(i); }
@@ -2064,6 +2099,26 @@ static void wait_start_and_exit(void)
 		PAD_ScanPads();
 		if (PAD_ButtonsDown(0) & PAD_BUTTON_START) do_action(ACT_EXIT);
 	}
+}
+
+/* names (NetBIOS), the clock and copies of save backups to a PC: one thread, as libogc2 has 16 in all */
+static void *background_thread(void *arg)
+{
+	s32 nb = cfg.netbios ? udp_open(NBNS_PORT) : -1;
+	if (cfg.netbios && nb < 0) say("Name service: port 137 not available\n");
+	u32 next_clock = 0, next_pcb = now_ms() + 600000;
+	while (!quitting) {
+		if (cfg.clock_sync && (s32)(now_ms() - next_clock) >= 0)
+			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
+		if (pcb_due || (s32)(now_ms() - next_pcb) >= 0) {
+			pcb_due = 0;
+			pcb_run();
+			next_pcb = now_ms() + 600000;                /* waiting copies are tried every 10 minutes */
+		}
+		if (nb >= 0) nbns_poll(nb);
+		else usleep(200000);
+	}
+	return NULL;
 }
 
 int main(int argc, char **argv)
@@ -2156,8 +2211,7 @@ int main(int argc, char **argv)
 	if (cfg.telnet) shell_start();
 	if (cfg.ssh) ssh_start();
 	if (cfg.smb) smb_start();
-	LWP_SemInit(&pcb_wake, 0, 64);
-	start_thread(&th, pcb_thread, NULL, 64 * 1024, "the PC backup");
+	start_thread(&th, background_thread, NULL, 64 * 1024, "the background work");
 	if (cfg.gba) gba_start();
 	netextra_start(gateway);
 	say("Services: FTP %s, telnet %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.telnet ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
@@ -2173,6 +2227,7 @@ int main(int argc, char **argv)
 #endif
 		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
 		update_tick();
+		di_idle_tick();
 		if (diff_msec(last_rescan, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {
 			x_rescan(0);                         /* swapped cards show up without anyone listing / */
 			ST_UNLOCK();

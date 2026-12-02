@@ -242,6 +242,7 @@ static const char *errtext(int r)
 	case FLIPPY_RESULT_EXIST: return "already exists";
 	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return "out of memory";
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
+	case FLIPPY_RESULT_LOCKED: return "busy: the FlippyDrive and the disc share one bus, each is free again 20 s after the other was last used";
 	case MC_RESULT_NO_BACKUP: return "could not make a backup of the save, so nothing was changed";
 	case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: return refusal_text(r);
 	}

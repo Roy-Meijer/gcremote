@@ -6,7 +6,7 @@
 
 #define PCB_PENDING "backups/pc-pending"
 
-static sem_t pcb_wake;
+static atomic_int pcb_due;                     /* a new backup waits to be copied */
 static char pcb_last[96] = "not set up";
 
 typedef struct { char server[96], share[96], path[256], user[64], password[64]; } pcb_target;
@@ -180,17 +180,7 @@ static void pcb_queue(const char *card_path)
 	n += snprintf(list + n, CONF_MAX - n, "%s\n", card_path);
 	conf_write(PCB_PENDING, (const u8 *)list, n);
 	free(list);
-	LWP_SemPost(pcb_wake);
-}
-
-static void *pcb_thread(void *arg)
-{
-	for (;;) {
-		struct timespec ts = { 600, 0 };                        /* also try again every 10 minutes */
-		LWP_SemTimedWait(pcb_wake, &ts);
-		if (!quitting) pcb_run();
-	}
-	return NULL;
+	pcb_due = 1;
 }
 
 static void cmd_backup(cmdctx *c)
