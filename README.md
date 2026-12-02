@@ -1,1 +1,73 @@
 # gcremote
+
+Network access to a GameCube's SD cards and memory cards, over the Broadband Adapter.
+Start it on the console, then use any FTP, SFTP or SSH client on your PC.
+
+![gcremote](package/hero.png)
+
+## What it does
+
+- **FTP** (port 21, any user name and password), **SFTP** and **SSH** (port 22), **telnet** (port 23)
+- Every card shows up as a folder:
+
+  | Folder    | Device                                   |
+  |-----------|------------------------------------------|
+  | `/flippy` | FlippyDrive SD card                      |
+  | `/sda`    | SD Gecko (or compatible) in slot A       |
+  | `/sdb`    | SD Gecko (or compatible) in slot B       |
+  | `/sd2`    | SD2SP2 (serial port 2)                   |
+  | `/mca`    | memory card in slot A                    |
+  | `/mcb`    | memory card in slot B                    |
+
+- Copy and move between cards, rename, delete, resume interrupted transfers
+- **Memory cards:** every save is a `.gci` file (the format Dolphin, Swiss and GCMM use).
+  Download to back up, upload to restore. `.gcs` (GameShark) and `.sav` (MaxDrive / Action Replay)
+  are converted on upload. Uploading a save that is already on the card replaces it.
+- **Save backups:** before a save is deleted or replaced, a copy goes to
+  `.gcremote/backups/mca` (or `mcb`) on the card gcremote was started from.
+  If that copy cannot be made, nothing is changed. To restore, copy the file back to `/mca` or `/mcb`.
+- **Shell** (SSH or telnet): `ls cd cp mv rm mkdir cat head tail hexdump md5sum crc32 vi df cards
+  format date hostname passwd run reboot man help` and more, with `;`, `&&`, history and tab completion
+- **Format SD cards** as FAT32 (never the card gcremote was started from)
+- **Remote restart and update:** upload a new `.dol` and start it with `run` or `SITE RUN`
+- **Clock** set from the internet, **network name** (NetBIOS), so Windows finds it as `gamecube`
+- **Game Boy Player** detection (`gbp`)
+
+## Install
+
+Copy `apps/gcremote/` from the release zip to your SD card and start `default.dol` from Swiss,
+the FlippyDrive menu or any other loader. The screen shows the console's IP address.
+
+Press START on the controller to leave.
+
+## Settings
+
+Settings live in `.gcremote/` on the card gcremote was started from (hidden folder):
+
+- `config.txt`: `name=` (network name), `timezone=` (set with `date zone`)
+- `ssh_password`: SSH has no password until you set one with `passwd`; `passwd` with an empty entry removes it
+- `ssh_host_ed25519_key.der`: the SSH host key, made on first start
+- `backups/`: memory card save backups
+
+## Build
+
+Needs [devkitPPC](https://devkitpro.org) with [libogc2](https://github.com/extremscorner/libogc2).
+
+```
+git clone --recursive https://github.com/Roy-Meijer/gcremote
+cd gcremote
+make
+```
+
+`tests/run.sh <temp dir>` builds a Linux version with emulated cards and runs the protocol tests
+(needs gcc, python3, the OpenSSH client and sshpass).
+`tools/deploy.py` installs a new build on a running console over FTP and only replaces the
+working copy once the new build answers.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file API, SideStep DOL loader, GPL-2.0-or-later),
+[wolfSSL](https://github.com/wolfSSL/wolfssl) and [wolfSSH](https://github.com/wolfSSL/wolfssh) (GPL-3.0).
+Game Boy Player register layout from [Dolphin](https://github.com/dolphin-emu/dolphin).

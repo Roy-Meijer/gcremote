@@ -1,0 +1,11 @@
+/build/
+/local/
+*.dol
+*.elf
+*.map
+__pycache__/
+tests/gcremote_host
+tests/libgcssh_host.a
+tests/sshobj/
+tests/test_format
+*.zip

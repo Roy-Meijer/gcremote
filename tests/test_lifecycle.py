@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Start/stop tests for gcremote (Linux host build): SITE EXIT, RUN, REBOOT, the START
+button and what happens to other clients and open files at that moment.
+
+usage: test_lifecycle.py <host binary> <parent dir for run dirs> <a real .dol>
+
+The host build "boots" a DOL by exiting with code 77 and resets the console with code 55.
+"""
+import ftplib, io, os, shutil, signal, socket, subprocess, sys, tempfile, time
+
+BIN, PARENT, DOL = sys.argv[1], sys.argv[2], sys.argv[3]
+HOST, PORT = "127.0.0.1", int(os.environ.get("FTP_PORT", "2121"))
+passes, fails = 0, []
+
+
+def check(name, cond, detail=""):
+    global passes
+    if cond:
+        passes += 1
+    else:
+        fails.append(name)
+        print("FAIL", name, detail)
+
+
+class Server:
+    def __init__(self, argv0=None, run=None):
+        self.run = run or tempfile.mkdtemp(prefix="life.", dir=PARENT)
+        os.makedirs(os.path.join(self.run, "flippyroot", "Apps"), exist_ok=True)
+        os.makedirs(os.path.join(self.run, "sda:"), exist_ok=True)
+        shutil.copy(DOL, os.path.join(self.run, "flippyroot", "Apps", "good.dol"))
+        self.log = open(os.path.join(self.run, "server.log"), "wb")
+        self.p = subprocess.Popen([argv0 or BIN], executable=BIN, cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT)
+        for _ in range(100):
+            try:
+                socket.create_connection((HOST, PORT), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        time.sleep(0.2)
+
+    def wait(self, timeout=8):
+        try:
+            return self.p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            return "still running"
+
+    def text(self):
+        self.log.flush()
+        return open(os.path.join(self.run, "server.log"), errors="replace").read()
+
+    def clean(self, name):
+        t = self.text()
+        check(name + ": no sanitizer or handle problems",
+              not any(k in t for k in ("Sanitizer", "runtime error", "MISUSE", "data race"))
+              and "handles open at exit: 0" in t, t[-500:])
+
+
+def connect():
+    f = ftplib.FTP()
+    f.connect(HOST, PORT, timeout=20)
+    f.login("a", "b")
+    return f
+
+
+def gone(f):
+    """The server said goodbye (421) or closed the connection."""
+    try:
+        f.voidcmd("NOOP")
+        return False
+    except ftplib.error_temp as e:
+        return str(e).startswith("421")
+    except (EOFError, OSError):
+        return True
+
+
+# --- SITE EXIT: clean stop, other clients are told ---------------------------------
+s = Server()
+a, b = connect(), connect()
+check("exit: accepted", a.sendcmd("SITE EXIT").startswith("200"))
+check("exit: process ends with code 0", s.wait() == 0)
+check("exit: other client was told", gone(b))
+t = s.text()
+check("exit: cards closed before leaving", "Leaving gcremote" in t and "fatUnmount sda" in t)
+s.clean("exit")
+
+# --- SITE RUN: the real DOL check, then boot ---------------------------------------
+s = Server()
+a = connect()
+good = open(DOL, "rb").read()
+bad = {
+    "truncated.dol": good[:5000],
+    "junk.dol": os.urandom(20000),
+    "badaddr.dol": good[:0x48] + b"\x90\x00\x00\x00" + good[0x4C:],     # first section loads outside memory
+    "badentry.dol": good[:0xE0] + b"\x80\x00\x00\x00" + good[0xE4:],    # entry point outside the program
+}
+for name, data in bad.items():
+    a.storbinary("STOR /sda/" + name, io.BytesIO(data))
+    try:
+        a.sendcmd("SITE RUN /sda/" + name)
+        check("run: %s refused" % name, False, "was accepted")
+    except ftplib.error_perm as e:
+        check("run: %s refused" % name, "Cannot start it" in str(e) or "Not a DOL" in str(e), str(e))
+check("run: still serving after refusals", a.voidcmd("NOOP").startswith("200"))
+r = a.sendcmd("SITE RUN /flippy/Apps/good.dol")
+check("run: accepted", r.startswith("200 Starting /flippy/Apps/good.dol (%d bytes)" % len(good)), r)
+check("run: process boots the DOL (code 77)", s.wait() == 77)
+t = s.text()
+check("run: cards closed, then boot with the whole file",
+      "fatUnmount sda" in t and "FAKE BOOT of %d bytes" % len(good) in t
+      and t.index("fatUnmount sda") < t.index("FAKE BOOT"), t[-400:])
+s.clean("run")
+
+# --- SITE RUN from a FAT card too ---------------------------------------------------
+s = Server()
+a = connect()
+a.storbinary("STOR /sda/copy.dol", io.BytesIO(good))
+check("run from sd card: accepted", a.sendcmd("SITE RUN /sda/copy.dol").startswith("200"))
+check("run from sd card: boots", s.wait() == 77)
+s.clean("run from sd card")
+
+# --- SITE REBOOT ---------------------------------------------------------------------
+s = Server()
+a = connect()
+check("reboot: accepted", a.sendcmd("SITE REBOOT").startswith("200"))
+check("reboot: console reset (code 55)", s.wait() == 55)
+check("reboot: cards closed first", "fatUnmount sda" in s.text())
+s.clean("reboot")
+
+# --- restart while another client is in the middle of an upload ---------------------
+for label, how, code in (("run during upload", "run", 77), ("START during upload", "start", 0)):
+    s = Server()
+    a, b = connect(), connect()
+    a.voidcmd("TYPE I")
+    conn = a.transfercmd("STOR /flippy/half.bin")
+    conn.sendall(b"x" * 200000)
+    time.sleep(0.5)                       # the upload is open and waiting for more data
+    if how == "run":
+        check(label + ": accepted", b.sendcmd("SITE RUN /flippy/Apps/good.dol").startswith("200"))
+    else:
+        s.p.send_signal(signal.SIGTERM)   # the shim turns this into the START button
+    check(label + ": ends with code %d and does not hang" % code, s.wait() == code)
+    conn.close()
+    s.clean(label)
+
+# --- two restart requests at once: the second is turned away ------------------------
+s = Server()
+a, b = connect(), connect()
+check("double: first accepted", a.sendcmd("SITE RUN /flippy/Apps/good.dol").startswith("200"))
+try:
+    r = b.sendcmd("SITE EXIT")
+    check("double: second refused", False, r)
+except ftplib.error_temp as e:
+    check("double: second refused", str(e).startswith("450") or str(e).startswith("421"), str(e))
+except (EOFError, OSError):
+    check("double: second refused", True)
+check("double: the first request wins", s.wait() == 77)
+s.clean("double")
+
+# --- an open SSH session and a telnet session must be told when the console restarts ---
+s = Server()
+kh = os.path.join(s.run, "kh")
+ssh = subprocess.Popen(["ssh", "-tt", "-p", str(PORT + 1), "-o", "UserKnownHostsFile=" + kh, "-o", "StrictHostKeyChecking=accept-new",
+                        "-o", "BatchMode=yes", "-o", "PubkeyAuthentication=no", "gc@127.0.0.1"],
+                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+tel = socket.create_connection((HOST, PORT + 202), timeout=10)
+time.sleep(4)
+a = connect()
+check("restart with open sessions: accepted", a.sendcmd("SITE RUN /flippy/Apps/good.dol").startswith("200"))
+t0 = time.time()
+# only read: closing the client's input would itself end the session (like Ctrl-D)
+import select
+out = b""
+while time.time() - t0 < 8:
+    r, _, _ = select.select([ssh.stdout], [], [], 0.5)
+    if r:
+        d = os.read(ssh.stdout.fileno(), 4096)
+        if not d:
+            break
+        out += d
+ended = ssh.poll() is not None or ssh.wait(timeout=2) is not None
+check("open ssh session is closed within 8 s", ended, "still connected")
+check("ssh user is told why", b"stopping or restarting" in out, out[-200:])
+tel.settimeout(8)
+data = b""
+try:
+    while True:
+        d = tel.recv(4096)
+        if not d:
+            break
+        data += d
+    check("open telnet session is closed", True)
+except (socket.timeout, ConnectionResetError):
+    check("open telnet session is closed", False, data[-200:])
+check("restart still happens", s.wait() == 77)
+s.clean("restart with sessions")
+
+# --- settings live on the card gcremote was started from ------------------------------
+s = Server()
+a = connect(); a.sendcmd("SITE EXIT"); s.wait()
+fkey = os.path.join(s.run, "flippyroot", ".gcremote", "ssh_host_ed25519_key.der")
+check("settings: started from the Flippy card, key kept there", os.path.exists(fkey))
+s2 = Server("sda:/apps/gcremote/default.dol", s.run)
+a = connect(); info = a.sendcmd("SITE INFO"); a.sendcmd("SITE EXIT"); s2.wait()
+skey = os.path.join(s.run, "sda:", ".gcremote", "ssh_host_ed25519_key.der")
+check("settings: started from SD card A, settings copied there with the same key",
+      os.path.exists(skey) and open(skey, "rb").read() == open(fkey, "rb").read(), info)
+s2.clean("settings on the start card")
+
+print("\n%d passed, %d failed" % (passes, len(fails)))
+for n in fails:
+    print("  FAILED:", n)
+sys.exit(1 if fails else 0)
