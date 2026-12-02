@@ -696,6 +696,7 @@ static const helpentry helptab[] = {
 	{ "format",  "format slot slot",            "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format sdb sdb. Cards: sda, sdb, sd2, gcl, mmca, mmcb, mmc2. "
 	                                                                             "The FlippyDrive card and the card gcremote was started from are refused." },
 	{ "info",    "info",                        "version, address, cards",       NULL },
+	{ "screenshot", "screenshot",               "save the TV picture as a PNG",  "640x480, in screenshots/ on the card gcremote was started from." },
 	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether a Game Boy Player is attached and what is in its slot. Only reads; switches nothing on." },
 	{ "log",     "log [lines]",                 "recent activity",               "The same as the list on the TV." },
 	{ "date",    "date [sync | set YYYY-MM-DD HH:MM | zone [+1 [eu|none]]]", "show or set the clock",
@@ -985,6 +986,7 @@ static void cmd_passwd(term *t);
 static void cmd_date(term *t, int argc, char **argv);
 static void cmd_hostname(term *t, int argc, char **argv);
 static void cmd_gbp(term *t, int argc, char **argv);
+static void cmd_screenshot(term *t);
 
 static int shell_run_one(term *t, char *line);
 
@@ -1258,6 +1260,7 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "date")) cmd_date(t, argc, argv);
 	else if (!strcmp(cmd, "hostname")) cmd_hostname(t, argc, argv);
 	else if (!strcmp(cmd, "gbp")) cmd_gbp(t, argc, argv);
+	else if (!strcmp(cmd, "screenshot")) cmd_screenshot(t);
 	else if (!strcmp(cmd, "clear") || !strcmp(cmd, "cls")) term_puts(t, "\x1b[2J\x1b[H");
 	else if (!strcmp(cmd, "passwd")) cmd_passwd(t);
 	else if (!strcmp(cmd, "config")) cmd_config(t, argc, argv);
