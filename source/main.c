@@ -1002,7 +1002,7 @@ static const char *refusal_text(int r)
 	switch (r) {
 	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card: delete it first";
 	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
-	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs or .sav)";
+	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
 	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
 	default: return "Write error on card";
 	}
