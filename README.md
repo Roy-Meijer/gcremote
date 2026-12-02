@@ -36,6 +36,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 - **Format SD cards** as FAT32 (never the card gcremote was started from)
 - **Remote restart and update:** upload a new `.dol` and start it with `run` or `SITE RUN`
 - **Clock** set from the internet, **network name** (NetBIOS), so Windows finds it as `gamecube`
+- **Screenshots** of the TV picture as a 640x480 PNG (`screenshot`, or `SITE SCREENSHOT` over FTP)
 - **Game Boy Player** detection (`gbp`)
 
 ## Play from the console in Dolphin or mGBA
@@ -103,6 +104,7 @@ These work in the emulated test setup but have not run on a console yet:
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 - `gcplay.py` on Windows (tested on Linux with Dolphin 2503 and mGBA 0.10.5)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
+- Card reads and writes overlapping the network (faster transfers), and the real TV picture in `screenshot`
 
 ## License
 

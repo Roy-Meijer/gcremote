@@ -176,6 +176,18 @@ rc, out, err = sshcmd("grep nothing /flippy/pipes/lines.txt && echo found")
 check("grep finding nothing stops &&", "found" not in out, out)
 rc, out, err = sshcmd("man ls | grep -c ls")
 check("man into a pipe is plain text", out.strip().isdigit() and int(out.strip()) > 0, out)
+# screenshot: a PNG any viewer reads (the host build saves a test picture)
+rc, out, err = sshcmd("screenshot")
+shot = out.strip()
+check("screenshot saved", rc == 0 and shot.startswith("/flippy/screenshots/gcremote-") and shot.endswith(".png"), (out, err))
+try:
+    from PIL import Image
+    im = Image.open(os.path.join(RUN, "flippyroot", shot[len("/flippy/"):]))
+    im.load()
+    px = im.getpixel((639, 0)), im.getpixel((0, 479))
+    check("screenshot is a valid 640x480 PNG", im.size == (640, 480) and im.mode == "RGB" and px[0][0] > 250 and px[1][1] > 250, (im.size, px))
+except Exception as e:
+    check("screenshot is a valid 640x480 PNG", False, str(e))
 print("\nssh: %d passed, %d failed" % (passes, len(fails)))
 for n in fails:
     print("  FAILED:", n)

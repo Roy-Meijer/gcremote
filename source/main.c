@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02ae"
+#define BUILD         "2026-12-02af"
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
@@ -50,6 +50,7 @@
 #endif
 
 static GXRModeObj *rmode;
+static void *xfb;
 static char localip[16];
 static u64 boot_time;
 static int launch_dev = -1;               /* card gcremote was started from, if known */
@@ -1450,6 +1451,7 @@ static void site_format(session *s, char *arg)
 #include "netextra_impl.h"
 #include "smb_impl.h"
 #include "gbp_impl.h"
+#include "screenshot_impl.h"
 
 static void cmd_site(session *s, char *arg)
 {
@@ -1478,6 +1480,11 @@ static void cmd_site(session *s, char *arg)
 		else reply(s, "550 Copy failed (%d)", r);
 	}
 	else if (!strcmp(sub, "RUN")) site_run(s, rest);
+	else if (!strcmp(sub, "SCREENSHOT")) {
+		char shot[PATH_MAX_LEN];
+		const char *why = screenshot(shot, sizeof(shot));
+		reply(s, why ? "550 %s" : "200 %s", why ? why : shot);
+	}
 	else if (!strcmp(sub, "RESTART")) {
 		const char *why = restart_self(s->fi);
 		reply(s, why ? "550 %s" : "200 Restarting gcremote. This connection will close.", why);
@@ -1490,7 +1497,7 @@ static void cmd_site(session *s, char *arg)
 		if (request_action(ACT_REBOOT, NULL, 0, NULL)) reply(s, "200 Resetting the console. This connection will close.");
 		else reply(s, "450 Already stopping or restarting");
 	}
-	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> | RESTART | EXIT | REBOOT");
+	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> | RESTART | SCREENSHOT | EXIT | REBOOT");
 	else reply(s, "502 Unknown SITE command (try SITE HELP)");
 }
 
@@ -1885,7 +1892,7 @@ static void init_video(void)
 	VIDEO_Init();
 	PAD_Init();
 	rmode = VIDEO_GetPreferredMode(NULL);
-	void *fb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
+	void *fb = xfb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
 	VIDEO_Configure(rmode);
 	VIDEO_SetNextFramebuffer(fb);
 	VIDEO_SetBlack(FALSE);
