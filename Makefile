@@ -15,7 +15,7 @@ WOLFSSH  := lib/wolfssh
 DEFS     := -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS
 CFLAGS    = -g -O2 -Wall -Wno-format-truncation -fno-strict-aliasing $(MACHDEP) $(INCLUDE) $(DEFS)
 LDFLAGS   = -g $(MACHDEP) -Wl,-Map,$(notdir $@).map
-LIBS     := -L$(TOPDIR)/$(BUILD) -lgcssh -lsmb2 -ldb -lbba -lfat -logc -lm
+LIBS     := -L$(TOPDIR)/$(BUILD) -lgcssh -lsmb2 -lz -ldb -lbba -lfat -logc -lm
 
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 
@@ -25,8 +25,8 @@ export VPATH   := $(CURDIR)/$(SOURCES)
 export DEPSDIR := $(CURDIR)/$(BUILD)
 export LD      := $(CC)
 export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S)))
-export INCLUDE := -I$(CURDIR)/$(SOURCES) -I$(CURDIR)/$(WOLFSSL) -I$(CURDIR)/$(WOLFSSH) -I$(CURDIR)/$(BUILD) -I$(LIBOGC_INC)
-export LIBPATHS := -L$(LIBOGC_LIB)
+export INCLUDE := -I$(CURDIR)/$(SOURCES) -I$(CURDIR)/$(WOLFSSL) -I$(CURDIR)/$(WOLFSSH) -I$(CURDIR)/$(BUILD) -I$(LIBOGC_INC) $(foreach dir,$(PORTLIBS),-I$(dir)/include)
+export LIBPATHS := -L$(LIBOGC_LIB) $(foreach dir,$(PORTLIBS),-L$(dir)/lib)
 
 # wolfCrypt + wolfSSH as one static library
 WOLF_SKIP := misc evp benchmark

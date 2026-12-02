@@ -306,6 +306,21 @@ static int wget_sink(void *arg, const u8 *data, int n, s64 total)
 	return term_interrupted(w->t) ? -1 : 0;
 }
 
+/* downloads url into a card file (any old file there is replaced); NULL when it worked */
+static const char *web_download(const char *url, const char *path, term *t, int quiet, flippyfileinfo *fi, u8 *buf, u64 *bytes)
+{
+	wget_state w = { .t = t, .buf = buf, .t0 = gettime(), .quiet = quiet };
+	w.shown = w.t0;
+	if (v_open(path, &w.vf, fi, 1, 0)) return "cannot create the file";
+	const char *err = http_get(url, NULL, wget_sink, &w);
+	if (!err && w.fill && v_write(&w.vf, w.buf, w.fill, (u32)w.off)) w.bad = 1;
+	if (v_close(&w.vf)) w.bad = 1;
+	if (!quiet) term_puts(t, "\r");
+	if (err || w.bad) { v_delete(path); return w.bad ? "could not write to the card" : err; }
+	*bytes = w.done;
+	return NULL;
+}
+
 static void cmd_wget(cmdctx *c)
 {
 	const char *url = NULL, *name = NULL;
@@ -330,21 +345,11 @@ static void cmd_wget(cmdctx *c)
 	}
 	if (resolve(c, name, path)) return;
 	if (v_exists(path) && name == base) { term_err(c->t, "wget: %s exists already (choose another name with -O)\n", path); return; }
-	wget_state w = { .t = c->t, .buf = c->s->buf, .t0 = gettime(), .quiet = quiet };
-	w.shown = w.t0;
-	int r = v_open(path, &w.vf, c->s->fi, 1, 0);
-	if (r) { term_err(c->t, "wget: %s: %s\n", path, errtext(r)); return; }
-	const char *err = http_get(url, NULL, wget_sink, &w);
-	if (!err && w.fill && v_write(&w.vf, w.buf, w.fill, (u32)w.off)) w.bad = 1;
-	if (v_close(&w.vf)) w.bad = 1;
-	if (!quiet) term_puts(c->t, "\r");
-	if (err || w.bad) {
-		v_delete(path);
-		term_err(c->t, "wget: %s\n", w.bad ? "could not write to the card" : err);
-		return;
-	}
-	u32 ms = diff_msec(w.t0, gettime());
-	term_printf(c->t, "%s: %llu bytes in %u.%u s\n", path, (unsigned long long)w.done, ms / 1000, ms % 1000 / 100);
+	u64 t0 = gettime(), bytes = 0;
+	const char *err = web_download(url, path, c->t, quiet, c->s->fi, c->s->buf, &bytes);
+	if (err) { term_err(c->t, "wget: %s\n", err); return; }
+	u32 ms = diff_msec(t0, gettime());
+	term_printf(c->t, "%s: %llu bytes in %u.%u s\n", path, (unsigned long long)bytes, ms / 1000, ms % 1000 / 100);
 	say("wget %s -> %s\n", url, path);
 }
 
