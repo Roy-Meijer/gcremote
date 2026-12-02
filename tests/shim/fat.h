@@ -34,7 +34,10 @@ static inline unsigned dvmProbeMountDiscIface(const char *name, DISC_INTERFACE *
 }
 static inline bool fatUnmount(const char *name)
 {
-	if (strcmp(name, "sda") && strcmp(name, "sdb") && strcmp(name, "sd2")) return false;   /* no extra partitions in the shim */
+	static const char *known[] = { "sda", "sdb", "sd2", "gcl", "mmca", "mmcb", "mmc2" };
+	int ok = 0;
+	for (unsigned i = 0; i < sizeof(known) / sizeof(known[0]); i++) ok |= !strcmp(name, known[i]);
+	if (!ok) return false;                     /* no extra partitions in the shim */
 	printf("fatUnmount %s\n", name);
 	return true;
 }

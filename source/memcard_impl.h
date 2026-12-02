@@ -15,13 +15,10 @@ static int mc_inited;
 
 static int mc_chan(int dev) { return devices[dev].name[2] == 'a' ? 0 : 1; }
 
-/* the SD slot device that shares this memory card slot */
-static int mc_sd_dev(int dev) { return mc_chan(dev) == 0 ? 1 : 2; }
-
 static int mc_try_mount(int dev)
 {
 	int chn = mc_chan(dev);
-	if (devices[mc_sd_dev(dev)].mounted) return 0;        /* an SD Gecko is in that slot */
+	if (probe_block(dev)) return 0;                     /* an SD Gecko or MMCE is in that slot */
 	if (!mc_inited) { CARD_Init("GCRM", "00"); mc_inited = 1; }
 	if (!mc_work[chn]) mc_work[chn] = memalign(32, CARD_WORKAREA);
 	if (!mc_work[chn]) return 0;
