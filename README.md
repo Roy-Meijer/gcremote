@@ -12,28 +12,28 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 - **FTP** (port 21), **SFTP** and **SSH** (port 22), **telnet** (port 23). No password needed until you set one.
 - Every card shows up as a folder:
 
-  | Folder    | Device                                   |
-  |-----------|------------------------------------------|
-  | `/flippy` | FlippyDrive SD card                      |
-  | `/sda`    | SD Gecko (or compatible) in slot A       |
-  | `/sdb`    | SD Gecko (or compatible) in slot B       |
-  | `/sd2`    | SD2SP2 (serial port 2)                   |
-  | `/mca`    | memory card in slot A                    |
-  | `/mcb`    | memory card in slot B                    |
-  | `/gcl`    | GC Loader SD card                        |
-  | `/mmca` `/mmcb` `/mmc2` | MMCE memory card emulators (SD card inside) |
-  | `/dvd`    | the disc in the original drive, as `<title> [<ID>].iso` (read only) |
+  | Folder | Device |
+  |--------|--------|
+  | `/flippy` | FlippyDrive SD card |
+  | `/sd-slot-a`, `/sd-slot-b` | SD Gecko (or compatible) in memory card slot A / B |
+  | `/sd2sp2` | SD2SP2 (serial port 2) |
+  | `/memcard-a`, `/memcard-b` | memory cards |
+  | `/gcloader` | GC Loader SD card |
+  | `/mmce-a`, `/mmce-b`, `/mmce-sp2` | MMCE memory card emulators (SD card inside) |
+  | `/disc` | the disc in the original drive, as `<title> [<ID>].iso` (read only) |
+
+  The short names of older versions (`sda`, `sdb`, `sd2`, `mca`, `mcb`, `gcl`, `dvd`...) still work in paths.
 
 - Copy and move between cards, rename, delete, resume interrupted transfers
-- **Rip discs:** download `/dvd/<title> [<ID>].iso`, or copy it to an SD card on the console (`cp /dvd/*.iso /sdb/`).
+- **Rip discs:** download `/disc/<title> [<ID>].iso`, or copy it to an SD card on the console (`cp /disc/*.iso /sd-slot-b/`).
   With a FlippyDrive the drive is reached through its bypass mode, so it cannot be read while a file on the FlippyDrive card is open.
 - **Memory cards:** every save is a `.gci` file (the format Dolphin, Swiss and GCMM use).
   Download to back up, upload to restore. `.gcs` (GameShark) and `.sav` (MaxDrive / Action Replay)
   are converted on upload. Uploading a save that is already on the card replaces it.
   `card.raw` is the whole card as one Dolphin image; uploading a `.raw` imports every save in it.
 - **Save backups:** before a save is deleted or replaced, a copy goes to
-  `.gcremote/backups/mca` (or `mcb`) on the card gcremote was started from.
-  If that copy cannot be made, nothing is changed. To restore, copy the file back to `/mca` or `/mcb`.
+  `.gcremote/backups/memcard-a` (or `memcard-b`) on the card gcremote was started from.
+  If that copy cannot be made, nothing is changed. To restore, copy the file back to `/memcard-a` or `/memcard-b`.
 - **Shell** (SSH or telnet): `ls cd cp mv rm mkdir cat head tail hexdump md5sum crc32 vi df cards
   format date hostname passwd config restart run reboot man help` and more, with `;`, `&&`, history and tab completion
 - **Format SD cards** as FAT32 (never the card gcremote was started from)
@@ -52,13 +52,9 @@ No extra software needed: point the emulator at the share.
 - **Dolphin:** Options > Configuration > Paths > Add `\\gamecube\gc\flippy\Games` (or any card folder),
   then start games from the list. Dolphin reads only what the game needs; random reads take
   about 30 ms over the network, faster than a real disc drive seeks.
-- **mGBA:** File > Load ROM from `\\gamecube\gc\sdb\...`. The ROM is loaded once; the `.sav` is written
+- **mGBA:** File > Load ROM from `\\gamecube\gc\sd-slot-b\...`. The ROM is loaded once; the `.sav` is written
   next to it on the card.
 - On Linux and macOS: mount `//gamecube/gc` (smb) and use the mounted folder.
-
-Optional: `tools/gcplay.py play gamecube "/flippy/Games/Game.iso"` keeps a copy of everything read in a
-cache on the PC (needs [rclone](https://rclone.org), on Windows also [WinFsp](https://winfsp.dev)), so a game
-that was played once loads from the PC next time.
 
 ## Install
 
@@ -108,13 +104,12 @@ A release is tagged `v<VERSION>` (the `VERSION` in `source/main.c`) and carries 
 
 These work in the emulated test setup but have not run on a console yet:
 
-- GC Loader, MMCE memory card emulators, SD2SP2, the disc drive (`/dvd`)
+- GC Loader, MMCE memory card emulators, SD2SP2, the disc drive (`/disc`)
 - Writing to a real memory card (import, replace, delete, `card.raw` upload); reading and `card.raw` download are tested
 - The settings menu on the TV, a fixed IP address, services switched off
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 - `wget`, `unzip`, `git` and `update` on the console (tested against local servers and real sites from the Linux build)
-- `gcplay.py` on Windows (tested on Linux with Dolphin 2503 and mGBA 0.10.5)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers), and the real TV picture in `screenshot`
 

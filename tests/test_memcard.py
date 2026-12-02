@@ -90,11 +90,11 @@ def make_raw(gcis, mbits=16):
     return bytes(img)                     # directory and BAT copy 0 are zeros (broken): copy 1 must be used
 
 f = ftp()
-check("no memory card yet", "mcb" not in names(f, "/"))
+check("no memory card yet", "memcard-b" not in names(f, "/"))
 open(os.path.join(RUN, "mcb.present"), "w").close()
 time.sleep(3.3)
-check("inserted memory card found", "mcb" in names(f, "/"), names(f, "/"))
-check("slot A holds an SD card, so no memory card is looked for there", "mca" not in names(f, "/"))
+check("inserted memory card found", "memcard-b" in names(f, "/"), names(f, "/"))
+check("slot A holds an SD card, so no memory card is looked for there", "memcard-a" not in names(f, "/"))
 check("new card is empty", saves(f, "/mcb") == {})
 
 save = gci(b"GALE", b"01", b"SuperSmashBros0110290334", 3, 5)
@@ -104,7 +104,7 @@ check("import: listed under its Dolphin-style name", ls == {"01-GALE-SuperSmashB
 back = get(f, "/mcb/01-GALE-SuperSmashBros0110290334.gci")
 same = len(back) == len(save) and back[64:] == save[64:] and back[:0x35] == save[:0x35] and back[0x38:] [:2] == save[0x38:0x3A] and back[0x3C:0x40] == save[0x3C:0x40]
 check("export gives the same save back (header fields and data)", same, (back[:64].hex(), save[:64].hex()))
-BK = os.path.join(RUN, "flippyroot", ".gcremote", "backups", "mcb")
+BK = os.path.join(RUN, "flippyroot", ".gcremote", "backups", "memcard-b")
 def backups(): return sorted(os.listdir(BK)) if os.path.isdir(BK) else []
 def newest(): return open(os.path.join(BK, backups()[-1]), "rb").read() if backups() else b""
 check("no backups before anything was deleted or replaced", backups() == [], backups())
@@ -128,7 +128,7 @@ except ftplib.error_perm as e:
 check("too big replacement: the old save is still on the card, unchanged", get(f, "/mcb/01-GALE-SuperSmashBros0110290334.gci") == before)
 check("too big replacement: backup made first", len(backups()) == 2, backups())
 # restore = copy a backup back onto the card
-out = ssh("cp /flippy/.gcremote/backups/mcb/%s /mcb/" % backups()[0])
+out = ssh("cp /flippy/.gcremote/backups/memcard-b/%s /memcard-b/" % backups()[0])
 check("restore a backup with cp", get(f, "/mcb/01-GALE-SuperSmashBros0110290334.gci")[64:] == save[64:], out)
 check("restore: the save it replaced was backed up too", len(backups()) == 3, backups())
 # no backup possible -> no delete

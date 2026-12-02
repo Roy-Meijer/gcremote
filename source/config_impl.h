@@ -144,9 +144,9 @@ static void conf_adopt(void)
 	snprintf(mine, sizeof(mine), "/%s/%s", conf_card, conf_dir);
 	ST_LOCK();
 	for (int i = 0; i < NDEV && !x_isdir(mine); i++) {
-		if (!devices[i].mounted || devices[i].kind > DEV_FAT || !strcmp(devices[i].name, conf_card)) continue;
+		if (!devices[i].mounted || devices[i].kind > DEV_FAT || !strcmp(devices[i].folder, conf_card)) continue;
 		for (int k = 0; k < 2; k++) {
-			snprintf(src, sizeof(src), "/%s/%s", devices[i].name, k ? "gcremote" : ".gcremote");
+			snprintf(src, sizeof(src), "/%s/%s", devices[i].folder, k ? "gcremote" : ".gcremote");
 			dirlist dl = { 0 };
 			if (!x_isdir(src) || x_listdir(src, &dl) || x_mkdir(mine)) { free(dl.e); continue; }
 			hide_dir(mine);
@@ -321,7 +321,7 @@ static void conf_init(void)
 {
 	int home = home_dev();
 	if (home < 0) { say("Settings: no card, using the defaults\n"); return; }
-	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].name);
+	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].folder);
 	conf_migrate();
 	conf_adopt();
 	char *text = malloc(CONF_MAX);

@@ -99,7 +99,7 @@ static const char *screenshot(char *out, int max)
 	u32 n = shot_png(rgb, png);
 	free(rgb);
 	char dir[64];
-	snprintf(dir, sizeof(dir), "/%s/screenshots", devices[home].name);
+	snprintf(dir, sizeof(dir), "/%s/screenshots", devices[home].folder);
 	if (!v_isdir(dir)) v_mkdir(dir);
 	time_t now = time(NULL);
 	struct tm tmv;

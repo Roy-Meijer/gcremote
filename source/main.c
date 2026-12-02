@@ -1,8 +1,8 @@
 #define _GNU_SOURCE   /* strcasestr */
 /*
  * gcremote: FTP server and main loop, runs on the GameCube to give network access to its cards.
- * Folders: /flippy (FlippyDrive), /gcl (GC Loader), /sda /sdb (SD Gecko), /sd2 (SD2SP2),
- * /mmca /mmcb /mmc2 (MMCE memory card emulators), /mca /mcb (memory cards).
+ * Folders: /flippy, /gcloader, /sd-slot-a /sd-slot-b (SD Gecko), /sd2sp2, /mmce-a /mmce-b /mmce-sp2,
+ * /memcard-a /memcard-b, /disc (the old short names sda, mca... still work in paths).
  * Card access is serialised by st_lock; per-transfer state lives in the session.
  */
 #include <stdio.h>
@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02ak"
+#define BUILD         "2026-12-02al"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -115,7 +115,8 @@ static void say(const char *fmt, ...)
 enum { DEV_FLIPPY, DEV_FAT, DEV_MEMCARD, DEV_DVD };
 
 typedef struct {
-	const char *name;      /* folder name in FTP root */
+	const char *name;      /* internal name: mount name for the SD library, still accepted in paths */
+	const char *folder;    /* the folder everyone sees */
 	const char *label;     /* shown on screen */
 	int kind;
 	DISC_INTERFACE *(*iface)(void);
@@ -129,17 +130,17 @@ static DISC_INTERFACE *get_io_mmc2(void) { return &__io_mmce2; }
 
 /* indexes 0-5 are used by number in places; new devices go at the end */
 static device devices[] = {
-	{ "flippy", "FlippyDrive",      DEV_FLIPPY, NULL,         0 },
-	{ "sda",    "SD in Slot A",     DEV_FAT,    get_io_gcsda, 0 },
-	{ "sdb",    "SD in Slot B",     DEV_FAT,    get_io_gcsdb, 0 },
-	{ "sd2",    "SD2SP2 (port 2)",  DEV_FAT,    get_io_gcsd2, 0 },
-	{ "mca",    "Memory card A",    DEV_MEMCARD, NULL,        0 },
-	{ "mcb",    "Memory card B",    DEV_MEMCARD, NULL,        0 },
-	{ "gcl",    "GC Loader",        DEV_FAT,    get_io_gcl,   0 },
-	{ "mmca",   "MMCE in Slot A",   DEV_FAT,    get_io_mmca,  0 },
-	{ "mmcb",   "MMCE in Slot B",   DEV_FAT,    get_io_mmcb,  0 },
-	{ "mmc2",   "MMCE (port 2)",    DEV_FAT,    get_io_mmc2,  0 },
-	{ "dvd",    "Disc drive",       DEV_DVD,    NULL,         0 },
+	{ "flippy", "flippy",    "FlippyDrive",      DEV_FLIPPY, NULL,         0 },
+	{ "sda",    "sd-slot-a", "SD in Slot A",     DEV_FAT,    get_io_gcsda, 0 },
+	{ "sdb",    "sd-slot-b", "SD in Slot B",     DEV_FAT,    get_io_gcsdb, 0 },
+	{ "sd2",    "sd2sp2",    "SD2SP2 (port 2)",  DEV_FAT,    get_io_gcsd2, 0 },
+	{ "mca",    "memcard-a", "Memory card A",    DEV_MEMCARD, NULL,        0 },
+	{ "mcb",    "memcard-b", "Memory card B",    DEV_MEMCARD, NULL,        0 },
+	{ "gcl",    "gcloader",  "GC Loader",        DEV_FAT,    get_io_gcl,   0 },
+	{ "mmca",   "mmce-a",    "MMCE in Slot A",   DEV_FAT,    get_io_mmca,  0 },
+	{ "mmcb",   "mmce-b",    "MMCE in Slot B",   DEV_FAT,    get_io_mmcb,  0 },
+	{ "mmc2",   "mmce-sp2",  "MMCE (port 2)",    DEV_FAT,    get_io_mmc2,  0 },
+	{ "dvd",    "disc",      "Disc drive",       DEV_DVD,    NULL,         0 },
 };
 #define NDEV ((int)(sizeof(devices) / sizeof(devices[0])))
 
@@ -310,7 +311,7 @@ static void x_rescan(int force)
 	}
 }
 
-/* Split a normalized FTP path ("/sda/Games/x") into device + device path ("/Games/x").
+/* Split a normalized FTP path ("/sd-slot-a/Games/x") into device + device path ("/Games/x").
  * Returns device index, -1 for the root "/", -2 for an unknown/unmounted device. */
 static int split_path(const char *path, char *rest)
 {
@@ -319,7 +320,8 @@ static int split_path(const char *path, char *rest)
 	const char *slash = strchr(p, '/');
 	int len = slash ? slash - p : (int)strlen(p);
 	for (int i = 0; i < NDEV; i++) {
-		if ((int)strlen(devices[i].name) == len && !strncmp(p, devices[i].name, len)) {
+		if (((int)strlen(devices[i].folder) == len && !strncasecmp(p, devices[i].folder, len)) ||
+		    ((int)strlen(devices[i].name) == len && !strncmp(p, devices[i].name, len))) {
 			if (!devices[i].mounted) return -2;
 			strcpy(rest, slash ? slash : "/");
 			return i;
@@ -587,7 +589,7 @@ static int x_listdir(const char *path, dirlist *dl)
 
 	if (dev == -1) {
 		for (int i = 0; i < NDEV; i++)
-			if (devices[i].mounted && dirlist_add(dl, devices[i].name, 1, 0, 2026, 1, 1) < 0) return -1;
+			if (devices[i].mounted && dirlist_add(dl, devices[i].folder, 1, 0, 2026, 1, 1) < 0) return -1;
 		return 0;
 	}
 	if (dev < 0) return FLIPPY_RESULT_NO_PATH;
@@ -1277,7 +1279,7 @@ static void site_info(session *s)
 {
 	char cards[64] = "";
 	for (int i = 0; i < NDEV; i++)
-		if (devices[i].mounted) { strcat(cards, " "); strcat(cards, devices[i].name); }
+		if (devices[i].mounted) { strcat(cards, " "); strcat(cards, devices[i].folder); }
 	int n = 0;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
 	reply(s, "211-gcremote " BUILD);
@@ -1326,7 +1328,7 @@ static int own_path(char *out)
 {
 	const char *c = strchr(launch_path, ':');
 	if (launch_dev < 0 || !c || !devices[launch_dev].mounted) return -1;
-	return snprintf(out, PATH_MAX_LEN, "/%s%s%s", devices[launch_dev].name, c[1] == '/' ? "" : "/", c + 1) < PATH_MAX_LEN ? 0 : -1;
+	return snprintf(out, PATH_MAX_LEN, "/%s%s%s", devices[launch_dev].folder, c[1] == '/' ? "" : "/", c + 1) < PATH_MAX_LEN ? 0 : -1;
 }
 
 /* starts gcremote again, so changed settings take effect */
@@ -1353,17 +1355,17 @@ static void site_run(session *s, const char *arg)
 static void site_cards(session *s)
 {
 	reply(s, "211-Card slots");
-	reply(s, " %s: %s", devices[0].name, devices[0].mounted ? "mounted" : "not found");
+	reply(s, " %s: %s", devices[0].folder, devices[0].mounted ? "mounted" : "not found");
 #ifndef GCREMOTE_HOST
 	static u8 sec[512] ATTRIBUTE_ALIGN(32);
 	for (int i = 1; i < NDEV; i++) {
-		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].name, devices[i].label, devices[i].mounted ? "drive found" : "not found"); continue; }
+		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "drive found" : "not found"); continue; }
 		if (devices[i].kind == DEV_MEMCARD) {
-			reply(s, " %s (%s): %s", devices[i].name, devices[i].label, devices[i].mounted ? "MOUNTED" :
+			reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "MOUNTED" :
 			      probe_block(i) ? probe_block(i) : "not found");
 			continue;
 		}
-		if (!devices[i].mounted && probe_block(i)) { reply(s, " %s (%s): %s", devices[i].name, devices[i].label, probe_block(i)); continue; }
+		if (!devices[i].mounted && probe_block(i)) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, probe_block(i)); continue; }
 		ST_LOCK();
 		DISC_INTERFACE *io = devices[i].iface();
 		int mounted = devices[i].mounted;
@@ -1382,7 +1384,7 @@ static void site_cards(session *s)
 		}
 		ST_UNLOCK();
 		reply(s, " %s (%s): %s, startup %s, inserted %s, %u sectors of %u bytes (%u MB)",
-		      devices[i].name, devices[i].label, mounted ? "MOUNTED" : "not mounted",
+		      devices[i].folder, devices[i].label, mounted ? "MOUNTED" : "not mounted",
 		      up ? "ok" : "failed", ins ? "yes" : "no", nsec, bps, (u32)((u64)nsec * (bps ? bps : 512) >> 20));
 		if (!ins) continue;
 		if (!rd) { reply(s, "   reading sector 0 failed"); continue; }
@@ -1455,10 +1457,10 @@ static void site_format(session *s, char *arg)
 	char *a = arg, *b = strchr(arg, ' ');
 	if (b) { *b++ = 0; while (*b == ' ') b++; } else b = "";
 	int dev = -1;
-	for (int i = 0; i < NDEV; i++) if (!strcmp(a, devices[i].name)) dev = i;
-	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. sdb sdb"); return; }
+	for (int i = 0; i < NDEV; i++) if (!strcasecmp(a, devices[i].folder) || !strcmp(a, devices[i].name)) dev = i;
+	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. sd-slot-b sd-slot-b"); return; }
 	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive card cannot be formatted from here"); return; }
-	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (sda, sdb, sd2, gcl, mmca, mmcb, mmc2)"); return; }
+	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (sd-slot-a, sd-slot-b, sd2sp2, gcloader, mmce-a, mmce-b, mmce-sp2)"); return; }
 	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_path); return; }
 	if (strcmp(a, b)) { reply(s, "501 Type the slot name twice to confirm: SITE FORMAT %s %s", a, a); return; }
 #ifdef GCREMOTE_HOST
@@ -1870,11 +1872,11 @@ static void draw_screen(void)
 	else scr_row(2, C_LABEL, " Status    " C_WARN "%s", status_text);
 
 	buf[0] = 0;
-	for (int i = 0; i < NDEV; i++) {
+	for (int i = 0; i < NDEV; i++) {                          /* only the cards that are there */
 		int len = strlen(buf);
-		snprintf(buf + len, sizeof(buf) - len, "%s%s %s   ",
-		         devices[i].mounted ? C_GOOD : C_DIM, devices[i].name, devices[i].mounted ? "ok" : "-");
+		if (devices[i].mounted) snprintf(buf + len, sizeof(buf) - len, C_GOOD "%s  ", devices[i].folder);
 	}
+	if (!buf[0]) snprintf(buf, sizeof(buf), C_DIM "none");
 	scr_row(3, C_LABEL, " Cards     %s", buf);
 
 	int nsh = 0;
@@ -2031,17 +2033,19 @@ int main(int argc, char **argv)
 	boot_time = gettime();
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
-		/* Swiss: sda:/ sdb:/ sdc:/ (SD2SP2) fldrv:/ gcldr:/ mcpa:/ mcpb:/ mcpc:/ (MMCE);
-		 * libogc: carda: cardb: sd:; gcremote: its own folder names */
+		/* gcremote's own folder and short names ("sd-slot-a:/..."), then Swiss' (sdc: = SD2SP2, fldrv:,
+		 * gcldr:, mcpa: mcpb: mcpc: = MMCE) and libogc's (carda: cardb: sd:) */
+		static const struct { const char *prefix; int dev; } other[] = {
+			{ "sdc:", 3 }, { "sd:", 3 }, { "fldrv:", 0 }, { "gcldr:", 6 }, { "mcpa:", 7 }, { "mcpb:", 8 }, { "mcpc:", 9 },
+			{ "carda:", 1 }, { "cardb:", 2 },
+		};
 		const char *a0 = argv[0];
-		if (!strncmp(a0, "gcl", 3)) launch_dev = 6;
-		else if (!strncmp(a0, "mcpa", 4) || !strncmp(a0, "mmca", 4)) launch_dev = 7;
-		else if (!strncmp(a0, "mcpb", 4) || !strncmp(a0, "mmcb", 4)) launch_dev = 8;
-		else if (!strncmp(a0, "mcpc", 4) || !strncmp(a0, "mmc2", 4)) launch_dev = 9;
-		else if (!strncmp(a0, "sda", 3) || !strncmp(a0, "carda", 5)) launch_dev = 1;
-		else if (!strncmp(a0, "sdb", 3) || !strncmp(a0, "cardb", 5)) launch_dev = 2;
-		else if (!strncmp(a0, "sdc", 3) || !strncmp(a0, "sd2", 3) || !strncmp(a0, "sd:", 3)) launch_dev = 3;
-		else if (!strncmp(a0, "fl", 2)) launch_dev = 0;
+		for (int i = 0; i < NDEV && launch_dev < 0; i++) {
+			int fl = strlen(devices[i].folder), nl = strlen(devices[i].name);
+			if ((!strncasecmp(a0, devices[i].folder, fl) && a0[fl] == ':') || (!strncmp(a0, devices[i].name, nl) && a0[nl] == ':')) launch_dev = i;
+		}
+		for (unsigned i = 0; i < sizeof(other) / sizeof(other[0]) && launch_dev < 0; i++)
+			if (!strncmp(a0, other[i].prefix, strlen(other[i].prefix))) launch_dev = other[i].dev;
 	}
 	status_text = "Looking for SD cards";
 	draw_screen();

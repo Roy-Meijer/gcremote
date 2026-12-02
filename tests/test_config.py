@@ -118,7 +118,7 @@ f.quit(); s.stop()
 # 4. SD read size from config.ini
 s = Server(ini="[cards]\nsd_sectors = 32\n")
 check("SD cards remounted with the read size from config.ini", "SD cards read 32 sectors at a time" in s.text() and "fatUnmount sda" in s.text(), s.text()[-400:])
-f = ftp(); check("SD card still there after the remount", "sda" in f.nlst("/"), f.nlst("/")); f.quit()
+f = ftp(); check("SD card still there after the remount", "sd-slot-a" in f.nlst("/"), f.nlst("/")); f.quit()
 s.stop()
 
 # 5. dhcp = off without an address falls back to DHCP

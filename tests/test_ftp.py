@@ -90,9 +90,9 @@ DATA = {
 def test_root(f):
     check("root pwd", f.pwd() == "/")
     ls = listing(f, "/")
-    check("root lists mounted cards only", names(ls) == ["flippy", "sd2", "sda"], str(ls))
+    check("root lists mounted cards only", names(ls) == ["flippy", "sd-slot-a", "sd2sp2"], str(ls))
     check("root entries are folders", all(l.startswith("d") for l in ls), str(ls))
-    check("root nlst", sorted(f.nlst("/")) == ["flippy", "sd2", "sda"])
+    check("root nlst", sorted(f.nlst("/")) == ["flippy", "sd-slot-a", "sd2sp2"])
     refused("mkdir in root", lambda: f.mkd("/newcard"))
     refused("upload into root", lambda: put(f, "/file.txt", b"x"))
     refused("delete a card", lambda: f.delete("/flippy"))
@@ -377,7 +377,7 @@ def test_sessions():
     fs = [connect() for _ in range(3)]
     check("three clients served at once", all(f.voidcmd("NOOP").startswith("200") for f in fs))
     r = fs[0].sendcmd("SITE INFO")
-    check("site info", "gcremote" in r and "sessions 3 of 3" in r and "cards flippy sda sd2" in r, r)
+    check("site info", "gcremote" in r and "sessions 3 of 3" in r and "cards flippy sd-slot-a sd2sp2" in r, r)
     check("fourth client is told the server is full", first_line().startswith(b"421"))
     fs[2].quit()
     time.sleep(0.3)
@@ -435,7 +435,7 @@ def test_concurrent():
     browse_ok = True
     while any(th.is_alive() for th in threads):
         try:
-            browse_ok &= names(listing(f, "/")) == ["flippy", "sd2", "sda"]
+            browse_ok &= names(listing(f, "/")) == ["flippy", "sd-slot-a", "sd2sp2"]
             f.size("/flippy/t1/exact64k.bin")
         except Exception as e:
             browse_ok = False
@@ -510,8 +510,8 @@ def test_hotplug(f):
     slot = os.path.join(RUN, "sdb:")
     os.mkdir(slot)
     r = f.sendcmd("SITE RESCAN")
-    check("inserted card found by rescan", " sdb" in r, r)
-    check("inserted card listed", "sdb" in names(listing(f, "/")))
+    check("inserted card found by rescan", " sd-slot-b" in r, r)
+    check("inserted card listed", "sd-slot-b" in names(listing(f, "/")))
     put(f, "/sdb/hot.bin", b"hotplug")
     check("inserted card is writable", disk_bytes("sdb", "hot.bin") == b"hotplug")
     shutil.rmtree(slot)
@@ -521,10 +521,10 @@ def test_hotplug(f):
     # without the command: refreshing the top folder looks again every few seconds
     os.mkdir(slot)
     time.sleep(3.3)
-    check("top folder refresh finds a new card", "sdb" in names(listing(f, "/")))
+    check("top folder refresh finds a new card", "sd-slot-b" in names(listing(f, "/")))
     shutil.rmtree(slot)
     time.sleep(3.3)
-    check("top folder refresh drops a pulled card", "sdb" not in names(listing(f, "/")))
+    check("top folder refresh drops a pulled card", "sd-slot-b" not in names(listing(f, "/")))
 
 
 def test_many(f):
@@ -590,7 +590,7 @@ def main():
     test_curl()
     test_robustness()
     f = connect()
-    check("final session works", names(listing(f, "/")) == ["flippy", "sd2", "sda"])
+    check("final session works", names(listing(f, "/")) == ["flippy", "sd-slot-a", "sd2sp2"])
     f.quit()
     print("\n%d passed, %d failed" % (passes, len(fails)))
     for n in fails:
