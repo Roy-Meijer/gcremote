@@ -21,6 +21,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/gcloader` | GC Loader SD card |
   | `/mmce-a`, `/mmce-b`, `/mmce-sp2` | the SD card inside an MMCE memory card emulator (such as the MemCard PRO GC); its current virtual card also shows as `/memcard-a` or `/memcard-b` |
   | `/disc` | the disc in the original drive, as `<title> [<ID>].iso` (read only) |
+  | `/gba` | a GBA on the link cable (controller port 2 to 4), see below |
 
   The short names of older versions (`sda`, `sdb`, `sd2`, `mca`, `mcb`, `gcl`, `dvd`...) still work in paths.
 
@@ -31,6 +32,9 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   Download to back up, upload to restore. `.gcs` (GameShark) and `.sav` (MaxDrive / Action Replay)
   are converted on upload. Uploading a save that is already on the card replaces it.
   `card.raw` is the whole card as one Dolphin image; uploading a `.raw` imports every save in it.
+- **GBA on the link cable:** `/gba` shows the cartridge as `<title> [<ID>].gba`, its save as `.sav` and
+  `gba_bios.bin`. The ROM is dumped once (this takes minutes) and then read from `.gcremote/gba`.
+  Uploading a `.sav` of the right size writes it to the cartridge, deleting it clears it; the old save is backed up first.
 - **Save backups:** before a save is deleted or replaced, a copy goes to
   `.gcremote/backups/memcard-a` (or `memcard-b`) on the card gcremote was started from.
   If that copy cannot be made, nothing is changed. To restore, copy the file back to `/memcard-a` or `/memcard-b`.
@@ -81,6 +85,7 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | `[memcard]` | `backup` (copy before delete or replace), `replace` (uploads may replace saves) |
 | `[backup]` | `target` (`\\pc\share\folder`), `user`, `password`: copy every save backup to a PC or NAS |
 | `[disc]` | `enabled`: look for the original disc drive |
+| `[gba]` | `enabled`: look for a GBA on the link cable |
 | `[cards]` | `sd_sectors`: SD card sectors per read (8 to 128; more is faster, some adapters fail at 64). `bench <file>` measures it |
 | `[update]` | `repo`: the GitHub repository `update` looks in |
 
@@ -88,7 +93,7 @@ Also in `.gcremote/`: the SSH host key and `backups/`.
 
 ## Build
 
-Needs [devkitPPC](https://devkitpro.org) with [libogc2](https://github.com/extremscorner/libogc2).
+Needs [devkitPPC](https://devkitpro.org) with [libogc2](https://github.com/extremscorner/libogc2), and devkitARM for the program sent to the GBA.
 
 ```
 git clone --recursive https://github.com/Roy-Meijer/gcremote
@@ -115,6 +120,7 @@ These work in the emulated test setup but have not run on a console yet:
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 - `wget`, `unzip`, `git` and `update` on the console (tested against local servers and real sites from the Linux build)
 - Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
+- The GBA link cable (`/gba`, tested with an emulated GBA)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers), and the real TV picture in `screenshot`
 
@@ -125,5 +131,7 @@ GPL-3.0-or-later. See [LICENSE](LICENSE).
 Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file API, GPL-2.0-or-later),
 [wolfSSL](https://github.com/wolfSSL/wolfssl) and [wolfSSH](https://github.com/wolfSSL/wolfssh) (GPL-3.0),
 [libsmb2](https://github.com/sahlberg/libsmb2) (LGPL-2.1).
+GBA link cable protocol and save code after [FIX94's GBA Link Cable Dumper](https://github.com/FIX94/gba-link-cable-dumper) (MIT)
+and libSave from SendSave by Chishm.
 Root certificates from the Mozilla CA list (`tools/make_cacerts.py`).
 Game Boy Player register layout from [Dolphin](https://github.com/dolphin-emu/dolphin).

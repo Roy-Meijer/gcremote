@@ -243,6 +243,7 @@ static const char *errtext(int r)
 	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return "out of memory";
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
 	case MC_RESULT_NO_BACKUP: return "could not make a backup of the save, so nothing was changed";
+	case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: return refusal_text(r);
 	}
 	if (r >= 100) return strerror(r - 100);
 	snprintf(buf, sizeof(buf), "error %d", r);
