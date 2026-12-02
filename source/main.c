@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02au"
+#define BUILD         "2026-12-02ax"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -662,7 +662,8 @@ static s64 v_filesize(const char *path) { ST_LOCK(); s64 r = x_filesize(path); S
 static int v_mkdir(const char *path) { ST_LOCK(); int r = x_mkdir(path); ST_UNLOCK(); return r; }
 static int v_delete(const char *path) { ST_LOCK(); int r = x_delete(path); ST_UNLOCK(); return r; }
 static int v_listdir(const char *path, dirlist *dl) { ST_LOCK(); int r = x_listdir(path, dl); ST_UNLOCK(); return r; }
-static void v_rescan(void) { ST_LOCK(); x_rescan(1); ST_UNLOCK(); }
+static int dvd_dead;                         /* the disc drive stopped answering (dvd_impl.h) */
+static void v_rescan(void) { ST_LOCK(); dvd_dead = 0; x_rescan(1); ST_UNLOCK(); }
 static int v_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
 {
 	ST_LOCK(); int r = x_open(path, vf, fi, write, offset); ST_UNLOCK(); return r;
@@ -1356,8 +1357,18 @@ static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out)
 static int own_path(char *out)
 {
 	const char *c = strchr(launch_path, ':');
-	if (launch_dev < 0 || !c || !devices[launch_dev].mounted) return -1;
-	return snprintf(out, PATH_MAX_LEN, "/%s%s%s", devices[launch_dev].folder, c[1] == '/' ? "" : "/", c + 1) < PATH_MAX_LEN ? 0 : -1;
+	if (launch_dev >= 0 && c && devices[launch_dev].mounted)
+		return snprintf(out, PATH_MAX_LEN, "/%s%s%s", devices[launch_dev].folder, c[1] == '/' ? "" : "/", c + 1) < PATH_MAX_LEN ? 0 : -1;
+	/* started without a name (some loaders pass none): the usual places */
+	static const char *const where[] = { "/apps/gcremote/default.dol", "/Apps/gcremote.dol", "/gcremote.dol" };
+	for (int i = 0; i < NDEV; i++) {
+		if (!devices[i].mounted || devices[i].kind > DEV_FAT) continue;
+		for (int k = 0; k < 3; k++) {
+			snprintf(out, PATH_MAX_LEN, "/%s%s", devices[i].folder, where[k]);
+			if (v_exists(out)) return 0;
+		}
+	}
+	return -1;
 }
 
 /* starts gcremote again, so changed settings take effect */
@@ -2162,6 +2173,10 @@ int main(int argc, char **argv)
 #endif
 		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
 		update_tick();
+		if (diff_msec(last_rescan, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {
+			x_rescan(0);                         /* swapped cards show up without anyone listing / */
+			ST_UNLOCK();
+		}
 		if (pending_action) do_action(pending_action);
 	}
 	return 0;
