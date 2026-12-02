@@ -236,3 +236,150 @@ static void cmd_git(cmdctx *c)
 		else term_printf(t, "%d files updated in %s\n", files, dir);
 	} else term_err(t, "%s", "usage: git clone https://github.com/owner/repo [folder] [-b branch]  |  git pull [folder]\n");
 }
+
+/* ---------- zip: make an archive (deflate, data descriptors, no zip64) ---------- */
+
+typedef struct { char name[256]; u32 crc, csize, usize, off; int dir; } zip_ent;
+typedef struct { vfile out; u32 pos; zip_ent *e; int n, cap; session *s; term *t; char self[PATH_MAX_LEN]; int bad; } zip_w;
+
+static void zw_put(zip_w *z, const void *data, u32 n)
+{
+	if (z->bad || !n) return;
+	if (v_write(&z->out, data, n, z->pos)) z->bad = 1;
+	z->pos += n;
+}
+
+static void zw_hdr(u8 *h, u32 sig, int central, const zip_ent *e, int nlen)
+{
+	time_t now = time(NULL);
+	struct tm tmv;
+	gmtime_r(&now, &tmv);
+	u32 dt = (tmv.tm_year - 80) << 25 | (tmv.tm_mon + 1) << 21 | tmv.tm_mday << 16 | tmv.tm_hour << 11 | tmv.tm_min << 5 | tmv.tm_sec / 2;
+	u8 *p = h;
+	#define P16(v) do { p[0] = (v); p[1] = (v) >> 8; p += 2; } while (0)
+	#define P32(v) do { u32 _v = (v); p[0] = _v; p[1] = _v >> 8; p[2] = _v >> 16; p[3] = _v >> 24; p += 4; } while (0)
+	P32(sig);
+	if (central) P16(20);                               /* made by */
+	P16(20); P16(e->dir ? 0 : 8); P16(e->dir ? 0 : 8);  /* version, flags (data descriptor), method */
+	P32(dt);
+	P32(central ? e->crc : 0); P32(central ? e->csize : 0); P32(central ? e->usize : 0);
+	P16(nlen); P16(0);
+	if (central) { P16(0); P16(0); P16(0); P32(e->dir ? 0x10 : 0); P32(e->off); }
+	#undef P16
+	#undef P32
+}
+
+static int zw_file(zip_w *z, const char *path, const char *name, int dir)
+{
+	if (!strcmp(path, z->self)) return 0;                 /* not the archive into itself */
+	if (z->n == z->cap) {
+		zip_ent *e = realloc(z->e, (z->cap = z->cap ? z->cap * 2 : 64) * sizeof(zip_ent));
+		if (!e) return -1;
+		z->e = e;
+	}
+	zip_ent *e = &z->e[z->n];
+	memset(e, 0, sizeof(*e));
+	snprintf(e->name, sizeof(e->name), "%s%s", name, dir ? "/" : "");
+	e->dir = dir;
+	e->off = z->pos;
+	u8 h[46];
+	int nlen = strlen(e->name);
+	zw_hdr(h, 0x04034b50, 0, e, nlen);
+	zw_put(z, h, 30);
+	zw_put(z, e->name, nlen);
+	if (!dir) {
+		vfile in;
+		if (v_open(path, &in, z->s->fi, 0, 0)) return -1;
+		if (in.size > 0xFFFFFFF0u) { v_close(&in); return -1; }
+		u8 *obuf = memalign(32, ZIP_IO);
+		z_stream zs;
+		memset(&zs, 0, sizeof(zs));
+		int ok = obuf && deflateInit2(&zs, 6, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK;
+		u32 crc = crc32(0, NULL, 0), off = 0;
+		for (int flush = Z_NO_FLUSH; ok && flush != Z_FINISH; ) {
+			u32 n = in.size - off > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
+			if (n && v_read(&in, z->s->buf, n, off)) { ok = 0; break; }
+			crc = crc32(crc, z->s->buf, n);
+			off += n;
+			flush = off >= in.size ? Z_FINISH : Z_NO_FLUSH;
+			zs.next_in = z->s->buf;
+			zs.avail_in = n;
+			do {
+				zs.next_out = obuf;
+				zs.avail_out = ZIP_IO;
+				deflate(&zs, flush);
+				zw_put(z, obuf, ZIP_IO - zs.avail_out);
+			} while (zs.avail_out == 0);
+		}
+		e->crc = crc;
+		e->usize = off;
+		e->csize = ok ? zs.total_out : 0;
+		if (obuf) deflateEnd(&zs);
+		free(obuf);
+		v_close(&in);
+		if (!ok) return -1;
+		u8 dd[16];
+		u32 v[4] = { 0x08074b50, e->crc, e->csize, e->usize };
+		for (int i = 0; i < 16; i++) dd[i] = v[i / 4] >> (8 * (i % 4));
+		zw_put(z, dd, 16);
+	}
+	z->n++;
+	return z->bad ? -1 : 0;
+}
+
+static int zw_tree(zip_w *z, const char *path, const char *name, int depth)
+{
+	if (!v_isdir(path)) return zw_file(z, path, name, 0);
+	if (depth > 16 || zw_file(z, path, name, 1)) return -1;
+	dirlist dl = { 0 };
+	if (v_listdir(path, &dl)) { free(dl.e); return -1; }
+	int r = 0;
+	for (int i = 0; !r && i < dl.n; i++) {
+		char cp[PATH_MAX_LEN], cn[256];
+		if (snprintf(cp, sizeof(cp), "%s/%s", path, dl.e[i].name) >= (int)sizeof(cp) ||
+		    snprintf(cn, sizeof(cn), "%s/%s", name, dl.e[i].name) >= (int)sizeof(cn)) { r = -1; break; }
+		r = zw_tree(z, cp, cn, depth + 1);
+		if (term_interrupted(z->t)) r = -1;
+	}
+	free(dl.e);
+	return r;
+}
+
+static void cmd_zip(cmdctx *c)
+{
+	int recursive = 0, first = 0;
+	for (int i = 1; i < c->argc; i++) {
+		if (!strcmp(c->argv[i], "-r")) recursive = 1;
+		else if (!first) first = i;
+	}
+	if (!first || first + 1 >= c->argc) { term_err(c->t, "%s", "usage: zip [-r] archive.zip file|folder...\n"); return; }
+	zip_w z = { .s = c->s, .t = c->t };
+	if (resolve(c, c->argv[first], z.self)) return;
+	if (v_exists(z.self)) { term_err(c->t, "zip: %s exists already\n", z.self); return; }
+	if (v_open(z.self, &z.out, c->s->fi2, 1, 0)) { term_err(c->t, "zip: cannot create %s\n", z.self); return; }
+	int r = 0;
+	for (int i = first + 1; !r && i < c->argc; i++) {
+		if (!strcmp(c->argv[i], "-r")) continue;
+		char p[PATH_MAX_LEN];
+		if (resolve(c, c->argv[i], p)) { r = -1; break; }
+		if (v_isdir(p) && !recursive) { term_err(c->t, "zip: %s is a folder (use -r)\n", c->argv[i]); continue; }
+		r = zw_tree(&z, p, base_name(p), 0);
+	}
+	u32 cd = z.pos;
+	for (int i = 0; !r && i < z.n; i++) {
+		u8 h[46];
+		int nlen = strlen(z.e[i].name);
+		zw_hdr(h, 0x02014b50, 1, &z.e[i], nlen);
+		zw_put(&z, h, 46);
+		zw_put(&z, z.e[i].name, nlen);
+	}
+	u8 eocd[22] = { 0x50, 0x4b, 0x05, 0x06 };
+	u32 cds = z.pos - cd;
+	eocd[8] = eocd[10] = z.n; eocd[9] = eocd[11] = z.n >> 8;
+	for (int i = 0; i < 4; i++) { eocd[12 + i] = cds >> (8 * i); eocd[16 + i] = cd >> (8 * i); }
+	if (!r) zw_put(&z, eocd, 22);
+	if (v_close(&z.out)) z.bad = 1;
+	free(z.e);
+	if (r || z.bad) { v_delete(z.self); term_err(c->t, "%s", "zip: failed (a file could not be read, or the card is full)\n"); return; }
+	term_printf(c->t, "%s: %d entries, %u bytes\n", z.self, z.n, z.pos);
+}

@@ -127,6 +127,17 @@ check("unzip -d (stored and deflated entries, folders)", rd("unz", "README.md") 
 out = ssh("wget -q https://localhost:%d/evil.zip -O /flippy/evil.zip && unzip /flippy/evil.zip -d /flippy/ev" % HTTPS)
 check("unzip skips names that would leave the folder", rd("ev", "README.md") == b"ok\n" and not os.path.exists(fl("evil.txt"))
       and not os.path.exists(fl("evil2.txt")) and "2 entries skipped" in out, out)
+out = ssh("cd /flippy && zip -r packed.zip unz && zip nodir.zip unz")
+try:
+    z = zipfile.ZipFile(fl("packed.zip")); bad = z.testzip()
+    names = sorted(z.namelist())
+    check("zip -r makes an archive any tool reads", bad is None and z.read("unz/bin/data.bin") == data and z.read("unz/README.md") == b"plain zip\n"
+          and "unz/sub/dir/x.txt" in names and "unz/sub/" in names, (bad, names, out))
+except Exception as e:
+    check("zip -r makes an archive any tool reads", False, (str(e), out))
+check("zip of a folder without -r is refused", "use -r" in out, out)
+out = ssh("cd /flippy && unzip packed.zip -d roundtrip")
+check("zip, then unzip on the console gives the same files", rd("roundtrip", "unz", "bin", "data.bin") == data and rd("roundtrip", "unz", "sub", "dir", "x.txt") == b"deep\n" * 1000, out)
 out = ssh("cd /flippy && git clone https://github.com/owner/repo")
 check("git clone (top folder of the archive dropped)", rd("repo", "README.md") == repo["readme"] and rd("repo", "bin", "data.bin") == data
       and not os.path.exists(fl("repo.zip.part")), out)
