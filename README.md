@@ -38,6 +38,15 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 - **Clock** set from the internet, **network name** (NetBIOS), so Windows finds it as `gamecube`
 - **Game Boy Player** detection (`gbp`)
 
+## Play from the console in Dolphin or mGBA
+
+`tools/gcplay.py play gamecube "/flippy/Games/Game.iso"` (or a `.gba`, `.gbc`, `.gb` file) mounts the
+console with [rclone](https://rclone.org) (on Windows also [WinFsp](https://winfsp.dev)) and starts Dolphin
+or mGBA with the game. Everything read is kept in a cache on the PC and the whole file is read in the
+background, so the game soon plays from the cache, and from the next time on straight away.
+Saves the emulator writes next to the game (mGBA's `.sav`) go back to the card.
+`gcplay.py mount gamecube <folder>` only mounts, for use with the emulator's own game list.
+
 ## Install
 
 Copy `apps/gcremote/` from the release zip to your SD card and start `default.dol` from Swiss,
@@ -86,6 +95,7 @@ These work in the emulated test setup but have not run on a console yet:
 - The settings menu on the TV, a fixed IP address, services switched off
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
+- `gcplay.py` on Windows (tested on Linux with Dolphin 2503 and mGBA 0.10.5)
 
 ## License
 

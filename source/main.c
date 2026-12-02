@@ -31,7 +31,7 @@
 #include "sidestep.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02z"
+#define BUILD         "2026-12-02aa"
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
