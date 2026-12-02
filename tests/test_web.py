@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """wget and update tests against local HTTP/HTTPS servers. usage: test_web.py <host binary> <parent dir> <a real .dol>"""
-import hashlib, http.server, json, os, random, shutil, socketserver, ssl, subprocess, sys, tempfile, threading, time
+import hashlib, http.server, io, json, os, random, shutil, socketserver, ssl, subprocess, sys, tempfile, threading, time, zipfile
 BIN, PARENT, DOL = sys.argv[1:4]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 HTTP, HTTPS, BADTLS = PORT + 40, PORT + 41, PORT + 42
@@ -23,6 +23,17 @@ blob = random.Random(9).randbytes(3_000_000)
 dol = open(DOL, "rb").read()
 newdol = bytearray(dol); newdol[-1] ^= 0xFF; newdol = bytes(newdol)          # a different, still valid DOL
 digest = {"good": hashlib.sha256(newdol).hexdigest()}
+data = random.Random(4).randbytes(200_000)
+def mkzip(top, readme, extra=()):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        if top: z.writestr(top + "/", b"")
+        z.writestr(top + "/README.md" if top else "README.md", readme, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr((top + "/" if top else "") + "bin/data.bin", data, compress_type=zipfile.ZIP_STORED)
+        z.writestr((top + "/" if top else "") + "sub/dir/x.txt", b"deep\n" * 1000, compress_type=zipfile.ZIP_DEFLATED)
+        for n, d in extra: z.writestr(n, d)
+    return b.getvalue()
+repo = {"readme": b"# version 1\n" * 50}
 
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -46,6 +57,10 @@ class H(http.server.BaseHTTPRequestHandler):
             asset = {"name": "gcremote.dol", "browser_download_url": "https://localhost:%d/dl/gcremote.dol" % HTTPS, "digest": "sha256:" + digest["good"]}
             self.send(200, json.dumps({"tag_name": "v9.9.9", "assets": [{"name": "gcremote.zip", "browser_download_url": "x"}, asset]}, indent=2).encode())
         elif p == "/dl/gcremote.dol": self.send(200, newdol)
+        elif p == "/owner/repo/archive/HEAD.zip": self.send(200, mkzip("repo-HEAD", repo["readme"]))
+        elif p == "/owner/repo/archive/dev.zip": self.send(200, mkzip("repo-dev", b"# dev branch\n"))
+        elif p == "/test.zip": self.send(200, mkzip("", b"plain zip\n"))
+        elif p == "/evil.zip": self.send(200, mkzip("", b"ok\n", [("../evil.txt", b"x"), ("sub/../../evil2.txt", b"x")]))
         else: self.send(404, b"nope")
 
 class TS(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
@@ -65,6 +80,7 @@ class Server:
         os.makedirs(os.path.join(self.run, "sda:"), exist_ok=True)
         shutil.copy(os.path.join(W, "ca.pem"), os.path.join(self.run, "flippyroot", ".gcremote", "cacert.pem"))
         e = dict(os.environ, TZ="UTC", GCREMOTE_TEST_UPDATE_API="https://localhost:%d/api/latest" % HTTPS,
+                 GCREMOTE_TEST_GITHUB="https://localhost:%d" % HTTPS,
                  LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"))
         e.update(env or {})
         self.log = open(os.path.join(self.run, "server.log"), "ab")
@@ -103,6 +119,28 @@ out = ssh("wget -q https://localhost:%d/file.bin -O /flippy/bad.bin" % BADTLS)
 check("wget refuses an untrusted certificate", "unknown authority" in out and rd("bad.bin") is None, out)
 out = ssh("wget -q http://localhost:1/x -O /flippy/x.bin")
 check("wget reports a refused connection", "cannot connect" in out, out)
+
+# unzip and git
+out = ssh("wget -q https://localhost:%d/test.zip -O /flippy/test.zip && unzip /flippy/test.zip -d /flippy/unz" % HTTPS)
+check("unzip -d (stored and deflated entries, folders)", rd("unz", "README.md") == b"plain zip\n" and rd("unz", "bin", "data.bin") == data
+      and rd("unz", "sub", "dir", "x.txt") == b"deep\n" * 1000 and "3 files" in out, out)
+out = ssh("wget -q https://localhost:%d/evil.zip -O /flippy/evil.zip && unzip /flippy/evil.zip -d /flippy/ev" % HTTPS)
+check("unzip skips names that would leave the folder", rd("ev", "README.md") == b"ok\n" and not os.path.exists(fl("evil.txt"))
+      and not os.path.exists(fl("evil2.txt")) and "2 entries skipped" in out, out)
+out = ssh("cd /flippy && git clone https://github.com/owner/repo")
+check("git clone (top folder of the archive dropped)", rd("repo", "README.md") == repo["readme"] and rd("repo", "bin", "data.bin") == data
+      and not os.path.exists(fl("repo.zip.part")), out)
+out = ssh("cd /flippy && git clone https://github.com/owner/repo")
+check("git clone into an existing folder is refused", "exists" in out, out)
+out = ssh("git clone owner/repo.git /flippy/devcopy -b dev")
+check("git clone owner/repo -b branch", rd("devcopy", "README.md") == b"# dev branch\n", out)
+out = ssh("git clone https://github.com/owner/missing /flippy/missing")
+check("git clone of an unknown repository says so", "no such repository" in out, out)
+repo["readme"] = b"# version 2\n"
+out = ssh("cd /flippy/repo && git pull")
+check("git pull fetches the new version", rd("repo", "README.md") == b"# version 2\n" and "updated" in out, out)
+out = ssh("git clone https://gitlab.com/a/b /flippy/gl")
+check("other hosts are refused clearly", "only GitHub" in out, out)
 
 out = ssh("update")
 check("update shows the newer release", "v9.9.9 (newer)" in out and "update install" in out, out)

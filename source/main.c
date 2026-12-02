@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02ah"
+#define BUILD         "2026-12-02ai"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -1501,6 +1501,7 @@ static void site_format(session *s, char *arg)
 #include "ssh_impl.h"
 #include "netextra_impl.h"
 #include "https_impl.h"
+#include "zip_impl.h"
 #include "smb_impl.h"
 #include "gbp_impl.h"
 #include "screenshot_impl.h"
