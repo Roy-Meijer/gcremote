@@ -19,7 +19,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/sd2sp2` | SD2SP2 (serial port 2) |
   | `/memcard-a`, `/memcard-b` | memory cards |
   | `/gcloader` | GC Loader SD card |
-  | `/mmce-a`, `/mmce-b`, `/mmce-sp2` | MMCE memory card emulators (SD card inside) |
+  | `/mmce-a`, `/mmce-b`, `/mmce-sp2` | the SD card inside an MMCE memory card emulator (such as the MemCard PRO GC); its current virtual card also shows as `/memcard-a` or `/memcard-b` |
   | `/disc` | the disc in the original drive, as `<title> [<ID>].iso` (read only) |
 
   The short names of older versions (`sda`, `sdb`, `sd2`, `mca`, `mcb`, `gcl`, `dvd`...) still work in paths.
