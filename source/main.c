@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02ad"
+#define BUILD         "2026-12-02ae"
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
@@ -648,6 +648,7 @@ typedef struct {
 	char rbuf[1024];
 	int rlen;
 	u8 *buf;                 /* IO_SIZE bytes, 32-byte aligned */
+	u8 *buf2;                /* a second one: the card fills one while the network sends the other */
 	flippyfileinfo *fi;      /* 32-byte aligned */
 	flippyfileinfo *fi2;     /* second handle, for copies */
 	char cpfr[PATH_MAX_LEN];
@@ -705,6 +706,56 @@ static int request_action(int act, u8 *img, u32 len, const char *name)
 	}
 	LWP_MutexUnlock(sess_lock);
 	return ok;
+}
+
+/* ---------- card I/O in the background ----------
+ * One worker does the card reads and writes handed to it, so a transfer can read the next block
+ * (or write the last one) while the network is busy with the current one. */
+
+typedef struct aio_req {
+	vfile *vf;
+	void *buf;
+	u32 len, off;
+	int write, result;
+	sem_t done;
+	struct aio_req *next;
+} aio_req;
+
+static mutex_t aio_lock;
+static sem_t aio_wake;
+static aio_req *aio_head, *aio_tail;
+
+static void *aio_thread(void *arg)
+{
+	for (;;) {
+		LWP_SemWait(aio_wake);
+		LWP_MutexLock(aio_lock);
+		aio_req *r = aio_head;
+		if (r) { aio_head = r->next; if (!aio_head) aio_tail = NULL; }
+		LWP_MutexUnlock(aio_lock);
+		if (!r) continue;
+		r->result = r->write ? v_write(r->vf, r->buf, r->len, r->off) : v_read(r->vf, r->buf, r->len, r->off);
+		LWP_SemPost(r->done);
+	}
+	return NULL;
+}
+
+static void aio_start(aio_req *r, vfile *vf, void *buf, u32 len, u32 off, int write)
+{
+	r->vf = vf; r->buf = buf; r->len = len; r->off = off; r->write = write; r->next = NULL;
+	LWP_SemInit(&r->done, 0, 1);
+	LWP_MutexLock(aio_lock);
+	if (aio_tail) aio_tail->next = r; else aio_head = r;
+	aio_tail = r;
+	LWP_MutexUnlock(aio_lock);
+	LWP_SemPost(aio_wake);
+}
+
+static int aio_finish(aio_req *r)
+{
+	LWP_SemWait(r->done);
+	LWP_SemDestroy(r->done);
+	return r->result;
 }
 
 /* ---------- move across cards (copy + delete) ---------- */
@@ -1046,18 +1097,34 @@ static void cmd_retr(session *s, const char *arg)
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
 	say("[%d] RETR %s\n", s->id, path);
-	int fail = 0;
+	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
-	u32 card_ms = 0;
-	while (off < vf.size) {
-		u32 n = (vf.size - off) > IO_SIZE ? IO_SIZE : (u32)(vf.size - off);
-		u64 c0 = gettime();
-		int bad = v_read(&vf, s->buf, n, (u32)off);
-		card_ms += diff_msec(c0, gettime());
-		if (bad) { fail = 2; break; }
-		if (send_all(d, s->buf, n) < 0) { fail = 1; break; }
-		off += n;
+	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
+	u8 *b[2] = { s->buf, s->buf2 };
+	aio_req rq;
+	if (off < vf.size) {
+		n = (vf.size - off) > IO_SIZE ? IO_SIZE : (u32)(vf.size - off);
+		aio_start(&rq, &vf, b[0], n, (u32)off, 0);
+		pending = 1;
 	}
+	while (pending) {
+		u64 c0 = gettime();
+		int bad = aio_finish(&rq);
+		card_ms += diff_msec(c0, gettime());
+		pending = 0;
+		if (bad) { fail = 2; break; }
+		u32 got = n;
+		u64 next = off + got;
+		if (next < vf.size) {                       /* the next block comes while this one is sent */
+			n = (vf.size - next) > IO_SIZE ? IO_SIZE : (u32)(vf.size - next);
+			aio_start(&rq, &vf, b[cur ^ 1], n, (u32)next, 0);
+			pending = 1;
+		}
+		if (send_all(d, b[cur], got) < 0) { fail = 1; break; }
+		off = next;
+		cur ^= 1;
+	}
+	if (pending) aio_finish(&rq);
 	v_close(&vf);
 	net_close(d);
 	transfer_done(s, fail, "Read", off > start ? off - start : 0, t0, card_ms);
@@ -1082,26 +1149,42 @@ static void cmd_stor(session *s, const char *arg, int append)
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
 	say("[%d] STOR %s\n", s->id, path);
-	int fail = 0;
-	u32 fill = 0, start = off, card_ms = 0;
+	int fail = 0, cur = 0, pending = 0;
+	u32 fill = 0, start = off, card_ms = 0, done_to = off;
 	u64 t0 = gettime(), c0;
+	u8 *b[2] = { s->buf, s->buf2 };
+	aio_req rq;
 	for (;;) {
-		int n = net_recv(d, s->buf + fill, IO_SIZE - fill, 0);
+		int n = net_recv(d, b[cur] + fill, IO_SIZE - fill, 0);
 		if (n < 0) { fail = 1; break; }
 		if (n == 0) break;
 		fill += n;
-		if (fill == IO_SIZE) {
-			c0 = gettime();
-			int bad = v_write(&vf, s->buf, fill, off);
-			card_ms += diff_msec(c0, gettime());
-			if (bad) { fail = 2; break; }
+		if (fill == IO_SIZE) {                      /* written while the next block arrives */
+			if (pending) {
+				c0 = gettime();
+				int bad = aio_finish(&rq);
+				card_ms += diff_msec(c0, gettime());
+				pending = 0;
+				if (bad) { fail = 2; break; }
+				done_to = off;
+			}
+			aio_start(&rq, &vf, b[cur], fill, off, 1);
+			pending = 1;
 			off += fill;
 			fill = 0;
+			cur ^= 1;
 		}
 	}
+	if (pending) {
+		c0 = gettime();
+		if (aio_finish(&rq)) fail = 2;
+		else done_to = off;
+		card_ms += diff_msec(c0, gettime());
+	}
+	off = done_to;
 	if (!fail && fill) {
 		c0 = gettime();
-		if (v_write(&vf, s->buf, fill, off)) fail = 2;
+		if (v_write(&vf, b[cur], fill, off)) fail = 2;
 		else off += fill;
 		card_ms += diff_msec(c0, gettime());
 	}
@@ -1879,6 +1962,9 @@ int main(int argc, char **argv)
 	LWP_MutexInit(&log_lock, false);
 	LWP_MutexInit(&st_lock, true);
 	LWP_MutexInit(&sess_lock, false);
+	LWP_MutexInit(&aio_lock, false);
+	LWP_SemInit(&aio_wake, 0, 64);
+	{ lwp_t th; start_thread(&th, aio_thread, NULL, 64 * 1024, "the card worker"); }
 	init_video();
 	boot_time = gettime();
 	if (argc > 0 && argv && argv[0]) {
@@ -1923,6 +2009,7 @@ int main(int argc, char **argv)
 		s->id = i + 1;
 		s->pasv = -1;
 		s->buf = memalign(32, IO_SIZE);
+		s->buf2 = memalign(32, IO_SIZE);
 		s->fi = memalign(32, sizeof(flippyfileinfo));
 		s->fi2 = memalign(32, sizeof(flippyfileinfo));
 		LWP_SemInit(&s->wake, 0, 1);

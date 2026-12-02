@@ -77,6 +77,13 @@ static inline s32 LWP_SemPost(sem_t s)
 	pthread_mutex_unlock(&s->m);
 	return 0;
 }
+static inline s32 LWP_SemDestroy(sem_t s)
+{
+	pthread_cond_destroy(&s->c);
+	pthread_mutex_destroy(&s->m);
+	free(s);
+	return 0;
+}
 
 /* system */
 #define SYS_HOTRESET 1
