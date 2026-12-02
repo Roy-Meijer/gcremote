@@ -41,11 +41,11 @@ def ssh(cmd):
     return p.stdout.decode(errors="replace") + p.stderr.decode(errors="replace")
 
 s = Server(drive=False); f = ftp()
-check("no drive: no /dvd", "dvd" not in ls(f, "/"))
+check("no drive: no /disc", "disc" not in ls(f, "/"))
 f.quit(); s.stop()
 
 s = Server(); f = ftp()
-check("drive without a disc: empty /dvd", "dvd" in ls(f, "/") and ls(f, "/dvd") == {})
+check("drive without a disc: empty /disc", "disc" in ls(f, "/") and ls(f, "/disc") == {})
 f.quit(); s.stop()
 
 d = disc()

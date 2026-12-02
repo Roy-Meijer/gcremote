@@ -1,5 +1,5 @@
 /*
- * memcard_impl.h - memory cards as folders /mca and /mcb, saves shown as .gci (included into main.c).
+ * memcard_impl.h - memory cards as folders /memcard-a and /memcard-b, saves shown as .gci (included into main.c).
  * card.raw is the whole card as a Dolphin raw image; uploading any .raw imports its saves.
  * Saves are backed up to /<card>/.gcremote/backups before delete or replace. Runs with st_lock held.
  */
@@ -151,13 +151,13 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 	int b = home_dev();
 	if (b < 0) { say("Backup: no SD card to keep it on\n"); return -1; }
 	char dir[96], path[PATH_MAX_LEN];
-	snprintf(dir, sizeof(dir), "/%s/%s", devices[b].name, conf_dir);
+	snprintf(dir, sizeof(dir), "/%s/%s", devices[b].folder, conf_dir);
 	int fresh = !x_isdir(dir);
 	if (bk_mkdir(dir)) return -1;
 	if (fresh) hide_dir(dir);
-	snprintf(dir, sizeof(dir), "/%s/%s/backups", devices[b].name, conf_dir);
+	snprintf(dir, sizeof(dir), "/%s/%s/backups", devices[b].folder, conf_dir);
 	if (bk_mkdir(dir)) return -1;
-	snprintf(dir, sizeof(dir), "/%s/%s/backups/%s", devices[b].name, conf_dir, sub);
+	snprintf(dir, sizeof(dir), "/%s/%s/backups/%s", devices[b].folder, conf_dir, sub);
 	if (bk_mkdir(dir)) return -1;
 	time_t now = time(NULL);                     /* the console's clock runs on local time */
 	struct tm tmv;
@@ -373,7 +373,7 @@ static int mc_write_gci(int chn, const u8 *h, u32 n, const char *nm)
 static int mc_backup(int dev, const char *nm, const vfile *cur)
 {
 	if (!cfg.mc_backup) return 0;                   /* switched off in config.ini */
-	return backup_save(mc_chan(dev) ? "mcb" : "mca", nm, cur->mem, (u32)cur->size);
+	return backup_save(mc_chan(dev) ? "memcard-b" : "memcard-a", nm, cur->mem, (u32)cur->size);
 }
 
 /* imports one .gci; a save with the same name is replaced after a backup */

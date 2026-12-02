@@ -1,5 +1,5 @@
 /*
- * dvd_impl.h - the disc in the original drive as /dvd/<title> [<ID>].iso, included into main.c
+ * dvd_impl.h - the disc in the original drive as /disc/<title> [<ID>].iso, included into main.c
  * after memcard_impl.h. With a FlippyDrive the real drive is reached through its bypass mode,
  * switched on only around each read (under st_lock) and never while a FlippyDrive file is open.
  */

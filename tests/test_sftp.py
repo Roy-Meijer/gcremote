@@ -27,7 +27,7 @@ open(os.path.join(LOCAL, "big.bin"), "wb").write(big)
 open(os.path.join(LOCAL, "small.txt"), "wb").write(small)
 
 rc, out, err = sftp(["pwd", "ls"])
-check("connect, pwd, ls of /", rc == 0 and "Remote working directory: /" in out and "flippy" in out and "sda" in out, (rc, out, err))
+check("connect, pwd, ls of /", rc == 0 and "Remote working directory: /" in out and "flippy" in out and "sd-slot-a" in out, (rc, out, err))
 rc, out, err = sftp(["mkdir /flippy/sf", "cd /flippy/sf", "put big.bin", "put small.txt", "ls -l"])
 check("mkdir + put", rc == 0 and readf("flippy", "sf/big.bin") == big and readf("flippy", "sf/small.txt") == small, (rc, out[-300:], err[-300:]))
 check("ls -l shows sizes", str(len(big)) in out and "small.txt" in out, out[-400:])
