@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""A GBA on the link cable as /gba (tests/fakegba.c plays the GBA).
+usage: test_gba.py <host binary> <parent dir>"""
+import ftplib, io, os, subprocess, sys, tempfile, time
+BIN, PARENT = sys.argv[1:3]
+PORT = int(os.environ.get("FTP_PORT", "2121"))
+passes, fails = 0, []
+def check(n, c, d=""):
+    global passes
+    if c: passes += 1
+    else: fails.append(n); print("FAIL", n, repr(d)[:500])
+
+run = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
+os.makedirs(os.path.join(run, "flippyroot")); os.mkdir(os.path.join(run, "sda:"))
+hdr = bytearray(0xC0); hdr[0xA0:0xAC] = b"TESTGAME    "; hdr[0xAC:0xB0] = b"ATSE"; hdr[0xB0:0xB2] = b"01"
+rom = bytes(hdr) + bytes((i * 13) & 0xFF for i in range((1 << 20) - 0xC0))
+save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
+open(os.path.join(run, "gba.rom"), "wb").write(rom)
+open(os.path.join(run, "gba.sav"), "wb").write(save)
+log = open(os.path.join(run, "server.log"), "wb")
+p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
+                     env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+time.sleep(3)
+def cable(): return open(os.path.join(run, "gba.log")).read().split("\n") if os.path.exists(os.path.join(run, "gba.log")) else []
+def get(f, path):
+    b = io.BytesIO(); f.retrbinary("RETR " + path, b.write); return b.getvalue()
+
+f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=60); f.login("a", "b")
+check("gba folder in the root", "gba" in f.nlst("/"), f.nlst("/"))
+names = sorted(f.nlst("/gba"))
+check("cartridge, save and BIOS listed", names == ["TESTGAME [ATSE01].gba", "TESTGAME [ATSE01].sav", "gba_bios.bin"], names)
+check("save read", get(f, "/gba/TESTGAME [ATSE01].sav") == save)
+
+check("ROM dumped while it is read", get(f, "/gba/TESTGAME [ATSE01].gba") == rom)
+cache = os.path.join(run, "flippyroot", ".gcremote", "gba")
+check("dump kept on the card", any(n.endswith(".gba") and os.path.getsize(os.path.join(cache, n)) == len(rom) for n in os.listdir(cache)), os.listdir(cache))
+check("ROM read again from the card, no new dump", get(f, "/gba/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 1, cable())
+
+bios = get(f, "/gba/gba_bios.bin")
+check("BIOS read", bios == bytes((i * 7) & 0xFF for i in range(0x4000)))
+get(f, "/gba/gba_bios.bin")
+check("BIOS kept on the card, read once", cable().count("bios") == 1 and os.path.exists(os.path.join(cache, "gba_bios.bin")), cable())
+
+new = bytes((i * 3) & 0xFF for i in range(0x8000))
+f.storbinary("STOR /gba/TESTGAME [ATSE01].sav", io.BytesIO(new))
+check("save written to the cartridge", open(os.path.join(run, "gba.sav"), "rb").read() == new)
+bk = os.path.join(run, "flippyroot", ".gcremote", "backups", "gba")
+olds = sorted(os.listdir(bk)) if os.path.isdir(bk) else []
+check("old save backed up first", len(olds) == 1 and open(os.path.join(bk, olds[0]), "rb").read() == save, olds)
+try:
+    f.storbinary("STOR /gba/TESTGAME [ATSE01].sav", io.BytesIO(b"x" * 100)); check("wrong size refused", False)
+except ftplib.error_perm as e:
+    check("wrong size refused", "size" in str(e), str(e))
+check("cartridge untouched after a refused upload", open(os.path.join(run, "gba.sav"), "rb").read() == new)
+try:
+    f.rename("/gba/TESTGAME [ATSE01].gba", "/gba/x.gba"); check("rename refused", False)
+except ftplib.error_perm:
+    check("rename refused", True)
+f.delete("/gba/TESTGAME [ATSE01].sav")
+check("delete clears the save, after a backup", open(os.path.join(run, "gba.sav"), "rb").read() == bytes(0x8000) and len(os.listdir(bk)) == 2)
+
+os.remove(os.path.join(run, "gba.rom")); os.remove(os.path.join(run, "gba.sav"))
+open(os.path.join(run, "gba.link"), "w").close(); time.sleep(3.5)
+check("no cartridge: only the BIOS", f.nlst("/gba") == ["gba_bios.bin"], f.nlst("/gba"))
+os.remove(os.path.join(run, "gba.link")); time.sleep(3.5)
+check("GBA unplugged: folder gone", "gba" not in f.nlst("/"), f.nlst("/"))
+f.quit()
+p.send_signal(15)
+try: p.wait(8)
+except subprocess.TimeoutExpired: p.kill()
+t = open(os.path.join(run, "server.log"), errors="replace").read()
+check("server clean", "Sanitizer" not in t and "runtime error" not in t, t[-500:])
+print("\ngba: %d passed, %d failed" % (passes, len(fails)))
+for n in fails: print("  FAILED:", n)
+sys.exit(1 if fails else 0)

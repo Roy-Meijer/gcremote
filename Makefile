@@ -24,7 +24,7 @@ export OUTPUT  := $(CURDIR)/$(TARGET)
 export VPATH   := $(CURDIR)/$(SOURCES)
 export DEPSDIR := $(CURDIR)/$(BUILD)
 export LD      := $(CC)
-export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S)))
+export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o
 export INCLUDE := -I$(CURDIR)/$(SOURCES) -I$(CURDIR)/$(WOLFSSL) -I$(CURDIR)/$(WOLFSSH) -I$(CURDIR)/$(BUILD) -I$(LIBOGC_INC) $(foreach dir,$(PORTLIBS),-I$(dir)/include)
 export LIBPATHS := -L$(LIBOGC_LIB) $(foreach dir,$(PORTLIBS),-L$(dir)/lib)
 
@@ -42,7 +42,7 @@ WOLF_FLAGS = -O2 -g $(MACHDEP) -ffunction-sections -fdata-sections $(DEFS) -I$(S
 
 .PHONY: all clean dist
 
-all: $(BUILD)/libgcssh.a
+all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 $(BUILD)/wolf/crypt_%.o: $(WOLFSSL)/wolfcrypt/src/%.c $(SOURCES)/user_settings.h
@@ -63,6 +63,15 @@ $(BUILD)/wolf/tls_%.o: $(WOLFSSL)/src/%.c $(SOURCES)/user_settings.h
 $(BUILD)/libgcssh.a: $(WOLF_O)
 	@rm -f $@
 	@$(AR) rcs $@ $^
+
+# the program sent to a GBA on the link cable (devkitARM)
+ARMBIN := $(DEVKITPRO)/devkitARM/bin/arm-none-eabi-
+$(BUILD)/gba_mb.s: $(wildcard gba/*.c gba/*.h)
+	@mkdir -p $(BUILD)
+	@echo gba payload
+	@$(ARMBIN)gcc -mthumb -mthumb-interwork -mcpu=arm7tdmi -O2 -Wall -specs=gba_mb.specs $(filter %.c,$^) -o $(BUILD)/gba_mb.elf
+	@$(ARMBIN)objcopy -O binary $(BUILD)/gba_mb.elf $(BUILD)/gba_mb.gba
+	@bin2s -a 32 $(BUILD)/gba_mb.gba > $@
 
 VERSION := $(shell sed -n 's/^\#define VERSION *"\(.*\)".*/\1/p' $(SOURCES)/main.c)
 

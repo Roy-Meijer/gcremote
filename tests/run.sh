@@ -16,7 +16,7 @@ gcc -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -
     -I "$HERE/shim" -I "$HERE/../source" "$HERE/../source/main.c" "$HERE/../source/dolcheck.c" "$HERE/../source/format.c" \
     "$HERE/../source/ssh_port.c" -DGCREMOTE_HOST_BUILD -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS \
     -I"$HERE/../lib/wolfssl" -I"$HERE/../lib/wolfssh" -I"$HERE/../lib/libsmb2/include" \
-    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_dolrun.c" "$SSHLIB" "$HERE/libsmb2_host.a" -lz -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
+    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_dolrun.c" "$HERE/fakegba.c" "$SSHLIB" "$HERE/libsmb2_host.a" -lz -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
 RUN=$(mktemp -d "$PARENT/ftprun.XXXXXX") || exit 2
 mkdir "$RUN/flippyroot" "$RUN/sda:" "$RUN/sd2:"
 python3 -c "import calendar; print(calendar.timegm((2026, 7, 1, 12, 0, 0)))" > "$RUN/ntp_time"
@@ -40,6 +40,7 @@ kill -KILL $SRV 2>/dev/null && echo "SERVER DID NOT EXIT ON START BUTTON"
 for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null || break; sleep 0.1; done
 FTP_PORT=$PORT python3 "$HERE/test_web.py" "$HERE/gcremote_host" "$PARENT" "$HERE/../gcremote.dol" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_pcbackup.py" "$HERE/gcremote_host" "$PARENT" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_gba.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_dvd.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_config.py" "$HERE/gcremote_host" "$PARENT" "$HERE/../gcremote.dol" || RC=1
 echo "--- server log: problems"

@@ -75,10 +75,14 @@ static const char conf_default[] =
 	"repo = Roy-Meijer/gcremote\n"
 	"\n"
 	"[memcard]\n"
-	"; keep a copy in .gcremote/backups before a save is deleted or replaced\n"
+	"; keep a copy in .gcremote/backups before a save is deleted or replaced (also GBA saves)\n"
 	"backup = on\n"
 	"; an upload may replace a save that is already on the card\n"
-	"replace = on\n";
+	"replace = on\n"
+	"\n"
+	"[gba]\n"
+	"; a GBA on the link cable (controller port 2 to 4) as the folder /gba\n"
+	"enabled = on\n";
 
 /* ---------- files in .gcremote ---------- */
 
@@ -319,6 +323,7 @@ static void conf_load(const char *text)
 		int n = atoi(v);
 		if (n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;
 	}
+	B("gba", "enabled", gba);
 #undef B
 #undef IP
 	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; say("Settings: dhcp is off but there is no address, using DHCP\n"); }

@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02an"
+#define BUILD         "2026-12-02ao"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -64,9 +64,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int mc_backup, mc_replace;
 	int sd_sectors;
 	int disc;
+	int gba;
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -113,7 +114,7 @@ static void say(const char *fmt, ...)
  * Storage devices
  * ==================================================================== */
 
-enum { DEV_FLIPPY, DEV_FAT, DEV_MEMCARD, DEV_DVD };
+enum { DEV_FLIPPY, DEV_FAT, DEV_MEMCARD, DEV_DVD, DEV_GBA };
 
 typedef struct {
 	const char *name;      /* internal name: mount name for the SD library, still accepted in paths */
@@ -142,8 +143,10 @@ static device devices[] = {
 	{ "mmcb",   "mmce-b",    "MMCE in Slot B",   DEV_FAT,    get_io_mmcb,  0 },
 	{ "mmc2",   "mmce-sp2",  "MMCE (port 2)",    DEV_FAT,    get_io_mmc2,  0 },
 	{ "dvd",    "disc",      "Disc drive",       DEV_DVD,    NULL,         0 },
+	{ "gba",    "gba",       "GBA (link cable)", DEV_GBA,    NULL,         0 },
 };
 #define NDEV ((int)(sizeof(devices) / sizeof(devices[0])))
+#define GBA_DEV (NDEV - 1)
 
 /* gcremote's own folder on a card (settings, SSH key, backups). The dot hides it from
  * listings; SD cards also get the hidden attribute for Windows. */
@@ -291,7 +294,7 @@ static void x_rescan(int force)
 	if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
 	last_rescan = now;
 	for (int i = 1; i < NDEV; i++) {
-		if (devices[i].kind == DEV_DVD) continue;              /* the drive stays; the disc is read on listing */
+		if (devices[i].kind == DEV_DVD || devices[i].kind == DEV_GBA) continue;   /* the disc is read on listing; the GBA worker looks after the GBA */
 		if (devices[i].kind == DEV_MEMCARD) {
 			int present = !probe_block(i) && CARD_Probe(i == 4 ? 0 : 1) > 0;
 			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; say("%s: removed\n", devices[i].label); }
@@ -351,6 +354,11 @@ typedef struct {
 } vfile;
 
 static s64 mc_filesize(int dev, const char *name);
+static s64 gba_filesize(const char *name);
+static int gba_open(const char *name, vfile *vf, int write, u32 offset);
+static int gba_read(vfile *vf, void *buf, u32 len, u32 off);
+static int gba_close(vfile *vf);
+static int gba_delete(const char *name);
 static int mc_open_read(int dev, const char *name, vfile *vf);
 static int mc_open_write(int dev, const char *name, vfile *vf);
 static int mc_close_write(int dev, vfile *vf);
@@ -376,7 +384,7 @@ static int x_isdir(const char *path)
 		return 1;
 	}
 	if (!strcmp(rest, "/")) return 1;        /* a mounted card's root; FatFs cannot stat it */
-	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD) return 0;   /* no folders inside */
+	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD || devices[dev].kind == DEV_GBA) return 0;   /* no folders inside */
 	fat_path(dev, rest, fp, sizeof(fp));
 	struct stat st;
 	return stat(fp, &st) == 0 && S_ISDIR(st.st_mode);
@@ -396,6 +404,7 @@ static s64 x_filesize(const char *path)
 	}
 	if (devices[dev].kind == DEV_MEMCARD) return strchr(rest + 1, '/') ? -1 : mc_filesize(dev, rest + 1);
 	if (devices[dev].kind == DEV_DVD) return !strchr(rest + 1, '/') && dvd_is_image(rest + 1) ? (s64)dvd_size : -1;
+	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? -1 : gba_filesize(rest + 1);
 	fat_path(dev, rest, fp, sizeof(fp));
 	struct stat st;
 	return stat(fp, &st) == 0 ? (s64)st.st_size : -1;
@@ -420,6 +429,7 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 	vf->fi = fi;
 	vf->mem = NULL;
 	vf->mwrite = write;
+	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? FLIPPY_RESULT_NO_PATH : gba_open(rest + 1, vf, write, offset);
 	if (devices[dev].kind == DEV_MEMCARD) {
 		if (strchr(rest + 1, '/')) return FLIPPY_RESULT_NO_PATH;
 		if (write && offset) return FLIPPY_RESULT_DENIED;     /* a save is imported in one go */
@@ -454,6 +464,7 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 
 static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 {
+	if (devices[vf->dev].kind == DEV_GBA) return gba_read(vf, buf, len, off);
 	if (devices[vf->dev].kind == DEV_MEMCARD) {
 		if (!vf->mem || (u64)off + len > vf->size) return -1;
 		memcpy(buf, vf->mem + off, len);
@@ -475,7 +486,7 @@ static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 
 static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 {
-	if (devices[vf->dev].kind == DEV_MEMCARD) {
+	if (devices[vf->dev].kind == DEV_MEMCARD || devices[vf->dev].kind == DEV_GBA) {
 		if (!vf->mem || (u64)off + len > vf->mcap) return -1;   /* bigger than any memory card */
 		memcpy(vf->mem + off, buf, len);
 		if (off + len > vf->size) vf->size = off + len;
@@ -497,6 +508,7 @@ static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 
 static int x_close(vfile *vf)
 {
+	if (devices[vf->dev].kind == DEV_GBA) return gba_close(vf);
 	if (devices[vf->dev].kind == DEV_MEMCARD) {
 		int r = vf->mwrite && vf->mem ? mc_close_write(vf->dev, vf) : 0;
 		free(vf->mem);
@@ -516,7 +528,7 @@ static int x_mkdir(const char *path)
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
 	int dev = split_path(path, rest);
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
-	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD) return FLIPPY_RESULT_DENIED;
+	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD || devices[dev].kind == DEV_GBA) return FLIPPY_RESULT_DENIED;
 	if (devices[dev].kind == DEV_FLIPPY) return flippy_mkdir(rest);
 	fat_path(dev, rest, fp, sizeof(fp));
 	return mkdir(fp, 0777) == 0 ? 0 : 100 + errno;
@@ -529,6 +541,7 @@ static int x_delete(const char *path)
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
 	if (devices[dev].kind == DEV_MEMCARD) return mc_delete(dev, rest + 1);
 	if (devices[dev].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
+	if (devices[dev].kind == DEV_GBA) return gba_delete(rest + 1);
 	if (devices[dev].kind == DEV_FLIPPY) return flippy_unlink(rest);
 	fat_path(dev, rest, fp, sizeof(fp));
 	if (unlink(fp) == 0) return 0;
@@ -581,6 +594,7 @@ static void dirlist_drop_hidden(dirlist *dl)
 /* 0 = ok, <0 = out of memory, >0 = card error code */
 static int mc_listdir(int dev, dirlist *dl);
 static int dvd_listdir(dirlist *dl);
+static int gba_listdir(dirlist *dl);
 
 static int x_listdir(const char *path, dirlist *dl)
 {
@@ -596,6 +610,7 @@ static int x_listdir(const char *path, dirlist *dl)
 	if (dev < 0) return FLIPPY_RESULT_NO_PATH;
 	if (devices[dev].kind == DEV_MEMCARD) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : mc_listdir(dev, dl);
 	if (devices[dev].kind == DEV_DVD) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : dvd_listdir(dl);
+	if (devices[dev].kind == DEV_GBA) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : gba_listdir(dl);
 
 	if (devices[dev].kind == DEV_FLIPPY) {
 		int r = flippy_opendir(&g_dir, rest);
@@ -709,10 +724,10 @@ static char run_name[PATH_MAX_LEN];
 static void *thread_stacks[32];              /* threads never end, so stacks are never freed */
 static int nthread_stacks;
 
-static int start_thread(lwp_t *th, void *(*fn)(void *), void *arg, u32 stack, const char *what)
+static int start_thread_prio(lwp_t *th, void *(*fn)(void *), void *arg, u32 stack, u8 prio, const char *what)
 {
 	void *mem = memalign(32, stack);
-	if (!mem || LWP_CreateThread(th, fn, arg, mem, stack, 50) < 0) {
+	if (!mem || LWP_CreateThread(th, fn, arg, mem, stack, prio) < 0) {
 		say("Could not start %s (%s)\n", what, mem ? "thread" : "out of memory");
 		free(mem);
 		return -1;
@@ -721,10 +736,17 @@ static int start_thread(lwp_t *th, void *(*fn)(void *), void *arg, u32 stack, co
 	return 0;
 }
 
+static int start_thread(lwp_t *th, void *(*fn)(void *), void *arg, u32 stack, const char *what)
+{
+	return start_thread_prio(th, fn, arg, stack, 50, what);
+}
+
 static u32 now_ms(void)
 {
 	return diff_msec(boot_time, gettime());
 }
+
+#include "gba_impl.h"
 
 /* Only the first request wins. For ACT_RUN the image is handed over with it. */
 static int request_action(int act, u8 *img, u32 len, const char *name)
@@ -835,7 +857,7 @@ static int copy_file(session *s, const char *from, const char *to)
 	 * and deleting there would remove the save that was already on the card */
 	char rest[PATH_MAX_LEN];
 	int tdev = split_path(to, rest);
-	if (r && !(tdev >= 0 && devices[tdev].kind == DEV_MEMCARD)) v_delete(to);
+	if (r && !(tdev >= 0 && (devices[tdev].kind == DEV_MEMCARD || devices[tdev].kind == DEV_GBA))) v_delete(to);
 	return r;
 }
 
@@ -876,7 +898,7 @@ static int do_copy(session *s, const char *from, const char *to)
 	if (!strncasecmp(to, from, fl) && (to[fl] == '/' || to[fl] == 0)) return FLIPPY_RESULT_DENIED;
 	if (!v_exists(from)) return FLIPPY_RESULT_NO_FILE;
 	/* a save on a memory card may be replaced: the old one goes to the backups folder first */
-	if (v_exists(to) && devices[d2].kind != DEV_MEMCARD) return FLIPPY_RESULT_EXIST;
+	if (v_exists(to) && devices[d2].kind != DEV_MEMCARD && devices[d2].kind != DEV_GBA) return FLIPPY_RESULT_EXIST;
 	return copy_tree(s, from, to, 0, 0);
 }
 
@@ -888,6 +910,7 @@ static int do_rename(session *s, const char *from, const char *to)
 	size_t fl = strlen(from);
 	if (!strncasecmp(to, from, fl) && to[fl] == '/') return FLIPPY_RESULT_DENIED;   /* folder into itself */
 	if (v_exists(to)) return FLIPPY_RESULT_EXIST;    /* a rename or move never overwrites */
+	if (devices[d1].kind == DEV_GBA || devices[d2].kind == DEV_GBA) return FLIPPY_RESULT_DENIED;   /* a cartridge is copied, never moved */
 	if (d1 != d2) return copy_tree(s, from, to, 0, 1);  /* across cards: copy, then delete */
 
 	int r;
@@ -1123,6 +1146,9 @@ static const char *refusal_text(int r)
 	switch (r) {
 	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card and replacing is off (config.ini): delete it first";
 	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
+	case GBA_RESULT_BUSY: return "The GBA is busy dumping the game, try again when that is done";
+	case GBA_RESULT_SIZE: return "Wrong size: a save must be exactly as big as the cartridge's save";
+	case GBA_RESULT_LINK: return "The GBA did not answer on the link cable";
 	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
 	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
 	default: return "Write error on card";
@@ -1362,6 +1388,7 @@ static void site_cards(session *s)
 	static u8 sec[512] ATTRIBUTE_ALIGN(32);
 	for (int i = 1; i < NDEV; i++) {
 		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "drive found" : "not found"); continue; }
+		if (devices[i].kind == DEV_GBA) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "connected" : "not found"); continue; }
 		if (devices[i].kind == DEV_MEMCARD) {
 			reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "MOUNTED" :
 			      probe_block(i) ? probe_block(i) : "not found");
@@ -1812,6 +1839,7 @@ static const menu_item menu_items[] = {
 	{ "DHCP (off: address in config.ini)", "network", "dhcp", &cfg.dhcp },
 	{ "Memory card backups", "memcard", "backup", &cfg.mc_backup },
 	{ "Uploads replace saves", "memcard", "replace", &cfg.mc_replace },
+	{ "GBA on the link cable", "gba", "enabled", &cfg.gba },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
 static int menu_open, menu_pos, menu_val[MENU_N];
@@ -2110,6 +2138,7 @@ int main(int argc, char **argv)
 	if (cfg.smb) smb_start();
 	LWP_SemInit(&pcb_wake, 0, 64);
 	start_thread(&th, pcb_thread, NULL, 64 * 1024, "the PC backup");
+	if (cfg.gba) gba_start();
 	netextra_start(gateway);
 	say("Services: FTP %s, telnet %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.telnet ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
 
