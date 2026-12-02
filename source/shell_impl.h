@@ -693,7 +693,10 @@ static const helpentry helptab[] = {
 	{ "run",     "run file.dol",                "start a program",               "Stops gcremote and starts the .dol from a card." },
 	{ "reboot",  "reboot",                      "reset the console",             NULL },
 	{ "stop",    "stop",                        "leave gcremote",                "Same as START on the controller." },
-	{ "passwd",  "passwd",                      "set or remove the SSH password", "Enter twice. Empty (just Enter twice) removes it: SSH is open again." },
+	{ "passwd",  "passwd",                      "set or remove the password",    "One password for FTP, telnet, SSH, SFTP and SMB. Enter twice. Empty (just Enter twice) removes it." },
+	{ "config",  "config [section.key [value]]", "show or change a setting",     "Without arguments: the whole config.ini. With section.key: one setting. With a value: saves it; "
+	                                                                             "restart to use it. Example: config smb.enabled off. Also the settings menu on the TV (Y)." },
+	{ "restart", "restart",                     "start gcremote again",          "Needed after changing settings." },
 	{ "clear",   "clear",                       "clear the screen",              NULL },
 	{ "help",    "help [command]",              "this list, or help for one",    "Also: command --help." },
 	{ "man",     "man command",                 "manual page of a command",      "Opens the full manual page. Space or f: next page, b: back, arrows or j k: one line, g G: start, end, /text: search, n: next match, q: quit." },
@@ -727,7 +730,7 @@ static int help_one(term *t, const char *name)
 typedef struct { const char *name, *options, *examples, *seealso; } manextra;
 
 static const manextra mantab[] = {
-	{ "ls", "-l\tlong format: date, size (or <dir>) and name.\n-a\taccepted and ignored: hidden files are always shown.", "ls\nls -l /sdb/GBA\\ ROM\nll /flippy/Games", "cd, df" },
+	{ "ls", "-l\tlong format: date, size (or <dir>) and name.\n-a\talso show hidden names (those starting with a dot, like .gcremote).", "ls\nls -l /sdb/GBA\\ ROM\nll /flippy/Games", "cd, df" },
 	{ "cd", NULL, "cd /sdb\ncd ..\ncd \"GBA ROM\"", "pwd, ls" },
 	{ "mkdir", "-p\tmake parent folders as needed; no error if the folder exists.", "mkdir -p /sdb/saves/gba", "rmdir, rm" },
 	{ "cp", NULL, "cp game.iso /sdb/\ncp -r /flippy/Apps /sdb/Apps-copy\ncp a.sav b.sav /sdb/saves/", "mv, rm" },
@@ -970,6 +973,30 @@ static void cmd_gbp(term *t, int argc, char **argv);
 
 static int shell_run_one(term *t, char *line);
 
+static void cmd_config(term *t, int argc, char **argv)
+{
+	char *text = malloc(CONF_MAX), v[96];
+	if (!text) return;
+	if (conf_text(text, CONF_MAX) < 0) snprintf(text, CONF_MAX, "%s", conf_default);
+	if (argc < 2) { term_puts(t, text); free(text); return; }
+	char sec[32], *key = strchr(argv[1], '.');
+	if (!key || key - argv[1] >= (int)sizeof(sec)) { term_err(t, "%s", "usage: config [section.key [value]]\n"); free(text); return; }
+	snprintf(sec, sizeof(sec), "%.*s", (int)(key - argv[1]), argv[1]);
+	key++;
+	if (argc == 2) {
+		if (ini_get(text, sec, key, v, sizeof(v))) term_err(t, "%s.%s is not set\n", sec, key);
+		else term_printf(t, "%s\n", v);
+		free(text);
+		return;
+	}
+	free(text);
+	char val[96] = "";
+	for (int i = 2; i < argc; i++) snprintf(val + strlen(val), sizeof(val) - strlen(val), "%s%s", i > 2 ? " " : "", argv[i]);
+	if (strpbrk(val, ";\r\n") || conf_set(sec, key, val)) { term_err(t, "%s", "Could not save the setting.\n"); return; }
+	term_printf(t, "%s.%s = %s. Saved; type restart to use it.\n", sec, key, val);
+	say("Setting %s.%s changed\n", sec, key);
+}
+
 /* Runs a command line: commands separated by ; run one after another, && only while they work.
  * (Commands report failures on screen; && stops after a command printed an error line.) */
 static int shell_run(term *t, char *line)
@@ -1070,6 +1097,12 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "gbp")) cmd_gbp(t, argc, argv);
 	else if (!strcmp(cmd, "clear") || !strcmp(cmd, "cls")) term_puts(t, "\x1b[2J\x1b[H");
 	else if (!strcmp(cmd, "passwd")) cmd_passwd(t);
+	else if (!strcmp(cmd, "config")) cmd_config(t, argc, argv);
+	else if (!strcmp(cmd, "restart")) {
+		const char *why = restart_self(s->fi);
+		if (why) term_err(t, "restart: %s\n", why);
+		else term_puts(t, "Restarting gcremote.\n");
+	}
 	else { term_err(t, "%s: unknown command (try help)\n", cmd); t->failed = 1; }
 	return 0;
 }
@@ -1238,6 +1271,23 @@ static void shell_session(session *s)
 	static const u8 nego[] = { IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_NAWS };
 	term_write(t, nego, sizeof(nego));
 	term_poll(t, 300);                               /* let the client answer, so its window size is known */
+	for (int tries = 0; ssh_password[0]; tries++) {
+		char pw[64];
+		int n = 0;
+		if (tries == 3) { term_puts(t, "Wrong password.\n"); s->t = NULL; free(t); return; }
+		term_puts(t, "Password: ");
+		for (;;) {
+			int k = term_key(t);
+			if (k < 0 || k == 3) { s->t = NULL; free(t); return; }
+			if (k == '\r' || k == '\n') break;
+			if ((k == 127 || k == 8) && n) n--;
+			else if (k >= 32 && k < 127 && n < 62) pw[n++] = k;
+		}
+		pw[n] = 0;
+		term_puts(t, "\n");
+		if (!strcmp(pw, ssh_password)) break;
+		say("[%d] telnet wrong password from %s\n", s->id, s->peer);
+	}
 	shell_loop(t);
 	s->t = NULL;
 	free(t);

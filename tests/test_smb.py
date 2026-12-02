@@ -93,7 +93,7 @@ def shell(keys, pw=None):
     except subprocess.TimeoutExpired:
         p.kill(); return p.communicate()[0].decode(errors="replace")
 out = shell(["passwd\r", "secret9\r", "secret9\r", "exit\r"])
-check("passwd set", "password set" in out, out[-300:])
+check("passwd set", "assword set" in out, out[-300:])
 rc, out = smb("ls", user="gc%secret9")
 check("passwd password works for SMB", rc == 0, out)
 rc, out = smb("ls", user=None)
@@ -101,7 +101,7 @@ check("no guests once a password is set", rc != 0, out)
 rc, out = smb("ls", user="gc%gamecube")
 check("the default password no longer works", rc != 0, out)
 out = shell(["passwd\r", "\r", "\r", "exit\r"], pw="secret9")
-check("passwd removed", "password removed" in out, out[-300:])
+check("passwd removed", "assword removed" in out, out[-300:])
 rc, out = smb("ls")
 check("password removed again: default works", rc == 0, out)
 

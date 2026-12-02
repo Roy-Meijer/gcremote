@@ -31,7 +31,7 @@
 #include "sidestep.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02y"
+#define BUILD         "2026-12-02z"
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
@@ -53,7 +53,16 @@ static GXRModeObj *rmode;
 static char localip[16];
 static u64 boot_time;
 static int launch_dev = -1;               /* card gcremote was started from, if known */
-static char ssh_password[64];             /* SSH state, set up in ssh_impl.h */
+static char ssh_password[64];             /* one password for every service; "" = none (config.ini) */
+
+typedef struct {                          /* config.ini, see config_impl.h */
+	int dhcp;
+	char address[16], netmask[16], gateway[16], dns[16];
+	int ftp, telnet, ssh, smb, smb_guest, netbios, clock_sync;
+	int mc_backup, mc_replace;
+} settings;
+
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1 };
 static char ssh_fingerprint[64] = "(no key yet)";
 static int ssh_ready;
 static char launch_path[128] = "unknown";
@@ -610,6 +619,7 @@ static int v_write(vfile *vf, const void *buf, u32 len, u32 off) { ST_LOCK(); in
 static int v_close(vfile *vf) { ST_LOCK(); int r = x_close(vf); ST_UNLOCK(); return r; }
 
 #include "memcard_impl.h"
+#include "config_impl.h"
 
 /* ======================================================================
  * Sessions
@@ -627,6 +637,7 @@ typedef struct {
 	s32 ctrl;
 	s32 pasv;                /* listening data socket, -1 if none */
 	char peer[20];
+	int authed;              /* FTP: logged in (always, while no password is set) */
 	char cwd[PATH_MAX_LEN];
 	char rnfr[PATH_MAX_LEN];
 	u32 rest;
@@ -1000,7 +1011,7 @@ static void cmd_list(session *s, const char *arg, int names_only)
 static const char *refusal_text(int r)
 {
 	switch (r) {
-	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card: delete it first";
+	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card and replacing is off (config.ini): delete it first";
 	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
 	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
 	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
@@ -1143,33 +1154,58 @@ static void site_info(session *s)
 }
 
 /* Reads a DOL from a card into memory and hands it to the main thread to start. */
-static void site_run(session *s, const char *arg)
+/* Reads and checks a DOL and asks the main thread to start it. NULL when that is under way,
+ * else why not. */
+static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out)
 {
-	char path[PATH_MAX_LEN];
+	static char why[96];
 	vfile vf;
-	if (pending_action) { reply(s, "450 Already stopping or restarting"); return; }
-	int r = (!*arg || join_path(s->cwd, arg, path) < 0) ? FLIPPY_RESULT_INVALID_NAME : v_open(path, &vf, s->fi, 0, 0);
-	if (r) { reply(s, "550 Cannot open file (%d)", r); return; }
+	if (pending_action) return "already stopping or restarting";
+	int r = v_open(path, &vf, fi, 0, 0);
+	if (r) { snprintf(why, sizeof(why), "cannot open %s (%d)", path, r); return why; }
 	if (vf.size < 256 || vf.size > MAX_DOL_SIZE) {
 		v_close(&vf);
-		reply(s, "550 Not a DOL file (size %llu)", (unsigned long long)vf.size);
-		return;
+		snprintf(why, sizeof(why), "not a DOL file (size %llu)", (unsigned long long)vf.size);
+		return why;
 	}
 	u32 len = (u32)vf.size;
 	u8 *img = memalign(32, (len + IO_SIZE) & ~(IO_SIZE - 1));
-	if (!img) { v_close(&vf); reply(s, "451 Out of memory"); return; }
-	u32 off = 0;
-	while (!r && off < len) {
-		u32 n = (len - off) > IO_SIZE ? IO_SIZE : len - off;
-		if (v_read(&vf, img + off, n, off)) r = FLIPPY_RESULT_DISK_ERR;
-		off += n;
-	}
+	if (!img) { v_close(&vf); return "out of memory"; }
+	for (u32 off = 0; !r && off < len; off += IO_SIZE)
+		if (v_read(&vf, img + off, (len - off) > IO_SIZE ? IO_SIZE : len - off, off)) r = 1;
 	v_close(&vf);
-	if (r) { free(img); reply(s, "451 Read error on card"); return; }
-	const char *why = dol_check(img, len);
-	if (why) { free(img); reply(s, "550 Cannot start it: %s", why); return; }
+	if (r) { free(img); return "read error on card"; }
+	const char *bad = dol_check(img, len);
+	if (bad) { free(img); snprintf(why, sizeof(why), "cannot start it: %s", bad); return why; }
+	if (!request_action(ACT_RUN, img, len, path)) { free(img); return "already stopping or restarting"; }
+	*len_out = len;
+	return NULL;
+}
 
-	if (!request_action(ACT_RUN, img, len, path)) { free(img); reply(s, "450 Already stopping or restarting"); return; }
+/* gcremote's own file, from the name it was started with ("sdb:/apps/gcremote/default.dol") */
+static int own_path(char *out)
+{
+	const char *c = strchr(launch_path, ':');
+	if (launch_dev < 0 || !c || !devices[launch_dev].mounted) return -1;
+	return snprintf(out, PATH_MAX_LEN, "/%s%s%s", devices[launch_dev].name, c[1] == '/' ? "" : "/", c + 1) < PATH_MAX_LEN ? 0 : -1;
+}
+
+/* starts gcremote again, so changed settings take effect */
+static const char *restart_self(flippyfileinfo *fi)
+{
+	char path[PATH_MAX_LEN];
+	u32 len;
+	if (own_path(path)) return "gcremote does not know which file it was started from: start it again by hand";
+	return start_dol(path, fi, &len);
+}
+
+static void site_run(session *s, const char *arg)
+{
+	char path[PATH_MAX_LEN];
+	u32 len = 0;
+	if (!*arg || join_path(s->cwd, arg, path) < 0) { reply(s, "550 Cannot open file"); return; }
+	const char *why = start_dol(path, s->fi, &len);
+	if (why) { reply(s, "%s %s", strstr(why, "already") ? "450" : "550", why); return; }
 	reply(s, "200 Starting %s (%u bytes). This connection will close.", path, len);
 }
 
@@ -1355,6 +1391,10 @@ static void cmd_site(session *s, char *arg)
 		else reply(s, "550 Copy failed (%d)", r);
 	}
 	else if (!strcmp(sub, "RUN")) site_run(s, rest);
+	else if (!strcmp(sub, "RESTART")) {
+		const char *why = restart_self(s->fi);
+		reply(s, why ? "550 %s" : "200 Restarting gcremote. This connection will close.", why);
+	}
 	else if (!strcmp(sub, "EXIT")) {
 		if (request_action(ACT_EXIT, NULL, 0, NULL)) reply(s, "200 Leaving gcremote. This connection will close.");
 		else reply(s, "450 Already stopping or restarting");
@@ -1363,7 +1403,7 @@ static void cmd_site(session *s, char *arg)
 		if (request_action(ACT_REBOOT, NULL, 0, NULL)) reply(s, "200 Resetting the console. This connection will close.");
 		else reply(s, "450 Already stopping or restarting");
 	}
-	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> | EXIT | REBOOT");
+	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> | RESTART | EXIT | REBOOT");
 	else reply(s, "502 Unknown SITE command (try SITE HELP)");
 }
 
@@ -1375,6 +1415,7 @@ static void handle_session(session *s)
 	char path[PATH_MAX_LEN];
 
 	reply(s, "220 gcremote " BUILD " on GameCube");
+	s->authed = 0;
 	while (read_cmd(s, line, sizeof(line))) {
 		char *st = line;                    /* clients send telnet control bytes before ABOR */
 		while (*st && !isalpha((unsigned char)*st)) st++;
@@ -1385,9 +1426,15 @@ static void handle_session(session *s)
 		for (char *c = line; *c; c++) *c = toupper((unsigned char)*c);
 		s->in_cmd = 1;
 
-		if (!strcmp(line, "USER")) reply(s, "331 Any password will do");
-		else if (!strcmp(line, "PASS")) reply(s, "230 Logged in");
+		if (!strcmp(line, "USER")) { s->authed = 0; reply(s, ssh_password[0] ? "331 Password please" : "331 Any password will do"); }
+		else if (!strcmp(line, "PASS")) {
+			s->authed = !ssh_password[0] || !strcmp(arg, ssh_password);
+			if (s->authed) reply(s, "230 Logged in");
+			else { say("[%d] FTP wrong password from %s\n", s->id, s->peer); reply(s, "530 Wrong password"); }
+		}
 		else if (!strcmp(line, "SYST")) reply(s, "215 UNIX Type: L8");
+		else if (!strcmp(line, "QUIT")) { reply(s, "221 Bye"); s->in_cmd = 0; close_pasv(s); return; }
+		else if (!s->authed && ssh_password[0] && strcmp(line, "FEAT") && strcmp(line, "OPTS") && strcmp(line, "NOOP")) reply(s, "530 Log in first");
 		else if (!strcmp(line, "FEAT")) {
 			static const char feat[] = "211-Features:\r\n SIZE\r\n EPSV\r\n PASV\r\n REST STREAM\r\n APPE\r\n UTF8\r\n211 End\r\n";
 			send_all(s->ctrl, feat, sizeof(feat) - 1);
@@ -1457,7 +1504,6 @@ static void handle_session(session *s)
 			if (r == 0) reply(s, "250 Renamed");
 			else reply(s, "550 Rename failed (%d)", r);
 		}
-		else if (!strcmp(line, "QUIT")) { reply(s, "221 Bye"); s->in_cmd = 0; close_pasv(s); return; }
 		else reply(s, "502 Command not implemented");
 
 		s->last_cmd = now_ms();
@@ -1582,15 +1628,81 @@ static void scr_row(int row, const char *color, const char *fmt, ...)
 	fputs(out, stdout);
 }
 
+/* ---------- settings menu (Y on the controller) ---------- */
+#ifndef GCREMOTE_HOST
+
+typedef struct { const char *label, *section, *key; int *val; } menu_item;
+static const menu_item menu_items[] = {
+	{ "FTP", "ftp", "enabled", &cfg.ftp },
+	{ "Telnet", "telnet", "enabled", &cfg.telnet },
+	{ "SSH and SFTP", "ssh", "enabled", &cfg.ssh },
+	{ "SMB (Windows file sharing)", "smb", "enabled", &cfg.smb },
+	{ "SMB guests", "smb", "guest", &cfg.smb_guest },
+	{ "Network name (NetBIOS)", "netbios", "enabled", &cfg.netbios },
+	{ "Clock from the internet", "clock", "sync", &cfg.clock_sync },
+	{ "DHCP (off: address in config.ini)", "network", "dhcp", &cfg.dhcp },
+	{ "Memory card backups", "memcard", "backup", &cfg.mc_backup },
+	{ "Uploads replace saves", "memcard", "replace", &cfg.mc_replace },
+};
+#define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
+static int menu_open, menu_pos, menu_val[MENU_N];
+static const char *menu_msg = "";
+
+static void menu_key(u32 down)
+{
+	if (!menu_open) {
+		if (!(down & PAD_BUTTON_Y)) return;
+		for (int i = 0; i < MENU_N; i++) menu_val[i] = *menu_items[i].val;
+		menu_open = 1;
+		menu_pos = 0;
+		menu_msg = "";
+		return;
+	}
+	if (down & PAD_BUTTON_UP) menu_pos = (menu_pos + MENU_N) % (MENU_N + 1);
+	if (down & PAD_BUTTON_DOWN) menu_pos = (menu_pos + 1) % (MENU_N + 1);
+	if (down & PAD_BUTTON_B) { menu_open = 0; return; }
+	if ((down & PAD_BUTTON_A) && menu_pos < MENU_N) {
+		if (menu_items[menu_pos].val == &cfg.dhcp && menu_val[menu_pos] && !conf_ip(cfg.address))
+			menu_msg = "Put address, netmask and gateway in config.ini first";
+		else menu_val[menu_pos] = !menu_val[menu_pos];
+	}
+	if ((down & PAD_BUTTON_START) || ((down & PAD_BUTTON_A) && menu_pos == MENU_N)) {
+		for (int i = 0; i < MENU_N; i++)
+			if (menu_val[i] != *menu_items[i].val && conf_set(menu_items[i].section, menu_items[i].key, menu_val[i] ? "on" : "off")) {
+				menu_msg = "Could not write config.ini";
+				return;
+			}
+		say("Settings saved\n");
+		static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
+		const char *why = restart_self(&fi);
+		if (why) { say("Restart: %s\n", why); menu_msg = "Saved. Start gcremote again to use them"; }
+		else menu_open = 0;
+	}
+}
+
+static void draw_menu(int first, int lines)
+{
+	scr_row(first, C_TITLE, " Settings   D-pad, A: change, START: save and restart, B: back");
+	for (int i = 0; i <= MENU_N && i + 2 < lines; i++) {
+		const char *mark = i == menu_pos ? C_TITLE ">" : " ";
+		if (i == MENU_N) scr_row(first + 2 + i, C_VALUE, "%s Save and restart", mark);
+		else scr_row(first + 2 + i, C_LABEL, "%s %-36s %s%s", mark, menu_items[i].label, menu_val[i] ? C_GOOD "on" : C_DIM "off",
+		             menu_val[i] != *menu_items[i].val ? C_WARN "  (changed)" : "");
+	}
+	for (int i = MENU_N + 3; i < lines; i++) scr_row(first + i, "", "");
+	if (MENU_N + 4 < lines) scr_row(first + MENU_N + 4, C_WARN, " %s", menu_msg);
+}
+#endif
+
 static void draw_screen(void)
 {
 #ifndef GCREMOTE_HOST
 	char buf[160];
 	int n = 0;
 
-	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 21, "START: exit ");
+	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 21, "Y: settings  START: exit ");
 
-	if (server_ready) scr_row(2, C_LABEL, " Address   " C_VALUE "%s" C_DIM "   name " C_VALUE "%s", localip, host_name);
+	if (server_ready) scr_row(2, C_LABEL, " Address   " C_VALUE "%s" C_DIM " (%s)   name " C_VALUE "%s", localip, cfg.dhcp ? "DHCP" : "fixed", host_name);
 	else scr_row(2, C_LABEL, " Status    " C_WARN "%s", status_text);
 
 	buf[0] = 0;
@@ -1604,14 +1716,16 @@ static void draw_screen(void)
 	int nsh = 0;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
 	for (int i = 0; i < MAX_SHELLS; i++) nsh += shells[i].active;
-	if (server_ready) scr_row(4, C_LABEL, " Clients   " C_VALUE "FTP %d of %d, shell %d of %d" C_DIM "  (telnet port 23)", n, MAX_SESSIONS, nsh, MAX_SHELLS);
+	if (server_ready) scr_row(4, C_LABEL, " Clients   " C_VALUE "FTP %d of %d, shell %d of %d", n, MAX_SESSIONS, nsh, MAX_SHELLS);
 	else scr_row(4, "", "");
 
-	scr_row(5, C_LABEL, " FTP       " C_VALUE "any name and password" C_DIM "   telnet: port 23");
-	if (ssh_ready && ssh_password[0]) scr_row(6, C_LABEL, " SSH       " C_VALUE "ssh gc@%s" C_DIM "  password " C_VALUE "%s", localip, ssh_password);
-	else if (ssh_ready) scr_row(6, C_LABEL, " SSH       " C_VALUE "ssh gc@%s" C_DIM "  no password (passwd sets one)", localip);
-	else scr_row(6, C_LABEL, " SSH       " C_DIM "%s", server_ready ? "off (see the log)" : "starting");
-	scr_row(7, C_LABEL, " SMB       " C_VALUE "\\\\%s\\gc" C_DIM "  any user, password " C_VALUE "%s", host_name, smb_password());
+	if (ssh_password[0]) scr_row(5, C_LABEL, " Password  " C_VALUE "%s" C_DIM "  (FTP, telnet, SSH, SMB)", ssh_password);
+	else scr_row(5, C_LABEL, " Password  " C_DIM "none (passwd sets one)");
+	scr_row(6, C_LABEL, " FTP %s  telnet %s  SSH %s" C_DIM "  ssh gc@%s",
+	        cfg.ftp ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL, cfg.telnet ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL,
+	        ssh_ready ? C_GOOD "on" : cfg.ssh ? C_WARN "failed" : C_DIM "off", localip);
+	if (cfg.smb) scr_row(7, C_LABEL, " SMB       " C_VALUE "\\\\%s\\gc" C_DIM "  any user, password " C_VALUE "%s", cfg.netbios ? host_name : localip, smb_password());
+	else scr_row(7, C_LABEL, " SMB       " C_DIM "off");
 	scr_row(8, C_LABEL, " SSH key   " C_DIM "%s", ssh_fingerprint);
 	scr_row(9, C_DIM, " Activity %.*s", scr_cols - 12 > 0 ? scr_cols - 12 : 0,
 	        "--------------------------------------------------------------------------------------------");
@@ -1619,6 +1733,7 @@ static void draw_screen(void)
 	/* the log: as many of the newest lines as fit */
 	int first = PANEL_ROWS - 1, lines = scr_rows - first - 1;
 	if (lines < 1) return;
+	if (menu_open) { draw_menu(first, lines); fflush(stdout); return; }
 	char *copy = malloc(LOG_SIZE + 1);
 	if (!copy) return;
 	LWP_MutexLock(log_lock);
@@ -1765,10 +1880,17 @@ int main(int argc, char **argv)
 	probe_devices();
 	say("Cards checked\n");
 
-	status_text = "Starting network adapter (DHCP)";
+	conf_init();
+
+	status_text = cfg.dhcp ? "Starting network adapter (DHCP)" : "Starting network adapter (fixed address)";
 	draw_screen();
 	char netmask[16] = {0}, gateway[16] = {0};
-	if (if_config(localip, netmask, gateway, TRUE) < 0) {
+	if (!cfg.dhcp) {
+		snprintf(localip, sizeof(localip), "%s", cfg.address);
+		snprintf(netmask, sizeof(netmask), "%s", cfg.netmask);
+		snprintf(gateway, sizeof(gateway), "%s", cfg.gateway);
+	}
+	if (if_config(localip, netmask, gateway, cfg.dhcp) < 0) {
 		status_text = "Network setup failed. Is a network adapter connected?";
 		say("Network setup failed\n");
 		wait_start_and_exit();
@@ -1776,7 +1898,7 @@ int main(int argc, char **argv)
 	say("Network up: %s, gateway %s\n", localip, gateway);
 	say("Started from: %s\n", launch_path);
 
-	for (int i = 0; i < MAX_SESSIONS; i++) {
+	for (int i = 0; i < MAX_SESSIONS && cfg.ftp; i++) {
 		session *s = &sessions[i];
 		s->id = i + 1;
 		s->pasv = -1;
@@ -1787,17 +1909,23 @@ int main(int argc, char **argv)
 		start_thread(&s->thread, session_thread, s, 128 * 1024, "an FTP worker");
 	}
 	lwp_t th;
-	start_thread(&th, accept_thread, NULL, 32 * 1024, "the FTP listener");
-	shell_start();
-	ssh_start();
-	smb_start();
+	if (cfg.ftp) start_thread(&th, accept_thread, NULL, 32 * 1024, "the FTP listener");
+	if (cfg.telnet) shell_start();
+	if (cfg.ssh) ssh_start();
+	if (cfg.smb) smb_start();
 	netextra_start(gateway);
+	say("Services: FTP %s, telnet %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.telnet ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
 
 	for (;;) {
 		VIDEO_WaitVSync();
 		maybe_draw();
 		PAD_ScanPads();
-		if (PAD_ButtonsDown(0) & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
+		u32 down = PAD_ButtonsDown(0);
+#ifndef GCREMOTE_HOST
+		if (menu_open || (down & PAD_BUTTON_Y)) { menu_key(down); if (down) draw_screen(); }
+		else
+#endif
+		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
 		if (pending_action) do_action(pending_action);
 	}
 	return 0;

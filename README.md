@@ -9,7 +9,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 
 - **SMB** (Windows file sharing): open `\\gamecube\gc` in Explorer or map it as a network drive.
   Any user name; the password is `gamecube` until you set your own with `passwd`.
-- **FTP** (port 21, any user name and password), **SFTP** and **SSH** (port 22), **telnet** (port 23)
+- **FTP** (port 21), **SFTP** and **SSH** (port 22), **telnet** (port 23). No password needed until you set one.
 - Every card shows up as a folder:
 
   | Folder    | Device                                   |
@@ -20,16 +20,19 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/sd2`    | SD2SP2 (serial port 2)                   |
   | `/mca`    | memory card in slot A                    |
   | `/mcb`    | memory card in slot B                    |
+  | `/gcl`    | GC Loader SD card                        |
+  | `/mmca` `/mmcb` `/mmc2` | MMCE memory card emulators (SD card inside) |
 
 - Copy and move between cards, rename, delete, resume interrupted transfers
 - **Memory cards:** every save is a `.gci` file (the format Dolphin, Swiss and GCMM use).
   Download to back up, upload to restore. `.gcs` (GameShark) and `.sav` (MaxDrive / Action Replay)
   are converted on upload. Uploading a save that is already on the card replaces it.
+  `card.raw` is the whole card as one Dolphin image; uploading a `.raw` imports every save in it.
 - **Save backups:** before a save is deleted or replaced, a copy goes to
   `.gcremote/backups/mca` (or `mcb`) on the card gcremote was started from.
   If that copy cannot be made, nothing is changed. To restore, copy the file back to `/mca` or `/mcb`.
 - **Shell** (SSH or telnet): `ls cd cp mv rm mkdir cat head tail hexdump md5sum crc32 vi df cards
-  format date hostname passwd run reboot man help` and more, with `;`, `&&`, history and tab completion
+  format date hostname passwd config restart run reboot man help` and more, with `;`, `&&`, history and tab completion
 - **Format SD cards** as FAT32 (never the card gcremote was started from)
 - **Remote restart and update:** upload a new `.dol` and start it with `run` or `SITE RUN`
 - **Clock** set from the internet, **network name** (NetBIOS), so Windows finds it as `gamecube`
@@ -40,16 +43,24 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 Copy `apps/gcremote/` from the release zip to your SD card and start `default.dol` from Swiss,
 the FlippyDrive menu or any other loader. The screen shows the console's IP address.
 
-Press START on the controller to leave.
+Press START on the controller to leave, Y for the settings menu.
 
 ## Settings
 
-Settings live in `.gcremote/` on the card gcremote was started from (hidden folder):
+Everything is in `.gcremote/config.ini` on the card gcremote was started from (a hidden folder),
+made with explanations on the first start. Change it with any editor, with `config section.key value`
+in the shell, or with the settings menu on the TV (Y). Changes take effect after `restart`.
 
-- `config.txt`: `name=` (network name), `timezone=` (set with `date zone`)
-- `ssh_password`: set with `passwd`, removed with an empty `passwd`. Without it SSH needs no password and SMB uses `gamecube`
-- `ssh_host_ed25519_key.der`: the SSH host key, made on first start
-- `backups/`: memory card save backups
+| Section | Keys |
+|---------|------|
+| `[network]` | `name`, `dhcp` (on/off), `address`, `netmask`, `gateway`, `dns` |
+| `[security]` | `password`: one password for FTP, telnet, SSH, SFTP and SMB (also set with `passwd`) |
+| `[ftp]` `[telnet]` `[ssh]` `[netbios]` | `enabled` |
+| `[smb]` | `enabled`, `guest` |
+| `[clock]` | `timezone` (`+60 eu`), `sync` |
+| `[memcard]` | `backup` (copy before delete or replace), `replace` (uploads may replace saves) |
+
+Also in `.gcremote/`: the SSH host key and `backups/`.
 
 ## Build
 
@@ -65,6 +76,16 @@ make
 (needs gcc, python3, the OpenSSH client, sshpass and smbclient).
 `tools/deploy.py` installs a new build on a running console over FTP and only replaces the
 working copy once the new build answers.
+
+## Not tested on real hardware yet
+
+These work in the emulated test setup but have not run on a console yet:
+
+- GC Loader, MMCE memory card emulators, SD2SP2
+- Writing to a real memory card (import, replace, delete, `card.raw` upload); reading and `card.raw` download are tested
+- The settings menu on the TV, a fixed IP address, services switched off
+- Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
+- Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 
 ## License
 
