@@ -31,7 +31,7 @@
 #include "sidestep.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02aa"
+#define BUILD         "2026-12-02ac"
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
@@ -63,6 +63,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 } settings;
 
 static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+
+#define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
+static atomic_int smb_conns;
+static int sockets_in_use(void);
 static char ssh_fingerprint[64] = "(no key yet)";
 static int ssh_ready;
 static char launch_path[128] = "unknown";
@@ -1529,6 +1533,16 @@ static void *session_thread(void *arg)
 	return NULL;
 }
 
+/* sockets open now: listeners, the name service, sessions (FTP counts its data socket too) */
+static int sockets_in_use(void)
+{
+	int n = cfg.ftp + cfg.telnet + cfg.ssh + cfg.smb + cfg.netbios + smb_conns;
+	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active ? 2 : 0;
+	for (int i = 0; i < MAX_SHELLS; i++) n += shells[i].active;
+	for (int i = 0; i < MAX_SSH; i++) n += sshs[i].active;
+	return n;
+}
+
 static void *accept_thread(void *arg)
 {
 	s32 lsock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
@@ -1551,6 +1565,12 @@ static void *accept_thread(void *arg)
 		if (cs < 0) continue;
 		if (quitting) { net_close(cs); continue; }
 
+		if (sockets_in_use() + 2 > SOCKET_LIMIT) {
+			static const char busy[] = "421 Too many connections right now (SMB uses some), try again\r\n";
+			net_send(cs, busy, sizeof(busy) - 1, 0);
+			close_gently(cs);
+			continue;
+		}
 		session *slot = NULL;
 		LWP_MutexLock(sess_lock);
 		for (int i = 0; i < MAX_SESSIONS && !slot; i++)

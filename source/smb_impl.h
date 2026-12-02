@@ -231,7 +231,7 @@ static int smb_tree_connect(struct smb2_server *srv, struct smb2_context *smb2, 
 static int smb_destroyed(struct smb2_server *srv, struct smb2_context *smb2)
 {
 	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used && smb_files[i].ctx == smb2) smb_release(&smb_files[i]);
-	for (int i = 0; i < 4; i++) if (smb_ctx[i] == smb2) smb_ctx[i] = NULL;
+	for (int i = 0; i < 4; i++) if (smb_ctx[i] == smb2) { smb_ctx[i] = NULL; smb_conns--; }
 	return 0;
 }
 
@@ -694,16 +694,14 @@ static struct smb2_server_request_handlers smb_handlers = {
 	.set_info_cmd = smb_set_info,
 };
 
-/* one client at a time: the console has 16 sockets in total */
+/* clients like rclone open several connections; each takes one of the console's 16 sockets */
 static void smb_new_client(struct smb2_context *smb2, void *arg)
 {
-	int free_slot = -1, others = 0;
-	for (int i = 0; i < 4; i++) {
-		if (!smb_ctx[i]) free_slot = i;
-		else if (smb2_get_fd(smb_ctx[i]) >= 0) others++;
-	}
-	if (others || free_slot < 0 || quitting) { smb2_close_context(smb2); return; }
+	int free_slot = -1;
+	for (int i = 0; i < 4; i++) if (!smb_ctx[i]) free_slot = i;
+	if (free_slot < 0 || quitting || sockets_in_use() + 1 > SOCKET_LIMIT) { smb2_close_context(smb2); return; }
 	smb_ctx[free_slot] = smb2;
+	smb_conns++;
 	smb2_set_version(smb2, SMB2_VERSION_ANY);
 }
 
