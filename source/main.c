@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02al"
+#define BUILD         "2026-12-02am"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -157,8 +157,9 @@ static const char *probe_block(int i)
 	for (int s = 0; s < 3; s++) {
 		int has_sd = devices[sd[s]].mounted, has_mmce = devices[mmce[s]].mounted, has_mc = mc[s] >= 0 && devices[mc[s]].mounted;
 		if (i == sd[s]) return has_mmce ? "slot holds an MMCE" : has_mc ? "slot holds a memory card" : NULL;
-		if (i == mmce[s]) return has_sd ? "slot holds an SD card" : has_mc ? "slot holds a memory card" : NULL;
-		if (i == mc[s]) return has_sd ? "slot holds an SD card" : has_mmce ? "slot holds an MMCE" : NULL;
+		/* an MMCE is a memory card too: its SD card and its current virtual card both show */
+		if (i == mmce[s]) return has_sd ? "slot holds an SD card" : NULL;
+		if (i == mc[s]) return has_sd ? "slot holds an SD card" : NULL;
 	}
 	return NULL;
 }

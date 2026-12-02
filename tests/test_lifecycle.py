@@ -222,11 +222,12 @@ def root(f):
 
 s = Server(cards=("flippyroot", "gcl:", "sda:", "mmca:", "mmcb:", "mmc2:"))
 open(os.path.join(s.run, "mcb.present"), "w").close()
+time.sleep(3.3)                                             # the card rescan runs at most every 3 s
 a = connect()
 r = root(a)
 check("devices: GC Loader is not probed while a FlippyDrive is there", "gcloader" not in r and "flippy" in r, r)
 check("devices: SD Gecko wins over MMCE in the same slot", "sd-slot-a" in r and "mmce-a" not in r, r)
-check("devices: MMCE found, and the memory card in its slot is not probed", "mmce-b" in r and "memcard-b" not in r, r)
+check("devices: an MMCE shows its SD card and its current memory card", "mmce-b" in r and "memcard-b" in r, r)
 check("devices: MMCE in port 2", "mmce-sp2" in r, r)
 a.storbinary("STOR /mmcb/x.bin", io.BytesIO(b"mmce"))
 check("devices: MMCE card is writable", open(os.path.join(s.run, "mmcb:", "x.bin"), "rb").read() == b"mmce")
