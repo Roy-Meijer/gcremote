@@ -679,7 +679,7 @@ static const helpentry helptab[] = {
 	{ "df",      "df",                          "free space per card",           "The FlippyDrive card cannot report its size." },
 	{ "cards",   "cards",                       "what is in each card slot",     "Size, partitions and file system, also for cards that do not mount." },
 	{ "rescan",  "rescan",                      "look for new cards",            "Cards put in after the start show up after this (or within a few seconds)." },
-	{ "format",  "format slot slot",            "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format sdb sdb. Slots: sda, sdb, sd2. "
+	{ "format",  "format slot slot",            "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format sdb sdb. Cards: sda, sdb, sd2, gcl, mmca, mmcb, mmc2. "
 	                                                                             "The FlippyDrive card and the card gcremote was started from are refused." },
 	{ "info",    "info",                        "version, address, cards",       NULL },
 	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether a Game Boy Player is attached and what is in its slot. Only reads; switches nothing on." },
