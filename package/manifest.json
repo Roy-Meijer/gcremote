@@ -1,0 +1,22 @@
+{
+  "name": "gcremote",
+  "author": "Roy Meijer",
+  "description_short": "Network access to the GameCube's SD cards and memory cards: FTP, SFTP, SSH and telnet over the Broadband Adapter.",
+  "description_long": "Browse, copy, move and delete files on the FlippyDrive, SD Gecko (slot A and B) and SD2SP2 from any PC. Memory card saves show up as .gci files: download to back up, upload to restore (.gcs and .sav are converted). Every changed or deleted save is backed up first. Also a shell with vi and man, SD card formatting, remote restart and update, clock sync and a network name.",
+  "category": "utilities",
+  "platforms": ["gamecube"],
+  "peripherals": ["bba", "controller", "flippydrive", "sd_gecko", "sd2sp2", "memory_card"],
+  "license": {
+    "spdx": "GPL-3.0-or-later",
+    "url": "https://github.com/Roy-Meijer/gcremote/blob/main/LICENSE"
+  },
+  "source": {
+    "type": "github_release",
+    "repository": "Roy-Meijer/gcremote",
+    "asset_pattern": "gcremote-*.zip"
+  },
+  "treatments": [
+    { "treatment": "archive.extract", "arguments": ["gcremote-*.zip", "."] },
+    { "treatment": "contents.move", "arguments": ["apps/gcremote/", "apps/gcremote/"] }
+  ]
+}

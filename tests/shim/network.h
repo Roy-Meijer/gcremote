@@ -1,0 +1,76 @@
+/* Host-test shim: libogc net_* calls on BSD sockets, loopback only. */
+#ifndef SHIM_NETWORK_H
+#define SHIM_NETWORK_H
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include "gctypes.h"
+
+#ifndef HOST_CTRL_PORT
+#define HOST_CTRL_PORT 2121
+#endif
+#define INVALID_SOCKET (-1)
+
+/* Like the console: at most 16 sockets (lwIP MEMP_NUM_NETCONN in libogc2). Counted so the test
+ * log shows the peak and anything left open at exit. */
+#include <stdlib.h>
+static int shim_open, shim_peak, shim_refused, shim_reported;
+static void shim_report(void) { fprintf(stderr, "SHIM sockets open at exit: %d, peak: %d, refused: %d\n", shim_open, shim_peak, shim_refused); }
+static inline int shim_take(void)
+{
+	if (!shim_reported) { shim_reported = 1; atexit(shim_report); }
+	int n = __atomic_add_fetch(&shim_open, 1, __ATOMIC_SEQ_CST);
+	if (n > 16) { __atomic_sub_fetch(&shim_open, 1, __ATOMIC_SEQ_CST); __atomic_add_fetch(&shim_refused, 1, __ATOMIC_SEQ_CST); return -1; }
+	int p;
+	while (n > (p = __atomic_load_n(&shim_peak, __ATOMIC_SEQ_CST)) && !__atomic_compare_exchange_n(&shim_peak, &p, n, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) ;
+	return 0;
+}
+static inline s32 net_socket(u32 d, u32 t, u32 p)
+{
+	(void)d; (void)p;
+	if (shim_take()) return -1;
+	int s = socket(AF_INET, t == SOCK_DGRAM ? SOCK_DGRAM : SOCK_STREAM, 0);
+	int one = 1;
+	if (s >= 0) setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	return s;
+}
+static inline s32 net_bind(s32 s, struct sockaddr *a, socklen_t l)
+{
+	struct sockaddr_in *in = (struct sockaddr_in *)a;
+	in->sin_addr.s_addr = htonl(INADDR_LOOPBACK);          /* never expose the test server */
+	if (ntohs(in->sin_port) == 21) in->sin_port = htons(HOST_CTRL_PORT);
+	if (ntohs(in->sin_port) == 23) in->sin_port = htons(HOST_CTRL_PORT + 202);     /* 2121 -> 2323 */
+	if (ntohs(in->sin_port) == 22) in->sin_port = htons(HOST_CTRL_PORT + 1);       /* 2121 -> 2122 */
+	if (ntohs(in->sin_port) == 137) in->sin_port = htons(HOST_CTRL_PORT + 16);     /* 2121 -> 2137 (NetBIOS names) */
+	return bind(s, a, l) ? -1 : 0;
+}
+static inline s32 net_listen(s32 s, u32 backlog) { return listen(s, backlog) ? -1 : 0; }
+static inline s32 net_accept(s32 s, struct sockaddr *a, socklen_t *l)
+{
+	int c = accept(s, a, l);
+	if (c >= 0 && shim_take()) { close(c); return -1; }      /* the console resets such a connection */
+	return c;
+}
+static inline s32 net_send(s32 s, const void *d, s32 n, u32 f) { (void)f; return send(s, d, n, MSG_NOSIGNAL); }
+static inline s32 net_recv(s32 s, void *d, s32 n, u32 f) { (void)f; return recv(s, d, n, 0); }
+static inline s32 net_sendto(s32 s, const void *d, s32 n, u32 f, struct sockaddr *to, socklen_t tl) { (void)f; return sendto(s, d, n, 0, to, tl); }
+static inline s32 net_recvfrom(s32 s, void *d, s32 n, u32 f, struct sockaddr *from, socklen_t *fl) { (void)f; return recvfrom(s, d, n, 0, from, fl); }
+static inline s32 net_setsockopt(s32 s, u32 level, u32 opt, const void *v, socklen_t l) { return setsockopt(s, level, opt, v, l); }
+static inline u32 net_gethostip(void) { return htonl(INADDR_LOOPBACK); }
+static inline s32 net_close(s32 s) { __atomic_sub_fetch(&shim_open, 1, __ATOMIC_SEQ_CST); return close(s); }
+/* libogc2's net_shutdown() closes the socket outright; any use would be a bug on the console */
+static inline s32 net_shutdown(s32 s, u32 how) { (void)s; (void)how; fprintf(stderr, "ERROR: net_shutdown used (it closes the socket on the console)\n"); abort(); }
+static inline s32 net_select(s32 n, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv) { return select(n, r, w, e, tv); }
+static inline char *inet_ntoa_r(struct in_addr a, char *buf, int len) { return (char *)inet_ntop(AF_INET, &a, buf, len); }
+static inline s32 if_config(char *ip, char *nm, char *gw, bool dhcp)
+{
+	(void)dhcp;
+	strcpy(ip, "127.0.0.1"); strcpy(nm, "255.0.0.0"); strcpy(gw, "127.0.0.1");
+	return 0;
+}
+#endif

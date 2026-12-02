@@ -1,0 +1,1760 @@
+#define _GNU_SOURCE   /* strcasestr */
+/*
+ * gcremote: FTP server and main loop, runs on the GameCube to give network access to its cards.
+ * Folders: /flippy (FlippyDrive), /sda /sdb (SD Gecko), /sd2 (SD2SP2), /mca /mcb (memory cards).
+ * Card access is serialised by st_lock; per-transfer state lives in the session.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <stdarg.h>
+#include <ctype.h>
+#include <errno.h>
+#include <stdatomic.h>
+#include <malloc.h>
+#include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <gccore.h>
+#include <ogc/timesupp.h>
+#include <network.h>
+#include <fat.h>
+#include <sdcard/gcsd.h>
+#include "flippy.h"
+#include "sidestep.h"
+#include "format.h"
+
+#define BUILD         "2026-12-02v"
+#define CTRL_PORT     21
+#define PASV_BASE     50000
+#define PASV_RANGE    100
+#define IO_SIZE       (64 * 1024)
+#define PATH_MAX_LEN  FLIPPY_MAX_PATH
+/* lwIP in libogc2 has only 16 sockets: 3 listeners + NetBIOS + 3 FTP x 2 + telnet + 2 SSH = 13,
+ * leaving a few spare for overlap, clock/DNS queries and refusing a connection. */
+#define MAX_SESSIONS  3
+#define MAX_DOL_SIZE  (12 * 1024 * 1024)
+#define LOG_SIZE      16384
+#define RESCAN_MS     3000      /* look for inserted/removed cards at most this often */
+#define SD_CACHE_PAGES 16
+#define SD_PAGE_SECTORS 8       /* SD Gecko: reads of 64 sectors at once fail on some adapters */
+#ifndef IDLE_KICK_MS
+#define IDLE_KICK_MS  30000      /* an idle session this old may be closed to make room */
+#endif
+
+static GXRModeObj *rmode;
+static char localip[16];
+static u64 boot_time;
+static int launch_dev = -1;               /* card gcremote was started from, if known */
+static char ssh_password[64];             /* SSH state, set up in ssh_impl.h */
+static char ssh_fingerprint[64] = "(no key yet)";
+static int ssh_ready;
+static char launch_path[128] = "unknown";
+
+static const char *months[] = {"Jan","Feb","Mar","Apr","May","Jun",
+                               "Jul","Aug","Sep","Oct","Nov","Dec"};
+
+/* ======================================================================
+ * Log: everything shown on the TV is also kept for SITE LOG
+ * ==================================================================== */
+
+static mutex_t log_lock;
+static char logbuf[LOG_SIZE];
+static u32 log_pos, log_fill;
+static int log_dirty = 1;
+
+static void say(const char *fmt, ...)
+{
+	char line[320];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(line, sizeof(line), fmt, ap);
+	va_end(ap);
+	if (n < 0) return;
+	if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
+	LWP_MutexLock(log_lock);
+#ifdef GCREMOTE_HOST
+	fputs(line, stdout);
+#endif
+	log_dirty = 1;
+	for (int i = 0; i < n; i++) {
+		logbuf[log_pos] = line[i];
+		log_pos = (log_pos + 1) % LOG_SIZE;
+	}
+	log_fill = log_fill + n > LOG_SIZE ? LOG_SIZE : log_fill + n;
+	LWP_MutexUnlock(log_lock);
+}
+
+/* ======================================================================
+ * Storage devices
+ * ==================================================================== */
+
+enum { DEV_FLIPPY, DEV_FAT, DEV_MEMCARD };
+
+typedef struct {
+	const char *name;      /* folder name in FTP root */
+	const char *label;     /* shown on screen */
+	int kind;
+	DISC_INTERFACE *(*iface)(void);
+	atomic_int mounted;    /* changed under st_lock, read anywhere */
+} device;
+
+static device devices[] = {
+	{ "flippy", "FlippyDrive",      DEV_FLIPPY, NULL,         0 },
+	{ "sda",    "SD in Slot A",     DEV_FAT,    get_io_gcsda, 0 },
+	{ "sdb",    "SD in Slot B",     DEV_FAT,    get_io_gcsdb, 0 },
+	{ "sd2",    "SD2SP2 (port 2)",  DEV_FAT,    get_io_gcsd2, 0 },
+	{ "mca",    "Memory card A",    DEV_MEMCARD, NULL,        0 },
+	{ "mcb",    "Memory card B",    DEV_MEMCARD, NULL,        0 },
+};
+#define NDEV ((int)(sizeof(devices) / sizeof(devices[0])))
+
+/* gcremote's own folder on a card (settings, SSH key, backups). The dot hides it from
+ * listings; SD cards also get the hidden attribute for Windows. */
+static const char *conf_dir = ".gcremote";
+
+/* memory cards (memcard_impl.h, included after the listing code) */
+#define DIFF_SEC_1970_2000_MC 946684800u
+static int mc_try_mount(int dev);
+static void mc_unmount(int dev);
+
+/* One lock for all card access. The x_ functions expect it to be held;
+ * the v_ functions take it. It is recursive so a slip cannot deadlock. */
+static mutex_t st_lock;
+#define ST_LOCK()   LWP_MutexLock(st_lock)
+#define ST_UNLOCK() LWP_MutexUnlock(st_lock)
+
+/* Scratch structures for short FlippyDrive operations, only used under st_lock. */
+static flippydirinfo  g_dir   ATTRIBUTE_ALIGN(32);
+static flippyfilestat g_ent   ATTRIBUTE_ALIGN(32);
+static flippyfileinfo g_probe ATTRIBUTE_ALIGN(32);
+static u64 last_rescan;
+
+static void fat_unmount_all(int dev)
+{
+	char name[16];
+	fatUnmount(devices[dev].name);
+	for (int p = 2; p <= 4; p++) {          /* further partitions the prober may have mounted */
+		snprintf(name, sizeof(name), "%s%d", devices[dev].name, p);
+		fatUnmount(name);
+	}
+}
+
+static int root_opens(int dev)
+{
+	char root[16];
+	/* FatFs cannot stat a volume root, so check that the root folder opens */
+	snprintf(root, sizeof(root), "%s:/", devices[dev].name);
+	DIR *d = opendir(root);
+	if (d) { closedir(d); return 1; }
+	return 0;
+}
+
+#ifndef GCREMOTE_HOST
+static u32 le32at(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+
+/* Fallback when the library's own detection gives up (it rejects partition tables
+ * with leftover bytes in unused entries, which Windows and Swiss accept):
+ * read the table ourselves and mount the first FAT or exFAT volume. */
+static int fat_mount_manual(int dev, DISC_INTERFACE *io)
+{
+	static u8 sec[512] ATTRIBUTE_ALIGN(32);
+	sec_t cand[5];
+	int n = 0;
+
+	DCInvalidateRange(sec, sizeof(sec));
+	if (!io->readSectors(io, 0, 1, sec)) { say("%s: manual: read sector 0 failed\n", devices[dev].label); return 0; }
+	if (sec[510] != 0x55 || sec[511] != 0xAA) { say("%s: manual: no boot signature\n", devices[dev].label); return 0; }
+	if (sec[0] == 0xEB || sec[0] == 0xE9) cand[n++] = 0;           /* no partition table, volume starts at 0 */
+	for (int p = 0; p < 4; p++) {
+		const u8 *e = sec + 446 + 16 * p;
+		u8 type = e[4];
+		u32 start = le32at(e + 8), size = le32at(e + 12);
+		if ((type == 0x01 || type == 0x04 || type == 0x06 || type == 0x07 || type == 0x0B ||
+		     type == 0x0C || type == 0x0E) && start && size && start < io->numberOfSectors)
+			cand[n++] = start;
+	}
+	for (int c = 0; c < n; c++) {
+		DCInvalidateRange(sec, sizeof(sec));
+		if (!io->readSectors(io, cand[c], 1, sec) || sec[510] != 0x55 || sec[511] != 0xAA) {
+			say("%s: manual: sector %u unreadable or unsigned\n", devices[dev].label, (u32)cand[c]);
+			continue;
+		}
+		const char *fstype = !memcmp(sec + 3, "EXFAT   ", 8) ? "exfat" : "vfat";
+		DvmDisc *disc = dvmDiscCreate(io);
+		if (!disc) { say("%s: manual: dvmDiscCreate failed\n", devices[dev].label); return 0; }
+		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, SD_PAGE_SECTORS);
+		if (!cached) { say("%s: manual: cache create failed\n", devices[dev].label); disc->vt->destroy(disc); return 0; }
+		if (dvmMountVolume(devices[dev].name, cached, cand[c], fstype)) {
+			if (root_opens(dev)) {
+				say("%s: mounted %s volume at sector %u\n", devices[dev].label, fstype, (u32)cand[c]);
+				return 1;
+			}
+			say("%s: manual: mounted but root does not open (errno %d)\n", devices[dev].label, errno);
+			fat_unmount_all(dev);
+		} else {
+			say("%s: manual: dvmMountVolume(%s, %u) failed\n", devices[dev].label, fstype, (u32)cand[c]);
+			cached->vt->destroy(cached);
+		}
+	}
+	return 0;
+}
+#endif
+
+/* Mount an SD card slot if a usable card is in it. Caller holds st_lock. */
+static int fat_try_mount(int dev)
+{
+	DISC_INTERFACE *io = devices[dev].iface();
+	if (!io) return 0;
+	if (dvmProbeMountDiscIface(devices[dev].name, io, SD_CACHE_PAGES, SD_PAGE_SECTORS)) {
+		if (root_opens(dev)) return 1;
+		fat_unmount_all(dev);               /* only an odd partition got mounted: not usable */
+	}
+#ifndef GCREMOTE_HOST
+	if (io->startup(io) && io->isInserted(io)) return fat_mount_manual(dev, io);
+#endif
+	return 0;
+}
+
+static void probe_devices(void)
+{
+	/* this libdvm starts with no filesystem drivers at all: register both */
+	dvmRegisterFsDriver(&g_vfatFsDriver);
+	dvmRegisterFsDriver(&g_exfatFsDriver);
+
+	int r = flippy_init();
+	devices[0].mounted = (r == FLIPPY_RESULT_OK);
+
+
+	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_FAT) devices[i].mounted = fat_try_mount(i);
+	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_MEMCARD) devices[i].mounted = mc_try_mount(i);
+	last_rescan = gettime();
+}
+
+/* Notice SD cards that were inserted or pulled out since the last look. Caller holds st_lock. */
+static void x_rescan(int force)
+{
+	u64 now = gettime();
+	if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
+	last_rescan = now;
+	for (int i = 1; i < NDEV; i++) {
+		if (devices[i].kind == DEV_MEMCARD) {
+			int present = !devices[i == 4 ? 1 : 2].mounted && CARD_Probe(i == 4 ? 0 : 1) > 0;
+			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; say("%s: removed\n", devices[i].label); }
+			else if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; say("%s: found\n", devices[i].label); }
+			continue;
+		}
+		DISC_INTERFACE *io = devices[i].iface();
+		if (devices[i].mounted) {
+			if (io && !io->isInserted(io)) {
+				fat_unmount_all(i);
+				devices[i].mounted = 0;
+				say("%s: card removed\n", devices[i].label);
+			}
+		} else if (fat_try_mount(i)) {
+			devices[i].mounted = 1;
+			say("%s: card found\n", devices[i].label);
+		}
+	}
+}
+
+/* Split a normalized FTP path ("/sda/Games/x") into device + device path ("/Games/x").
+ * Returns device index, -1 for the root "/", -2 for an unknown/unmounted device. */
+static int split_path(const char *path, char *rest)
+{
+	if (!strcmp(path, "/")) { strcpy(rest, "/"); return -1; }
+	const char *p = path + 1;
+	const char *slash = strchr(p, '/');
+	int len = slash ? slash - p : (int)strlen(p);
+	for (int i = 0; i < NDEV; i++) {
+		if ((int)strlen(devices[i].name) == len && !strncmp(p, devices[i].name, len)) {
+			if (!devices[i].mounted) return -2;
+			strcpy(rest, slash ? slash : "/");
+			return i;
+		}
+	}
+	return -2;
+}
+
+/* Path for the SD library: "sda:/Games/x" */
+static void fat_path(int dev, const char *rest, char *out, int outlen)
+{
+	snprintf(out, outlen, "%s:%s", devices[dev].name, rest);
+}
+
+/* ---------- internal operations: caller holds st_lock ---------- */
+
+typedef struct {
+	int dev;
+	int fd;                  /* SD library only */
+	flippyfileinfo *fi;      /* FlippyDrive only: the session's own handle structure */
+	u64 size;
+	u8 *mem;                 /* memory card only: the whole .gci */
+	u32 mcap;
+	int mwrite;
+	char mext[8];            /* memory card upload: the file's extension (.gci .gcs .sav) */
+} vfile;
+
+static s64 mc_filesize(int dev, const char *name);
+static int mc_open_read(int dev, const char *name, vfile *vf);
+static int mc_open_write(int dev, const char *name, vfile *vf);
+static int mc_close_write(int dev, vfile *vf);
+static int mc_delete(int dev, const char *name);
+
+static int x_isdir(const char *path)
+{
+	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
+	int dev = split_path(path, rest);
+	if (dev == -1) return 1;
+	if (dev < 0) return 0;
+	if (devices[dev].kind == DEV_FLIPPY) {
+		if (!strcmp(rest, "/")) return 1;
+		if (flippy_opendir(&g_dir, rest) != FLIPPY_RESULT_OK) return 0;
+		flippy_closedir(&g_dir);
+		return 1;
+	}
+	if (!strcmp(rest, "/")) return 1;        /* a mounted card's root; FatFs cannot stat it */
+	if (devices[dev].kind == DEV_MEMCARD) return 0;   /* memory cards have no folders */
+	fat_path(dev, rest, fp, sizeof(fp));
+	struct stat st;
+	return stat(fp, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* Size of a regular file, or -1 if there is none at that path. */
+static s64 x_filesize(const char *path)
+{
+	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
+	int dev = split_path(path, rest);
+	if (dev < 0 || !strcmp(rest, "/") || x_isdir(path)) return -1;
+	if (devices[dev].kind == DEV_FLIPPY) {
+		if (flippy_open(&g_probe, rest, FLIPPY_FLAG_DEFAULT) != FLIPPY_RESULT_OK) return -1;
+		s64 size = g_probe.file.size;
+		flippy_close(&g_probe);
+		return size;
+	}
+	if (devices[dev].kind == DEV_MEMCARD) return strchr(rest + 1, '/') ? -1 : mc_filesize(dev, rest + 1);
+	fat_path(dev, rest, fp, sizeof(fp));
+	struct stat st;
+	return stat(fp, &st) == 0 ? (s64)st.st_size : -1;
+}
+
+static int x_exists(const char *path)
+{
+	return x_isdir(path) || x_filesize(path) >= 0;
+}
+
+/* Error codes reported to the client: flippy result codes, or 100+errno for the SD library. */
+static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
+{
+	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
+	int dev = split_path(path, rest);
+	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_NO_FILE;
+	/* A folder is never read, replaced or truncated through a file command.
+	 * (Without this, an upload named like an empty folder would delete it.) */
+	if (x_isdir(path)) return FLIPPY_RESULT_DENIED;
+	vf->dev = dev;
+	vf->fd = -1;
+	vf->fi = fi;
+	vf->mem = NULL;
+	vf->mwrite = write;
+	if (devices[dev].kind == DEV_MEMCARD) {
+		if (strchr(rest + 1, '/')) return FLIPPY_RESULT_NO_PATH;
+		if (write && offset) return FLIPPY_RESULT_DENIED;     /* a save is imported in one go */
+		if (write) {
+			const char *dot = strrchr(rest, '.');
+			snprintf(vf->mext, sizeof(vf->mext), "%s", dot ? dot : "");
+		}
+		return write ? mc_open_write(dev, rest + 1, vf) : mc_open_read(dev, rest + 1, vf);
+	}
+	if (devices[dev].kind == DEV_FLIPPY) {
+		if (write && offset == 0) flippy_unlink(rest);   /* no truncate in the API */
+		int r = flippy_open(fi, rest, write ? (FLIPPY_FLAG_DEFAULT | FLIPPY_FLAG_WRITE) : FLIPPY_FLAG_DEFAULT);
+		if (r != FLIPPY_RESULT_OK) return r;
+		vf->size = fi->file.size;
+		return 0;
+	}
+	fat_path(dev, rest, fp, sizeof(fp));
+	int flags = write ? (O_WRONLY | O_CREAT | (offset ? 0 : O_TRUNC)) : O_RDONLY;
+	vf->fd = open(fp, flags, 0666);
+	if (vf->fd < 0) return 100 + errno;
+	struct stat st;
+	vf->size = fstat(vf->fd, &st) == 0 ? (u64)st.st_size : 0;
+	return 0;
+}
+
+static int x_read(vfile *vf, void *buf, u32 len, u32 off)
+{
+	if (devices[vf->dev].kind == DEV_MEMCARD) {
+		if (!vf->mem || (u64)off + len > vf->size) return -1;
+		memcpy(buf, vf->mem + off, len);
+		return 0;
+	}
+	if (devices[vf->dev].kind == DEV_FLIPPY)
+		return flippy_pread(vf->fi, buf, len, off) == FLIPPY_RESULT_OK ? 0 : -1;
+	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) return -1;
+	u8 *p = buf;
+	while (len) {
+		int n = read(vf->fd, p, len);
+		if (n <= 0) return -1;
+		p += n;
+		len -= n;
+	}
+	return 0;
+}
+
+static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
+{
+	if (devices[vf->dev].kind == DEV_MEMCARD) {
+		if (!vf->mem || (u64)off + len > vf->mcap) return -1;   /* bigger than any memory card */
+		memcpy(vf->mem + off, buf, len);
+		if (off + len > vf->size) vf->size = off + len;
+		return 0;
+	}
+	if (devices[vf->dev].kind == DEV_FLIPPY)
+		return flippy_pwrite(vf->fi, buf, len, off) == FLIPPY_RESULT_OK ? 0 : -1;
+	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) return -1;
+	const u8 *p = buf;
+	while (len) {
+		int n = write(vf->fd, p, len);
+		if (n <= 0) return -1;
+		p += n;
+		len -= n;
+	}
+	return 0;
+}
+
+static int x_close(vfile *vf)
+{
+	if (devices[vf->dev].kind == DEV_MEMCARD) {
+		int r = vf->mwrite && vf->mem ? mc_close_write(vf->dev, vf) : 0;
+		free(vf->mem);
+		vf->mem = NULL;
+		return r;                                /* >0: the save was refused, with a reason code */
+	}
+	if (devices[vf->dev].kind == DEV_FLIPPY)
+		return flippy_close(vf->fi) == FLIPPY_RESULT_OK ? 0 : -1;
+	return close(vf->fd);
+}
+
+static int x_mkdir(const char *path)
+{
+	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
+	int dev = split_path(path, rest);
+	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
+	if (devices[dev].kind == DEV_MEMCARD) return FLIPPY_RESULT_DENIED;   /* no folders on a memory card */
+	if (devices[dev].kind == DEV_FLIPPY) return flippy_mkdir(rest);
+	fat_path(dev, rest, fp, sizeof(fp));
+	return mkdir(fp, 0777) == 0 ? 0 : 100 + errno;
+}
+
+static int x_delete(const char *path)
+{
+	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
+	int dev = split_path(path, rest);
+	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
+	if (devices[dev].kind == DEV_MEMCARD) return mc_delete(dev, rest + 1);
+	if (devices[dev].kind == DEV_FLIPPY) return flippy_unlink(rest);
+	fat_path(dev, rest, fp, sizeof(fp));
+	if (unlink(fp) == 0) return 0;
+	if (rmdir(fp) == 0) return 0;
+	return 100 + errno;
+}
+
+/* ---------- directory listing: collected under the lock, sent without it ---------- */
+
+typedef struct {
+	char name[256];
+	u8 isdir;
+	u8 mon, day;
+	u16 year;
+	u64 size;
+} fentry;
+
+typedef struct {
+	fentry *e;
+	int n, cap;
+} dirlist;
+
+static int dirlist_add(dirlist *dl, const char *name, int isdir, u64 size, int y, int m, int d)
+{
+	if (dl->n == dl->cap) {
+		int cap = dl->cap ? dl->cap * 2 : 64;
+		fentry *e = realloc(dl->e, cap * sizeof(fentry));
+		if (!e) return -1;
+		dl->e = e;
+		dl->cap = cap;
+	}
+	fentry *e = &dl->e[dl->n++];
+	snprintf(e->name, sizeof(e->name), "%s", name);
+	e->isdir = isdir;
+	e->size = size;
+	e->year = y;
+	e->mon = (m < 1 || m > 12) ? 1 : m;
+	e->day = d < 1 ? 1 : d;
+	return 0;
+}
+
+/* drops names starting with a dot, as ls does without -a */
+static void dirlist_drop_hidden(dirlist *dl)
+{
+	int k = 0;
+	for (int i = 0; i < dl->n; i++) if (dl->e[i].name[0] != '.') dl->e[k++] = dl->e[i];
+	dl->n = k;
+}
+
+/* 0 = ok, <0 = out of memory, >0 = card error code */
+static int mc_listdir(int dev, dirlist *dl);
+
+static int x_listdir(const char *path, dirlist *dl)
+{
+	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
+	if (!strcmp(path, "/")) x_rescan(0);    /* refreshing the top folder looks for new cards */
+	int dev = split_path(path, rest);
+
+	if (dev == -1) {
+		for (int i = 0; i < NDEV; i++)
+			if (devices[i].mounted && dirlist_add(dl, devices[i].name, 1, 0, 2026, 1, 1) < 0) return -1;
+		return 0;
+	}
+	if (dev < 0) return FLIPPY_RESULT_NO_PATH;
+	if (devices[dev].kind == DEV_MEMCARD) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : mc_listdir(dev, dl);
+
+	if (devices[dev].kind == DEV_FLIPPY) {
+		int r = flippy_opendir(&g_dir, rest);
+		if (r != FLIPPY_RESULT_OK) return r;
+		flippyfilestat *res;
+		int fail = 0;
+		while (!fail && flippy_readdir(&g_dir, &g_ent, &res) == FLIPPY_RESULT_OK && res == &g_ent) {
+			if (!g_ent.name[0] || !strcmp(g_ent.name, ".") || !strcmp(g_ent.name, "..") || !strcmp(g_ent.name, "?")) continue;
+			int isdir = g_ent.type == FLIPPY_TYPE_DIR || (g_ent.attributes & FLIPPY_ATTRIBUTE_DIRECTORY);
+			u32 fd = g_ent.date;
+			if (dirlist_add(dl, g_ent.name, isdir, g_ent.size, ((fd >> 9) & 0x7f) + 1980, (fd >> 5) & 0x0f, fd & 0x1f) < 0)
+				fail = 1;
+		}
+		flippy_closedir(&g_dir);
+		return fail ? -1 : 0;
+	}
+
+	fat_path(dev, rest, fp, sizeof(fp));
+	DIR *dir = opendir(fp);
+	if (!dir) return 100 + errno;
+	struct dirent *de;
+	int fail = 0;
+	int plen = strlen(fp);
+	while (!fail && (de = readdir(dir))) {
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+		char full[PATH_MAX_LEN + 8 + 256];
+		snprintf(full, sizeof(full), "%s%s%s", fp, (plen && fp[plen - 1] == '/') ? "" : "/", de->d_name);
+		struct stat st;
+		int isdir = 0, y = 1980, m = 1, d = 1;
+		u64 size = 0;
+		if (stat(full, &st) == 0) {
+			isdir = S_ISDIR(st.st_mode);
+			size = st.st_size;
+			struct tm tmv;
+			if (gmtime_r(&st.st_mtime, &tmv)) { y = tmv.tm_year + 1900; m = tmv.tm_mon + 1; d = tmv.tm_mday; }
+		} else if (de->d_type == DT_DIR) isdir = 1;
+		if (dirlist_add(dl, de->d_name, isdir, size, y, m, d) < 0) fail = 1;
+	}
+	closedir(dir);
+	return fail ? -1 : 0;
+}
+
+/* ---------- locked versions, for everything outside this section ---------- */
+
+static int v_isdir(const char *path) { ST_LOCK(); int r = x_isdir(path); ST_UNLOCK(); return r; }
+static int v_exists(const char *path) { ST_LOCK(); int r = x_exists(path); ST_UNLOCK(); return r; }
+static s64 v_filesize(const char *path) { ST_LOCK(); s64 r = x_filesize(path); ST_UNLOCK(); return r; }
+static int v_mkdir(const char *path) { ST_LOCK(); int r = x_mkdir(path); ST_UNLOCK(); return r; }
+static int v_delete(const char *path) { ST_LOCK(); int r = x_delete(path); ST_UNLOCK(); return r; }
+static int v_listdir(const char *path, dirlist *dl) { ST_LOCK(); int r = x_listdir(path, dl); ST_UNLOCK(); return r; }
+static void v_rescan(void) { ST_LOCK(); x_rescan(1); ST_UNLOCK(); }
+static int v_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
+{
+	ST_LOCK(); int r = x_open(path, vf, fi, write, offset); ST_UNLOCK(); return r;
+}
+static int v_read(vfile *vf, void *buf, u32 len, u32 off) { ST_LOCK(); int r = x_read(vf, buf, len, off); ST_UNLOCK(); return r; }
+static int v_write(vfile *vf, const void *buf, u32 len, u32 off) { ST_LOCK(); int r = x_write(vf, buf, len, off); ST_UNLOCK(); return r; }
+static int v_close(vfile *vf) { ST_LOCK(); int r = x_close(vf); ST_UNLOCK(); return r; }
+
+#include "memcard_impl.h"
+
+/* ======================================================================
+ * Sessions
+ * ==================================================================== */
+
+struct term;
+
+typedef struct {
+	int id;
+	struct term *t;          /* set while the session is a shell: replies go to the terminal */
+	atomic_int active;       /* slot in use */
+	atomic_int kick;         /* asked to leave to make room */
+	atomic_int in_cmd;       /* busy with a command (never kicked) */
+	atomic_uint last_cmd;    /* when the last command finished, ms since start */
+	s32 ctrl;
+	s32 pasv;                /* listening data socket, -1 if none */
+	char peer[20];
+	char cwd[PATH_MAX_LEN];
+	char rnfr[PATH_MAX_LEN];
+	u32 rest;
+	char rbuf[1024];
+	int rlen;
+	u8 *buf;                 /* IO_SIZE bytes, 32-byte aligned */
+	flippyfileinfo *fi;      /* 32-byte aligned */
+	flippyfileinfo *fi2;     /* second handle, for copies */
+	char cpfr[PATH_MAX_LEN];
+	sem_t wake;
+	lwp_t thread;
+} session;
+
+static session sessions[MAX_SESSIONS];
+static mutex_t sess_lock;
+static int pasv_next;
+static atomic_int quitting;
+static atomic_int server_ready;
+static const char *status_text = "Starting";
+
+/* What the main thread should do next; set by SITE commands or the START button. */
+enum { ACT_NONE, ACT_EXIT, ACT_REBOOT, ACT_RUN };
+static atomic_int pending_action;
+static u8 *run_image;
+static u32 run_len;
+static char run_name[PATH_MAX_LEN];
+
+/* Thread stacks come from the heap: libogc's own stack area is too small for all threads. */
+static void *thread_stacks[32];              /* threads never end, so stacks are never freed */
+static int nthread_stacks;
+
+static int start_thread(lwp_t *th, void *(*fn)(void *), void *arg, u32 stack, const char *what)
+{
+	void *mem = memalign(32, stack);
+	if (!mem || LWP_CreateThread(th, fn, arg, mem, stack, 50) < 0) {
+		say("Could not start %s (%s)\n", what, mem ? "thread" : "out of memory");
+		free(mem);
+		return -1;
+	}
+	if (nthread_stacks < 32) thread_stacks[nthread_stacks++] = mem;
+	return 0;
+}
+
+static u32 now_ms(void)
+{
+	return diff_msec(boot_time, gettime());
+}
+
+/* Only the first request wins. For ACT_RUN the image is handed over with it. */
+static int request_action(int act, u8 *img, u32 len, const char *name)
+{
+	LWP_MutexLock(sess_lock);
+	int ok = pending_action == ACT_NONE;
+	if (ok) {
+		if (act == ACT_RUN) {
+			run_image = img;
+			run_len = len;
+			snprintf(run_name, sizeof(run_name), "%s", name);
+		}
+		pending_action = act;
+	}
+	LWP_MutexUnlock(sess_lock);
+	return ok;
+}
+
+/* ---------- move across cards (copy + delete) ---------- */
+
+static int copy_file(session *s, const char *from, const char *to)
+{
+	vfile in, out;
+	int r = v_open(from, &in, s->fi, 0, 0);
+	if (r) return r;
+	r = v_open(to, &out, s->fi2, 1, 0);
+	if (r) { v_close(&in); return r; }
+	u64 off = 0;
+	while (!r && off < in.size) {
+		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
+		if (v_read(&in, s->buf, n, (u32)off) || v_write(&out, s->buf, n, (u32)off))
+			r = FLIPPY_RESULT_DISK_ERR;
+		off += n;
+	}
+	v_close(&in);
+	int cr = v_close(&out);
+	if (cr && !r) r = cr > 0 ? cr : FLIPPY_RESULT_DISK_ERR;
+	/* do not leave a half-copied file behind; a memory card save is only written when complete,
+	 * and deleting there would remove the save that was already on the card */
+	char rest[PATH_MAX_LEN];
+	int tdev = split_path(to, rest);
+	if (r && !(tdev >= 0 && devices[tdev].kind == DEV_MEMCARD)) v_delete(to);
+	return r;
+}
+
+static int copy_tree(session *s, const char *from, const char *to, int depth, int del)
+{
+	if (depth > 16) return FLIPPY_RESULT_DENIED;
+	if (!v_isdir(from)) {
+		say("[%d] %s %s -> %s\n", s->id, del ? "MOVE" : "COPY", from, to);
+		int r = copy_file(s, from, to);
+		return r || !del ? r : v_delete(from);
+	}
+	int r = v_mkdir(to);
+	if (r && !v_isdir(to)) return r;
+
+	dirlist dl = {0};
+	r = v_listdir(from, &dl);
+	if (r < 0) r = FLIPPY_RESULT_NOT_ENOUGH_CORE;
+	for (int i = 0; !r && i < dl.n; i++) {
+		char cf[PATH_MAX_LEN], ct[PATH_MAX_LEN];
+		if (snprintf(cf, sizeof(cf), "%s/%s", from, dl.e[i].name) >= (int)sizeof(cf) ||
+		    snprintf(ct, sizeof(ct), "%s/%s", to, dl.e[i].name) >= (int)sizeof(ct)) {
+			r = FLIPPY_RESULT_INVALID_NAME;
+			break;
+		}
+		r = copy_tree(s, cf, ct, depth + 1, del);
+	}
+	free(dl.e);
+	return r || !del ? r : v_delete(from);
+}
+
+/* SITE CPTO: never overwrites, except a memory card save, which is backed up first. */
+static int do_copy(session *s, const char *from, const char *to)
+{
+	char r1[PATH_MAX_LEN], r2[PATH_MAX_LEN];
+	int d1 = split_path(from, r1), d2 = split_path(to, r2);
+	if (d1 < 0 || d2 < 0 || !strcmp(r1, "/") || !strcmp(r2, "/")) return FLIPPY_RESULT_DENIED;
+	size_t fl = strlen(from);
+	if (!strncasecmp(to, from, fl) && (to[fl] == '/' || to[fl] == 0)) return FLIPPY_RESULT_DENIED;
+	if (!v_exists(from)) return FLIPPY_RESULT_NO_FILE;
+	/* a save on a memory card may be replaced: the old one goes to the backups folder first */
+	if (v_exists(to) && devices[d2].kind != DEV_MEMCARD) return FLIPPY_RESULT_EXIST;
+	return copy_tree(s, from, to, 0, 0);
+}
+
+static int do_rename(session *s, const char *from, const char *to)
+{
+	char r1[PATH_MAX_LEN], r2[PATH_MAX_LEN], f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
+	int d1 = split_path(from, r1), d2 = split_path(to, r2);
+	if (d1 < 0 || d2 < 0 || !strcmp(r1, "/") || !strcmp(r2, "/")) return FLIPPY_RESULT_DENIED;
+	size_t fl = strlen(from);
+	if (!strncasecmp(to, from, fl) && to[fl] == '/') return FLIPPY_RESULT_DENIED;   /* folder into itself */
+	if (v_exists(to)) return FLIPPY_RESULT_EXIST;    /* a rename or move never overwrites */
+	if (d1 != d2) return copy_tree(s, from, to, 0, 1);  /* across cards: copy, then delete */
+
+	int r;
+	if (devices[d1].kind == DEV_MEMCARD) return FLIPPY_RESULT_DENIED;   /* saves keep their own names */
+	ST_LOCK();
+	if (devices[d1].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
+	else {
+		fat_path(d1, r1, f1, sizeof(f1));
+		fat_path(d2, r2, f2, sizeof(f2));
+		r = rename(f1, f2) == 0 ? 0 : 100 + errno;
+	}
+	ST_UNLOCK();
+	return r;
+}
+
+/* ---------- socket helpers ---------- */
+
+static int send_all(s32 sock, const void *data, int len)
+{
+	const u8 *p = data;
+	while (len > 0) {
+		int n = net_send(sock, p, len > 32768 ? 32768 : len, 0);
+		if (n <= 0) return -1;
+		p += n;
+		len -= n;
+	}
+	return 0;
+}
+
+static void term_line(struct term *t, const char *text);
+
+static void reply(session *s, const char *fmt, ...)
+{
+	char buf[512];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+	va_end(ap);
+	if (n < 0) return;
+	if (s->t) {                                   /* shell: the text without the FTP reply code */
+		const char *p = buf;
+		if (n >= 4 && isdigit((unsigned char)p[0]) && isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2]) && (p[3] == ' ' || p[3] == '-')) p += 4;
+		if (*p == ' ') p++;
+		term_line(s->t, p);
+		return;
+	}
+	if (n > (int)sizeof(buf) - 3) n = sizeof(buf) - 3;
+	buf[n++] = '\r';
+	buf[n++] = '\n';
+	send_all(s->ctrl, buf, n);
+}
+
+/* Waits for the next command line. Looks up once a second so a session can be
+ * asked to leave (kick) or the whole program can stop (quitting). */
+static int read_cmd(session *s, char *out, int max)
+{
+	for (;;) {
+		char *nl = memchr(s->rbuf, '\n', s->rlen);
+		if (nl) {
+			int n = nl - s->rbuf;
+			int c = n;
+			if (c > 0 && s->rbuf[c - 1] == '\r') c--;
+			if (c > max - 1) c = max - 1;
+			memcpy(out, s->rbuf, c);
+			out[c] = 0;
+			memmove(s->rbuf, nl + 1, s->rlen - (n + 1));
+			s->rlen -= n + 1;
+			return 1;
+		}
+		if (s->rlen >= (int)sizeof(s->rbuf) - 1) s->rlen = 0;
+		for (;;) {
+			if (quitting || s->kick) return 0;
+			fd_set rf;
+			FD_ZERO(&rf);
+			FD_SET(s->ctrl, &rf);
+			struct timeval tv = {1, 0};
+			if (net_select(s->ctrl + 1, &rf, NULL, NULL, &tv) > 0) break;
+		}
+		int r = net_recv(s->ctrl, s->rbuf + s->rlen, sizeof(s->rbuf) - 1 - s->rlen, 0);
+		if (r <= 0) return 0;
+		s->rlen += r;
+	}
+}
+
+/* Drain input before closing: closing with unread input sends a reset, which makes the peer
+ * drop data it already received. libogc2 has no real half-close (net_shutdown is net_close). */
+static void close_gently(s32 sock)
+{
+	u64 t0 = gettime();
+	u8 junk[512];
+	while (diff_msec(t0, gettime()) < (quitting ? 300 : 2000)) {
+		fd_set rf;
+		FD_ZERO(&rf);
+		FD_SET(sock, &rf);
+		struct timeval tv = { 0, 200000 };
+		if (net_select(sock + 1, &rf, NULL, NULL, &tv) <= 0) break;
+		if (net_recv(sock, junk, sizeof(junk), 0) <= 0) break;
+	}
+	net_close(sock);
+}
+
+static void close_pasv(session *s)
+{
+	if (s->pasv >= 0) net_close(s->pasv);
+	s->pasv = -1;
+}
+
+static int open_pasv(session *s, u16 *port_out)
+{
+	close_pasv(s);
+	for (int tries = 0; tries < PASV_RANGE; tries++) {
+		LWP_MutexLock(sess_lock);
+		u16 port = PASV_BASE + (pasv_next++ % PASV_RANGE);
+		LWP_MutexUnlock(sess_lock);
+		s32 sock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+		if (sock < 0) return -1;
+		struct sockaddr_in a;
+		memset(&a, 0, sizeof(a));
+		a.sin_family = AF_INET;
+		a.sin_port = htons(port);
+		a.sin_addr.s_addr = INADDR_ANY;
+		if (net_bind(sock, (struct sockaddr *)&a, sizeof(a)) == 0 && net_listen(sock, 1) == 0) {
+			s->pasv = sock;
+			*port_out = port;
+			return 0;
+		}
+		net_close(sock);
+	}
+	return -1;
+}
+
+static s32 accept_data(session *s)
+{
+	if (s->pasv < 0) return -1;
+	fd_set rf;
+	FD_ZERO(&rf);
+	FD_SET(s->pasv, &rf);
+	struct timeval tv = {15, 0};
+	if (net_select(s->pasv + 1, &rf, NULL, NULL, &tv) <= 0) {
+		close_pasv(s);
+		return -1;
+	}
+	struct sockaddr_in c;
+	u32 clen = sizeof(c);
+	s32 d = net_accept(s->pasv, (struct sockaddr *)&c, &clen);
+	close_pasv(s);
+	return d;
+}
+
+static int join_path(const char *cwd, const char *arg, char *out)
+{
+	char tmp[2 * PATH_MAX_LEN + 2];
+	char *parts[64];
+	int np = 0;
+	char *save = NULL;
+
+	if (!arg || !*arg) snprintf(tmp, sizeof(tmp), "%s", cwd);
+	else if (arg[0] == '/') snprintf(tmp, sizeof(tmp), "%s", arg);
+	else snprintf(tmp, sizeof(tmp), "%s/%s", cwd, arg);
+
+	for (char *t = strtok_r(tmp, "/", &save); t; t = strtok_r(NULL, "/", &save)) {
+		if (!strcmp(t, ".")) continue;
+		if (!strcmp(t, "..")) { if (np) np--; continue; }
+		if (np < 64) parts[np++] = t;
+	}
+	if (!np) { strcpy(out, "/"); return 0; }
+	int len = 0;
+	out[0] = 0;
+	for (int i = 0; i < np; i++) {
+		int pl = strlen(parts[i]);
+		if (len + 1 + pl >= PATH_MAX_LEN) return -1;
+		out[len++] = '/';
+		memcpy(out + len, parts[i], pl);
+		len += pl;
+		out[len] = 0;
+	}
+	return 0;
+}
+
+/* ---------- LIST / NLST ---------- */
+
+static void cmd_list(session *s, const char *arg, int names_only)
+{
+	char path[PATH_MAX_LEN];
+	int all = 0;
+	while (arg && *arg == '-') {           /* skip ls-style flags such as "-la"; -a shows hidden names */
+		while (*arg && *arg != ' ') { if (*arg == 'a') all = 1; arg++; }
+		while (*arg == ' ') arg++;
+	}
+	if (join_path(s->cwd, arg, path) < 0 || !v_isdir(path)) {
+		reply(s, "550 No such directory");
+		close_pasv(s);
+		return;
+	}
+	dirlist dl = {0};
+	int r = v_listdir(path, &dl);
+	if (r) {
+		free(dl.e);
+		close_pasv(s);
+		if (r < 0) reply(s, "451 Out of memory");
+		else reply(s, "550 Cannot read directory (%d)", r);
+		return;
+	}
+	if (!all) dirlist_drop_hidden(&dl);
+	reply(s, "150 Opening data connection");
+	s32 d = accept_data(s);
+	if (d < 0) { free(dl.e); reply(s, "425 No data connection"); return; }
+
+	int fail = 0;
+	for (int i = 0; !fail && i < dl.n; i++) {
+		fentry *e = &dl.e[i];
+		char line[PATH_MAX_LEN + 96];
+		int n;
+		if (names_only) n = snprintf(line, sizeof(line), "%s\r\n", e->name);
+		else n = snprintf(line, sizeof(line), "%s 1 gc gc %llu %s %2d %5d %s\r\n",
+		                  e->isdir ? "drwxrwxrwx" : "-rw-rw-rw-",
+		                  e->isdir ? 0ULL : (unsigned long long)e->size,
+		                  months[e->mon - 1], e->day, e->year, e->name);
+		if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
+		if (n > 0 && send_all(d, line, n) < 0) fail = 1;
+	}
+	free(dl.e);
+	net_close(d);
+	reply(s, fail ? "426 Transfer aborted" : "226 Transfer complete");
+}
+
+/* ---------- RETR / STOR / APPE ---------- */
+
+/* why a finished upload was not accepted (memory cards check the save when it is complete) */
+static const char *refusal_text(int r)
+{
+	switch (r) {
+	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card: delete it first";
+	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
+	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs or .sav)";
+	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
+	default: return "Write error on card";
+	}
+}
+
+static void transfer_done(session *s, int fail, const char *what, u64 bytes, u64 t0, u32 card_ms)
+{
+	u32 ms = diff_msec(t0, gettime());
+	if (fail == 2) reply(s, "451 %s error on card", what);
+	else if (fail) reply(s, "426 Transfer aborted");
+	else reply(s, "226 Transfer complete: %llu bytes in %u ms (card %u ms), %u KB/s",
+	           (unsigned long long)bytes, ms, card_ms, ms ? (u32)(bytes * 1000 / 1024 / ms) : 0);
+}
+
+static void cmd_retr(session *s, const char *arg)
+{
+	char path[PATH_MAX_LEN];
+	vfile vf;
+	u64 off = s->rest;
+	s->rest = 0;
+	int r = join_path(s->cwd, arg, path) < 0 ? FLIPPY_RESULT_INVALID_NAME : v_open(path, &vf, s->fi, 0, 0);
+	if (r) { reply(s, "550 Cannot open file (%d)", r); close_pasv(s); return; }
+
+	reply(s, "150 Sending %s (%llu bytes)", path, (unsigned long long)vf.size);
+	s32 d = accept_data(s);
+	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
+
+	say("[%d] RETR %s\n", s->id, path);
+	int fail = 0;
+	u64 start = off, t0 = gettime();
+	u32 card_ms = 0;
+	while (off < vf.size) {
+		u32 n = (vf.size - off) > IO_SIZE ? IO_SIZE : (u32)(vf.size - off);
+		u64 c0 = gettime();
+		int bad = v_read(&vf, s->buf, n, (u32)off);
+		card_ms += diff_msec(c0, gettime());
+		if (bad) { fail = 2; break; }
+		if (send_all(d, s->buf, n) < 0) { fail = 1; break; }
+		off += n;
+	}
+	v_close(&vf);
+	net_close(d);
+	transfer_done(s, fail, "Read", off > start ? off - start : 0, t0, card_ms);
+}
+
+static void cmd_stor(session *s, const char *arg, int append)
+{
+	char path[PATH_MAX_LEN];
+	vfile vf;
+	u32 off = s->rest;
+	s->rest = 0;
+	int r = join_path(s->cwd, arg, path) < 0 ? FLIPPY_RESULT_INVALID_NAME : 0;
+	if (!r && append) {                     /* APPE: continue at the current end of the file */
+		s64 size = v_filesize(path);
+		off = size > 0 ? (u32)size : 0;
+	}
+	if (!r) r = v_open(path, &vf, s->fi, 1, off);
+	if (r) { reply(s, "550 Cannot create file (%d)", r); close_pasv(s); return; }
+
+	reply(s, "150 Ready to receive %s", path);
+	s32 d = accept_data(s);
+	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
+
+	say("[%d] STOR %s\n", s->id, path);
+	int fail = 0;
+	u32 fill = 0, start = off, card_ms = 0;
+	u64 t0 = gettime(), c0;
+	for (;;) {
+		int n = net_recv(d, s->buf + fill, IO_SIZE - fill, 0);
+		if (n < 0) { fail = 1; break; }
+		if (n == 0) break;
+		fill += n;
+		if (fill == IO_SIZE) {
+			c0 = gettime();
+			int bad = v_write(&vf, s->buf, fill, off);
+			card_ms += diff_msec(c0, gettime());
+			if (bad) { fail = 2; break; }
+			off += fill;
+			fill = 0;
+		}
+	}
+	if (!fail && fill) {
+		c0 = gettime();
+		if (v_write(&vf, s->buf, fill, off)) fail = 2;
+		else off += fill;
+		card_ms += diff_msec(c0, gettime());
+	}
+	c0 = gettime();
+	int cr = v_close(&vf);
+	card_ms += diff_msec(c0, gettime());
+	net_close(d);
+	if (cr > 0 && !fail) { reply(s, "550 %s", refusal_text(cr)); return; }
+	if (cr && !fail) fail = 2;
+	transfer_done(s, fail, "Write", off - start, t0, card_ms);
+}
+
+/* ---------- SITE ---------- */
+
+static void site_log(session *s)
+{
+	char *copy = malloc(LOG_SIZE + 1);
+	if (!copy) { reply(s, "451 Out of memory"); return; }
+	LWP_MutexLock(log_lock);
+	u32 n = log_fill, start = (log_pos + LOG_SIZE - log_fill) % LOG_SIZE;
+	for (u32 i = 0; i < n; i++) copy[i] = logbuf[(start + i) % LOG_SIZE];
+	LWP_MutexUnlock(log_lock);
+	copy[n] = 0;
+
+	/* multi-line reply: every log line is indented so it cannot look like a reply code */
+	reply(s, "211-Log");
+	char *p = copy;
+	while (*p) {
+		char *nl = strchr(p, '\n');
+		int len = nl ? nl - p : (int)strlen(p);
+		reply(s, " %.*s", len, p);
+		p += len + (nl ? 1 : 0);
+	}
+	free(copy);
+	reply(s, "211 End");
+}
+
+static void site_info(session *s)
+{
+	char cards[64] = "";
+	for (int i = 0; i < NDEV; i++)
+		if (devices[i].mounted) { strcat(cards, " "); strcat(cards, devices[i].name); }
+	int n = 0;
+	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
+	reply(s, "211-gcremote " BUILD);
+	reply(s, " ip %s", localip);
+	reply(s, " uptime %u s", now_ms() / 1000);
+	reply(s, " cards%s", cards);
+	reply(s, " started from %s", launch_path);
+	reply(s, " ssh %s", ssh_ready ? ssh_fingerprint : "off");
+	reply(s, " sessions %d of %d, you are %d", n, MAX_SESSIONS, s->id);
+	reply(s, " free memory %u KB", (u32)SYS_GetArena1Size() / 1024);
+	reply(s, "211 End");
+}
+
+/* Reads a DOL from a card into memory and hands it to the main thread to start. */
+static void site_run(session *s, const char *arg)
+{
+	char path[PATH_MAX_LEN];
+	vfile vf;
+	if (pending_action) { reply(s, "450 Already stopping or restarting"); return; }
+	int r = (!*arg || join_path(s->cwd, arg, path) < 0) ? FLIPPY_RESULT_INVALID_NAME : v_open(path, &vf, s->fi, 0, 0);
+	if (r) { reply(s, "550 Cannot open file (%d)", r); return; }
+	if (vf.size < 256 || vf.size > MAX_DOL_SIZE) {
+		v_close(&vf);
+		reply(s, "550 Not a DOL file (size %llu)", (unsigned long long)vf.size);
+		return;
+	}
+	u32 len = (u32)vf.size;
+	u8 *img = memalign(32, (len + IO_SIZE) & ~(IO_SIZE - 1));
+	if (!img) { v_close(&vf); reply(s, "451 Out of memory"); return; }
+	u32 off = 0;
+	while (!r && off < len) {
+		u32 n = (len - off) > IO_SIZE ? IO_SIZE : len - off;
+		if (v_read(&vf, img + off, n, off)) r = FLIPPY_RESULT_DISK_ERR;
+		off += n;
+	}
+	v_close(&vf);
+	if (r) { free(img); reply(s, "451 Read error on card"); return; }
+	const char *why = dol_check(img, len);
+	if (why) { free(img); reply(s, "550 Cannot start it: %s", why); return; }
+
+	if (!request_action(ACT_RUN, img, len, path)) { free(img); reply(s, "450 Already stopping or restarting"); return; }
+	reply(s, "200 Starting %s (%u bytes). This connection will close.", path, len);
+}
+
+
+/* SITE CARDS: what each SD slot answers, for finding out why a card is not mounted. */
+static void site_cards(session *s)
+{
+	reply(s, "211-Card slots");
+	reply(s, " %s: %s", devices[0].name, devices[0].mounted ? "mounted" : "not found");
+#ifndef GCREMOTE_HOST
+	static u8 sec[512] ATTRIBUTE_ALIGN(32);
+	for (int i = 1; i < NDEV; i++) {
+		if (devices[i].kind == DEV_MEMCARD) {
+			reply(s, " %s (%s): %s", devices[i].name, devices[i].label, devices[i].mounted ? "MOUNTED" :
+			      devices[i == 4 ? 1 : 2].mounted ? "slot holds an SD card" : "not found");
+			continue;
+		}
+		ST_LOCK();
+		DISC_INTERFACE *io = devices[i].iface();
+		int mounted = devices[i].mounted;
+		int up = 0, ins = 0, rd = 0;
+		u32 nsec = 0, bps = 0;
+		if (io) {
+			up = io->startup(io);
+			ins = up && io->isInserted(io);
+			nsec = io->numberOfSectors;
+			bps = io->bytesPerSector;
+			if (ins) {
+				memset(sec, 0, sizeof(sec));
+				DCInvalidateRange(sec, sizeof(sec));
+				rd = io->readSectors(io, 0, 1, sec);
+			}
+		}
+		ST_UNLOCK();
+		reply(s, " %s (%s): %s, startup %s, inserted %s, %u sectors of %u bytes (%u MB)",
+		      devices[i].name, devices[i].label, mounted ? "MOUNTED" : "not mounted",
+		      up ? "ok" : "failed", ins ? "yes" : "no", nsec, bps, (u32)((u64)nsec * (bps ? bps : 512) >> 20));
+		if (!ins) continue;
+		if (!rd) { reply(s, "   reading sector 0 failed"); continue; }
+		reply(s, "   sector 0: signature %02X%02X, jump %02X %02X %02X, OEM '%.8s', fs16 '%.8s', fs32 '%.8s'",
+		      sec[510], sec[511], sec[0], sec[1], sec[2], (char *)sec + 3, (char *)sec + 0x36, (char *)sec + 0x52);
+		u32 first_start = 0;
+		for (int p = 0; p < 4; p++) {
+			u8 *e = sec + 446 + 16 * p;
+			u32 start = e[8] | e[9] << 8 | e[10] << 16 | (u32)e[11] << 24;
+			u32 size  = e[12] | e[13] << 8 | e[14] << 16 | (u32)e[15] << 24;
+			if (e[4] || start || size)
+				reply(s, "   partition %d: type %02X, boot flag %02X, start %u, %u sectors", p + 1, e[4], e[0], start, size);
+			if (!first_start && e[4]) first_start = start;
+		}
+		if (first_start && first_start < nsec) {
+			ST_LOCK();
+			memset(sec, 0, sizeof(sec));
+			DCInvalidateRange(sec, sizeof(sec));
+			rd = io->readSectors(io, first_start, 1, sec);
+			ST_UNLOCK();
+			if (!rd) reply(s, "   reading sector %u failed", first_start);
+			else {
+				reply(s, "   sector %u: signature %02X%02X, jump %02X %02X %02X, OEM '%.8s', label '%.11s', fs '%.8s'",
+				      first_start, sec[510], sec[511], sec[0], sec[1], sec[2], (char *)sec + 3, (char *)sec + 0x2B, (char *)sec + 0x36);
+				reply(s, "   bytes/sector %u, sectors/cluster %u, reserved %u, FATs %u, root entries %u, total16 %u, sectors/FAT %u, total32 %u",
+				      sec[11] | sec[12] << 8, sec[13], sec[14] | sec[15] << 8, sec[16], sec[17] | sec[18] << 8,
+				      sec[19] | sec[20] << 8, sec[22] | sec[23] << 8,
+				      sec[32] | sec[33] << 8 | sec[34] << 16 | (u32)sec[35] << 24);
+			}
+		}
+		if (!mounted) {
+			static u8 big[64 * 512] ATTRIBUTE_ALIGN(32);
+			ST_LOCK();
+			for (int n = 2; n <= 64; n *= 2) {
+				DCInvalidateRange(big, n * 512);
+				int ok = io->readSectors(io, first_start ? first_start : 0, n, big);
+				reply(s, "   read %d sectors at once: %s", n, ok ? "ok" : "FAILED");
+			}
+			int m = fat_try_mount(i);
+			if (m) devices[i].mounted = 1;
+			reply(s, "   mount attempt now: %s", m ? "WORKED, card is available" : "failed");
+			ST_UNLOCK();
+		}
+	}
+#endif
+	reply(s, "211 End");
+}
+
+
+/* ---------- formatting an SD slot ---------- */
+
+#ifndef GCREMOTE_HOST
+typedef struct { DISC_INTERFACE *io; u32 total; u32 last_pct; const char *label; } fmt_ctx;
+static int fmt_write(void *c, u32 sector, u32 count, const void *buf)
+{
+	fmt_ctx *f = c;
+	return f->io->writeSectors(f->io, sector, count, buf);
+}
+static int fmt_flush(void *c) { fmt_ctx *f = c; return f->io->flush ? f->io->flush(f->io) : 1; }
+static void fmt_progress(void *c, u32 sector)
+{
+	fmt_ctx *f = c;
+	u32 pct = (u32)((u64)sector * 100 / f->total);
+	if (pct >= f->last_pct + 10) { f->last_pct = pct - pct % 10; say("%s: formatting, %u%%\n", f->label, f->last_pct); }
+}
+#endif
+
+static void site_format(session *s, char *arg)
+{
+	char *a = arg, *b = strchr(arg, ' ');
+	if (b) { *b++ = 0; while (*b == ' ') b++; } else b = "";
+	int dev = -1;
+	for (int i = 0; i < NDEV; i++) if (!strcmp(a, devices[i].name)) dev = i;
+	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <slot> <slot again>, slot = sda, sdb or sd2"); return; }
+	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive card cannot be formatted from here"); return; }
+	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (sda, sdb, sd2)"); return; }
+	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_path); return; }
+	if (strcmp(a, b)) { reply(s, "501 Type the slot name twice to confirm: SITE FORMAT %s %s", a, a); return; }
+#ifdef GCREMOTE_HOST
+	reply(s, "502 Not available in the test build");
+#else
+	ST_LOCK();
+	DISC_INTERFACE *io = devices[dev].iface();
+	if (devices[dev].mounted) { fat_unmount_all(dev); devices[dev].mounted = 0; }
+	if (!io || !io->startup(io) || !io->isInserted(io)) {
+		ST_UNLOCK();
+		reply(s, "550 No card in %s", devices[dev].label);
+		return;
+	}
+	u32 total = io->numberOfSectors;
+	fmt_plan plan;
+	const char *why = fat32_plan(total, &plan);
+	if (why) { devices[dev].mounted = fat_try_mount(dev); ST_UNLOCK(); reply(s, "550 %s", why); return; }
+	say("%s: formatting %u MB as FAT32, %u KB clusters\n", devices[dev].label, total >> 11, plan.sec_per_clus / 2);
+	u8 *buf = memalign(32, 64 * 512);
+	fmt_ctx ctx = { io, total, 0, devices[dev].label };
+	fmt_disk disk = { &ctx, fmt_write, fmt_flush, fmt_progress };
+	int r = buf ? fat32_format(&disk, total, "GAMECUBE", (u32)gettime(), buf, &why) : -1;
+	free(buf);
+	devices[dev].mounted = fat_try_mount(dev);
+	int mounted = devices[dev].mounted;
+	ST_UNLOCK();
+	if (r) { say("%s: format failed: %s\n", devices[dev].label, why ? why : "out of memory"); reply(s, "451 Format failed: %s", why ? why : "out of memory"); return; }
+	say("%s: formatted%s\n", devices[dev].label, mounted ? ", mounted again" : ", but it does not mount");
+	reply(s, "200 %s formatted: FAT32, %u MB, %u KB clusters, label GAMECUBE%s", devices[dev].label, total >> 11,
+	      plan.sec_per_clus / 2, mounted ? "" : " (WARNING: it did not mount afterwards)");
+#endif
+}
+
+#include "shell_impl.h"
+#include "ssh_impl.h"
+#include "netextra_impl.h"
+#include "gbp_impl.h"
+
+static void cmd_site(session *s, char *arg)
+{
+	char *sub = arg;
+	char *rest = strchr(arg, ' ');
+	if (rest) { *rest++ = 0; while (*rest == ' ') rest++; }
+	else rest = "";
+	for (char *c = sub; *c; c++) *c = toupper((unsigned char)*c);
+
+	if (!strcmp(sub, "LOG")) site_log(s);
+	else if (!strcmp(sub, "INFO")) site_info(s);
+	else if (!strcmp(sub, "RESCAN")) { v_rescan(); site_info(s); }
+	else if (!strcmp(sub, "CARDS")) site_cards(s);
+	else if (!strcmp(sub, "FORMAT")) site_format(s, rest);
+	else if (!strcmp(sub, "CPFR")) {
+		char r2[PATH_MAX_LEN];
+		if (join_path(s->cwd, rest, s->cpfr) == 0 && split_path(s->cpfr, r2) >= 0 && strcmp(r2, "/") && v_exists(s->cpfr))
+			reply(s, "350 Ready for SITE CPTO");
+		else { s->cpfr[0] = 0; reply(s, "550 No such file or folder"); }
+	}
+	else if (!strcmp(sub, "CPTO")) {
+		char path[PATH_MAX_LEN];
+		int r = (s->cpfr[0] && join_path(s->cwd, rest, path) == 0) ? do_copy(s, s->cpfr, path) : FLIPPY_RESULT_INVALID_NAME;
+		s->cpfr[0] = 0;
+		if (r == 0) reply(s, "250 Copied");
+		else reply(s, "550 Copy failed (%d)", r);
+	}
+	else if (!strcmp(sub, "RUN")) site_run(s, rest);
+	else if (!strcmp(sub, "EXIT")) {
+		if (request_action(ACT_EXIT, NULL, 0, NULL)) reply(s, "200 Leaving gcremote. This connection will close.");
+		else reply(s, "450 Already stopping or restarting");
+	}
+	else if (!strcmp(sub, "REBOOT")) {
+		if (request_action(ACT_REBOOT, NULL, 0, NULL)) reply(s, "200 Resetting the console. This connection will close.");
+		else reply(s, "450 Already stopping or restarting");
+	}
+	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> | EXIT | REBOOT");
+	else reply(s, "502 Unknown SITE command (try SITE HELP)");
+}
+
+/* ---------- one client ---------- */
+
+static void handle_session(session *s)
+{
+	char line[PATH_MAX_LEN + 32];
+	char path[PATH_MAX_LEN];
+
+	reply(s, "220 gcremote " BUILD " on GameCube");
+	while (read_cmd(s, line, sizeof(line))) {
+		char *st = line;                    /* clients send telnet control bytes before ABOR */
+		while (*st && !isalpha((unsigned char)*st)) st++;
+		if (st != line) memmove(line, st, strlen(st) + 1);
+		char *arg = strchr(line, ' ');
+		if (arg) { *arg++ = 0; while (*arg == ' ') arg++; }
+		else arg = "";
+		for (char *c = line; *c; c++) *c = toupper((unsigned char)*c);
+		s->in_cmd = 1;
+
+		if (!strcmp(line, "USER")) reply(s, "331 Any password will do");
+		else if (!strcmp(line, "PASS")) reply(s, "230 Logged in");
+		else if (!strcmp(line, "SYST")) reply(s, "215 UNIX Type: L8");
+		else if (!strcmp(line, "FEAT")) {
+			static const char feat[] = "211-Features:\r\n SIZE\r\n EPSV\r\n PASV\r\n REST STREAM\r\n APPE\r\n UTF8\r\n211 End\r\n";
+			send_all(s->ctrl, feat, sizeof(feat) - 1);
+		}
+		else if (!strcmp(line, "OPTS") || !strcmp(line, "NOOP") || !strcmp(line, "MODE") || !strcmp(line, "STRU"))
+			reply(s, "200 OK");
+		else if (!strcmp(line, "TYPE")) reply(s, "200 Type set (always binary)");
+		else if (!strcmp(line, "PWD") || !strcmp(line, "XPWD")) reply(s, "257 \"%s\"", s->cwd);
+		else if (!strcmp(line, "CWD") || !strcmp(line, "XCWD") || !strcmp(line, "CDUP") || !strcmp(line, "XCUP")) {
+			const char *a = (!strcmp(line, "CDUP") || !strcmp(line, "XCUP")) ? ".." : arg;
+			if (join_path(s->cwd, a, path) == 0 && v_isdir(path)) {
+				strcpy(s->cwd, path);
+				reply(s, "250 Directory is now %s", s->cwd);
+			} else reply(s, "550 No such directory");
+		}
+		else if (!strcmp(line, "PASV")) {
+			u16 port;
+			int a, b, c, d;
+			if (open_pasv(s, &port) < 0 || sscanf(localip, "%d.%d.%d.%d", &a, &b, &c, &d) != 4)
+				reply(s, "425 Cannot open passive port");
+			else
+				reply(s, "227 Entering Passive Mode (%d,%d,%d,%d,%d,%d)", a, b, c, d, port >> 8, port & 0xff);
+		}
+		else if (!strcmp(line, "EPSV")) {
+			u16 port;
+			if (open_pasv(s, &port) < 0) reply(s, "425 Cannot open passive port");
+			else reply(s, "229 Entering Extended Passive Mode (|||%u|)", port);
+		}
+		else if (!strcmp(line, "PORT") || !strcmp(line, "EPRT")) reply(s, "502 Use passive mode");
+		else if (!strcmp(line, "LIST")) cmd_list(s, arg, 0);
+		else if (!strcmp(line, "NLST")) cmd_list(s, arg, 1);
+		else if (!strcmp(line, "RETR")) cmd_retr(s, arg);
+		else if (!strcmp(line, "STOR")) cmd_stor(s, arg, 0);
+		else if (!strcmp(line, "APPE")) cmd_stor(s, arg, 1);
+		else if (!strcmp(line, "ABOR")) reply(s, "226 Nothing to abort");
+		else if (!strcmp(line, "ALLO")) reply(s, "202 Not needed");
+		else if (!strcmp(line, "HELP")) reply(s, "214 gcremote: passive mode FTP, plus SITE HELP");
+		else if (!strcmp(line, "SITE")) cmd_site(s, arg);
+		else if (!strcmp(line, "REST")) { s->rest = strtoul(arg, NULL, 10); reply(s, "350 Restarting at %u", s->rest); }
+		else if (!strcmp(line, "SIZE")) {
+			s64 size = join_path(s->cwd, arg, path) == 0 ? v_filesize(path) : -1;
+			if (size >= 0) reply(s, "213 %llu", (unsigned long long)size);
+			else reply(s, "550 No such file");
+		}
+		else if (!strcmp(line, "MKD") || !strcmp(line, "XMKD")) {
+			int r = join_path(s->cwd, arg, path) == 0 ? v_mkdir(path) : FLIPPY_RESULT_INVALID_NAME;
+			say("[%d] MKD %s -> %d\n", s->id, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			if (r == 0) reply(s, "257 \"%s\" created", path);
+			else reply(s, "550 mkdir failed (%d)", r);
+		}
+		else if (!strcmp(line, "DELE") || !strcmp(line, "RMD") || !strcmp(line, "XRMD")) {
+			int r = join_path(s->cwd, arg, path) == 0 ? v_delete(path) : FLIPPY_RESULT_INVALID_NAME;
+			say("[%d] %s %s -> %d\n", s->id, line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			if (r == 0) reply(s, "250 Deleted");
+			else if (r == MC_RESULT_NO_BACKUP) reply(s, "550 Could not make a backup of the save, so it was not deleted");
+			else reply(s, "550 Delete failed (%d)", r);
+		}
+		else if (!strcmp(line, "RNFR")) {
+			char rest[PATH_MAX_LEN];
+			if (join_path(s->cwd, arg, s->rnfr) == 0 && split_path(s->rnfr, rest) >= 0 &&
+			    strcmp(rest, "/") && v_exists(s->rnfr)) reply(s, "350 Ready for RNTO");
+			else { s->rnfr[0] = 0; reply(s, "550 No such file or folder"); }
+		}
+		else if (!strcmp(line, "RNTO")) {
+			int r = (s->rnfr[0] && join_path(s->cwd, arg, path) == 0) ? do_rename(s, s->rnfr, path) : FLIPPY_RESULT_INVALID_NAME;
+			s->rnfr[0] = 0;
+			if (r == 0) reply(s, "250 Renamed");
+			else reply(s, "550 Rename failed (%d)", r);
+		}
+		else if (!strcmp(line, "QUIT")) { reply(s, "221 Bye"); s->in_cmd = 0; close_pasv(s); return; }
+		else reply(s, "502 Command not implemented");
+
+		s->last_cmd = now_ms();
+		s->in_cmd = 0;
+	}
+	if (quitting) reply(s, "421 gcremote is stopping or restarting");
+	else if (s->kick) reply(s, "421 Idle connection closed to make room for another client");
+	close_pasv(s);
+}
+
+static void *session_thread(void *arg)
+{
+	session *s = arg;
+	for (;;) {
+		LWP_SemWait(s->wake);
+		handle_session(s);
+		net_close(s->ctrl);
+		say("[%d] %s disconnected\n", s->id, s->peer);
+		LWP_MutexLock(sess_lock);
+		s->active = 0;
+		LWP_MutexUnlock(sess_lock);
+	}
+	return NULL;
+}
+
+static void *accept_thread(void *arg)
+{
+	s32 lsock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+	struct sockaddr_in a;
+	memset(&a, 0, sizeof(a));
+	a.sin_family = AF_INET;
+	a.sin_port = htons(CTRL_PORT);
+	a.sin_addr.s_addr = INADDR_ANY;
+	if (lsock < 0 || net_bind(lsock, (struct sockaddr *)&a, sizeof(a)) || net_listen(lsock, 4)) {
+		say("Could not listen on port %d\n", CTRL_PORT);
+		return NULL;
+	}
+	say("Ready for FTP clients\n");
+	server_ready = 1;
+
+	for (;;) {
+		struct sockaddr_in c;
+		u32 clen = sizeof(c);
+		s32 cs = net_accept(lsock, (struct sockaddr *)&c, &clen);
+		if (cs < 0) continue;
+		if (quitting) { net_close(cs); continue; }
+
+		session *slot = NULL;
+		LWP_MutexLock(sess_lock);
+		for (int i = 0; i < MAX_SESSIONS && !slot; i++)
+			if (!sessions[i].active) slot = &sessions[i];
+		if (slot) {
+			slot->ctrl = cs;
+			slot->pasv = -1;
+			slot->kick = 0;
+			slot->in_cmd = 0;
+			slot->rest = 0;
+			slot->rlen = 0;
+			slot->rnfr[0] = 0;
+			slot->cpfr[0] = 0;
+			strcpy(slot->cwd, "/");
+			inet_ntoa_r(c.sin_addr, slot->peer, sizeof(slot->peer));
+			slot->last_cmd = now_ms();
+			slot->active = 1;
+		} else {
+			/* full: ask the longest-idle session to leave, so the next attempt gets in */
+			session *victim = NULL;
+			u32 worst = IDLE_KICK_MS;
+			u32 now = now_ms();
+			for (int i = 0; i < MAX_SESSIONS; i++) {
+				session *x = &sessions[i];
+				u32 idle = now - x->last_cmd;
+				if (x->active && !x->in_cmd && !x->kick && idle >= worst) { victim = x; worst = idle; }
+			}
+			if (victim) victim->kick = 1;
+		}
+		LWP_MutexUnlock(sess_lock);
+
+		if (slot) {
+			say("[%d] %s connected\n", slot->id, slot->peer);
+			LWP_SemPost(slot->wake);
+		} else {
+			static const char full[] = "421 All connections are in use, try again in a moment\r\n";
+			send_all(cs, full, sizeof(full) - 1);
+			net_close(cs);
+		}
+	}
+	return NULL;
+}
+
+
+/* ======================================================================
+ * TV screen: status panel on top, activity log below. Only the main thread draws.
+ * ==================================================================== */
+
+#define PANEL_ROWS 11
+#define C_TITLE   "\x1b[44m\x1b[37;1m"     /* white on blue */
+#define C_LABEL   "\x1b[40m\x1b[36;1m"     /* bright cyan */
+#define C_VALUE   "\x1b[40m\x1b[37;1m"     /* bright white */
+#define C_DIM     "\x1b[40m\x1b[37m"       /* grey */
+#define C_GOOD    "\x1b[40m\x1b[32;1m"     /* bright green */
+#define C_WARN    "\x1b[40m\x1b[33;1m"     /* bright yellow */
+#define C_RESET   "\x1b[40m\x1b[37m"
+
+static int scr_cols = 80, scr_rows = 24;
+#ifdef GCREMOTE_HOST
+static void unused_scr(void) { (void)scr_rows; }
+#endif
+
+/* Print one screen row: text is cut to fit so the console never scrolls. */
+static void scr_row(int row, const char *color, const char *fmt, ...)
+{
+	char text[256], out[300];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(text, sizeof(text), fmt, ap);
+	va_end(ap);
+	int max = scr_cols - 1;
+	if (max > (int)sizeof(text) - 1) max = sizeof(text) - 1;
+	text[max] = 0;
+	snprintf(out, sizeof(out), "\x1b[%d;0H%s%s\x1b[K" C_RESET, row, color, text);
+	fputs(out, stdout);
+}
+
+static void draw_screen(void)
+{
+#ifndef GCREMOTE_HOST
+	char buf[160];
+	int n = 0;
+
+	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 21, "");
+
+	if (server_ready) scr_row(2, C_LABEL, " Address   " C_VALUE "%s" C_DIM "   name " C_VALUE "%s", localip, host_name);
+	else scr_row(2, C_LABEL, " Status    " C_WARN "%s", status_text);
+
+	buf[0] = 0;
+	for (int i = 0; i < NDEV; i++) {
+		int len = strlen(buf);
+		snprintf(buf + len, sizeof(buf) - len, "%s%s %s   ",
+		         devices[i].mounted ? C_GOOD : C_DIM, devices[i].name, devices[i].mounted ? "ok" : "-");
+	}
+	scr_row(3, C_LABEL, " Cards     %s", buf);
+
+	int nsh = 0;
+	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
+	for (int i = 0; i < MAX_SHELLS; i++) nsh += shells[i].active;
+	if (server_ready) scr_row(4, C_LABEL, " Clients   " C_VALUE "FTP %d of %d, shell %d of %d" C_DIM "  (telnet port 23)", n, MAX_SESSIONS, nsh, MAX_SHELLS);
+	else scr_row(4, "", "");
+
+	scr_row(5, C_LABEL, " FTP       " C_VALUE "any name and password" C_DIM "   telnet: port 23");
+	if (ssh_ready && ssh_password[0]) scr_row(6, C_LABEL, " SSH       " C_VALUE "ssh gc@%s" C_DIM "  password " C_VALUE "%s", localip, ssh_password);
+	else if (ssh_ready) scr_row(6, C_LABEL, " SSH       " C_VALUE "ssh gc@%s" C_DIM "  no password (passwd sets one)", localip);
+	else scr_row(6, C_LABEL, " SSH       " C_DIM "%s", server_ready ? "off (see the log)" : "starting");
+	scr_row(7, C_LABEL, " SSH key   " C_DIM "%s", ssh_fingerprint);
+	scr_row(8, C_LABEL, " Exit      " C_VALUE "START");
+	scr_row(9, C_DIM, " Activity %.*s", scr_cols - 12 > 0 ? scr_cols - 12 : 0,
+	        "--------------------------------------------------------------------------------------------");
+
+	/* the log: as many of the newest lines as fit */
+	int first = PANEL_ROWS - 1, lines = scr_rows - first - 1;
+	if (lines < 1) return;
+	char *copy = malloc(LOG_SIZE + 1);
+	if (!copy) return;
+	LWP_MutexLock(log_lock);
+	u32 len = log_fill, start = (log_pos + LOG_SIZE - log_fill) % LOG_SIZE;
+	for (u32 i = 0; i < len; i++) copy[i] = logbuf[(start + i) % LOG_SIZE];
+	log_dirty = 0;
+	LWP_MutexUnlock(log_lock);
+	copy[len] = 0;
+	while (len && copy[len - 1] == '\n') copy[--len] = 0;
+
+	/* walk back from the end to where the newest `lines` lines start */
+	char *from = copy;
+	int seen = 0;
+	for (char *q = copy + len; q > copy; q--) {
+		if (q[-1] == '\n' && ++seen == lines) { from = q; break; }
+	}
+	for (int i = 0; i < lines; i++) {
+		char *nl = from && *from ? strchr(from, '\n') : NULL;
+		if (nl) *nl = 0;
+		if (from && *from) scr_row(first + i, C_RESET, " %s", from);
+		else scr_row(first + i, "", "");
+		from = nl ? nl + 1 : NULL;
+	}
+	free(copy);
+	fflush(stdout);
+#endif
+}
+
+/* Redraw a few times a second, or straight away when the log changed. */
+static void maybe_draw(void)
+{
+	static u32 last;
+	u32 now = diff_msec(boot_time, gettime());
+	if (log_dirty || now - last > 500) {
+		draw_screen();
+		last = now;
+	}
+}
+
+/* ======================================================================
+ * main
+ * ==================================================================== */
+
+static void init_video(void)
+{
+	VIDEO_Init();
+	PAD_Init();
+	rmode = VIDEO_GetPreferredMode(NULL);
+	void *fb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
+	VIDEO_Configure(rmode);
+	VIDEO_SetNextFramebuffer(fb);
+	VIDEO_SetBlack(FALSE);
+	VIDEO_Flush();
+	VIDEO_WaitVSync();
+	if (rmode->viTVMode & VI_NON_INTERLACE) VIDEO_WaitVSync();
+	/* Keep the console away from the edges TVs crop. console_init ignores x/y; CON_InitEx does not. */
+#ifndef GCREMOTE_HOST
+	VIDEO_ClearFrameBuffer(rmode, fb, COLOR_BLACK);
+	CON_InitEx(rmode, 32, 24, rmode->fbWidth - 64, rmode->xfbHeight - 48);
+#endif
+#ifndef GCREMOTE_HOST
+	CON_GetMetrics(&scr_cols, &scr_rows);
+	fputs("\x1b[2J", stdout);
+#endif
+}
+
+/* Stops card activity for good: waits for the operation in progress, then lets
+ * the FlippyDrive firmware and the SD library close and flush everything. */
+static void stop_cards(void)
+{
+	ST_LOCK();                                   /* never released */
+	if (devices[0].mounted) flippy_closefrom(1);
+	for (int i = 1; i < NDEV; i++)
+		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else fat_unmount_all(i); }
+}
+
+static void do_action(int act)
+{
+	if (act == ACT_RUN) say("Starting %s\n", run_name);
+	else say(act == ACT_REBOOT ? "Resetting the console\n" : "Leaving gcremote\n");
+
+	status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
+	server_ready = 0;
+	quitting = 1;                 /* sessions say goodbye and close their connections */
+	/* wait (up to 5 s) until every session has really closed, so clients notice at once */
+	for (int i = 0; i < 300; i++) {
+		int busy = 0;
+		for (int k = 0; k < MAX_SESSIONS; k++) busy += sessions[k].active;
+		for (int k = 0; k < MAX_SHELLS; k++) busy += shells[k].active;
+		for (int k = 0; k < MAX_SSH; k++) busy += sshs[k].active;
+		if (!busy && i >= 30) break;
+		VIDEO_WaitVSync();
+		maybe_draw();
+	}
+	stop_cards();
+	draw_screen();
+
+	if (act == ACT_RUN) {
+		/* argv[0] in gcremote's own naming ("flippy:/Apps/x.dol"), which main() understands */
+		char argv0[PATH_MAX_LEN + 8];
+		const char *slash = strchr(run_name + 1, '/');
+		snprintf(argv0, sizeof(argv0), "%.*s:%s", slash ? (int)(slash - run_name - 1) : 0, run_name + 1, slash ? slash : "/");
+		run_dol(run_image, run_len, argv0);              /* does not return when it works */
+	}
+	if (act == ACT_REBOOT) SYS_ResetSystem(SYS_HOTRESET, 0, 0);
+	exit(0);
+}
+
+static void wait_start_and_exit(void)
+{
+	for (;;) {
+		VIDEO_WaitVSync();
+		maybe_draw();
+		PAD_ScanPads();
+		if (PAD_ButtonsDown(0) & PAD_BUTTON_START) do_action(ACT_EXIT);
+	}
+}
+
+int main(int argc, char **argv)
+{
+	LWP_MutexInit(&log_lock, false);
+	LWP_MutexInit(&st_lock, true);
+	LWP_MutexInit(&sess_lock, false);
+	init_video();
+	boot_time = gettime();
+	if (argc > 0 && argv && argv[0]) {
+		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
+		/* Swiss: sda:/ sdb:/ sdc:/ (SD2SP2) fldrv:/; libogc: carda: cardb: sd:; gcremote: flippy: sda: sdb: sd2: */
+		const char *a0 = argv[0];
+		if (!strncmp(a0, "sda", 3) || !strncmp(a0, "carda", 5)) launch_dev = 1;
+		else if (!strncmp(a0, "sdb", 3) || !strncmp(a0, "cardb", 5)) launch_dev = 2;
+		else if (!strncmp(a0, "sdc", 3) || !strncmp(a0, "sd2", 3) || !strncmp(a0, "sd:", 3)) launch_dev = 3;
+		else if (!strncmp(a0, "fl", 2)) launch_dev = 0;
+	}
+	status_text = "Looking for SD cards";
+	draw_screen();
+	probe_devices();
+	say("Cards checked\n");
+
+	status_text = "Starting network adapter (DHCP)";
+	draw_screen();
+	char netmask[16] = {0}, gateway[16] = {0};
+	if (if_config(localip, netmask, gateway, TRUE) < 0) {
+		status_text = "Network setup failed. Is a network adapter connected?";
+		say("Network setup failed\n");
+		wait_start_and_exit();
+	}
+	say("Network up: %s, gateway %s\n", localip, gateway);
+	say("Started from: %s\n", launch_path);
+
+	for (int i = 0; i < MAX_SESSIONS; i++) {
+		session *s = &sessions[i];
+		s->id = i + 1;
+		s->pasv = -1;
+		s->buf = memalign(32, IO_SIZE);
+		s->fi = memalign(32, sizeof(flippyfileinfo));
+		s->fi2 = memalign(32, sizeof(flippyfileinfo));
+		LWP_SemInit(&s->wake, 0, 1);
+		start_thread(&s->thread, session_thread, s, 128 * 1024, "an FTP worker");
+	}
+	lwp_t th;
+	start_thread(&th, accept_thread, NULL, 32 * 1024, "the FTP listener");
+	shell_start();
+	ssh_start();
+	netextra_start(gateway);
+
+	for (;;) {
+		VIDEO_WaitVSync();
+		maybe_draw();
+		PAD_ScanPads();
+		if (PAD_ButtonsDown(0) & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
+		if (pending_action) do_action(pending_action);
+	}
+	return 0;
+}

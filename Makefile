@@ -1,0 +1,84 @@
+# gcremote for the GameCube: devkitPPC + libogc2 (https://github.com/extremscorner/libogc2)
+.SUFFIXES:
+ifeq ($(strip $(DEVKITPPC)),)
+$(error "Please set DEVKITPPC in your environment. export DEVKITPPC=<path to>devkitPPC")
+endif
+
+include $(DEVKITPRO)/libogc2/gamecube_rules
+
+TARGET   := gcremote
+BUILD    := build
+SOURCES  := source
+WOLFSSL  := lib/wolfssl
+WOLFSSH  := lib/wolfssh
+
+DEFS     := -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS
+CFLAGS    = -g -O2 -Wall -Wno-format-truncation -fno-strict-aliasing $(MACHDEP) $(INCLUDE) $(DEFS)
+LDFLAGS   = -g $(MACHDEP) -Wl,-Map,$(notdir $@).map
+LIBS     := -L$(TOPDIR)/$(BUILD) -lgcssh -ldb -lbba -lfat -logc -lm
+
+ifneq ($(BUILD),$(notdir $(CURDIR)))
+
+export TOPDIR  := $(CURDIR)
+export OUTPUT  := $(CURDIR)/$(TARGET)
+export VPATH   := $(CURDIR)/$(SOURCES)
+export DEPSDIR := $(CURDIR)/$(BUILD)
+export LD      := $(CC)
+export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c)))
+export INCLUDE := -I$(CURDIR)/$(SOURCES) -I$(CURDIR)/$(WOLFSSL) -I$(CURDIR)/$(WOLFSSH) -I$(CURDIR)/$(BUILD) -I$(LIBOGC_INC)
+export LIBPATHS := -L$(LIBOGC_LIB)
+
+# wolfCrypt + wolfSSH as one static library
+WOLF_SKIP := misc evp benchmark
+CRYPT_C   := $(filter-out $(addprefix $(WOLFSSL)/wolfcrypt/src/,$(addsuffix .c,$(WOLF_SKIP))) \
+               $(wildcard $(WOLFSSL)/wolfcrypt/src/async*.c) $(wildcard $(WOLFSSL)/wolfcrypt/src/*_asm.c) \
+               $(wildcard $(WOLFSSL)/wolfcrypt/src/*_test.c),$(wildcard $(WOLFSSL)/wolfcrypt/src/*.c))
+SSH_C     := $(addprefix $(WOLFSSH)/src/,internal.c ssh.c io.c log.c port.c keygen.c ossh.c)
+WOLF_O    := $(patsubst $(WOLFSSL)/wolfcrypt/src/%.c,$(BUILD)/wolf/crypt_%.o,$(CRYPT_C)) \
+             $(patsubst $(WOLFSSH)/src/%.c,$(BUILD)/wolf/ssh_%.o,$(SSH_C))
+WOLF_FLAGS = -O2 -g $(MACHDEP) -ffunction-sections -fdata-sections $(DEFS) -I$(SOURCES) -I$(WOLFSSL) -I$(WOLFSSH) -I$(LIBOGC_INC) -Wno-cpp
+
+.PHONY: all clean dist
+
+all: $(BUILD)/libgcssh.a
+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+
+$(BUILD)/wolf/crypt_%.o: $(WOLFSSL)/wolfcrypt/src/%.c $(SOURCES)/user_settings.h
+	@mkdir -p $(dir $@)
+	@echo $(notdir $<)
+	@$(CC) $(WOLF_FLAGS) -c $< -o $@
+
+$(BUILD)/wolf/ssh_%.o: $(WOLFSSH)/src/%.c $(SOURCES)/user_settings.h
+	@mkdir -p $(dir $@)
+	@echo $(notdir $<)
+	@$(CC) $(WOLF_FLAGS) -c $< -o $@
+
+$(BUILD)/libgcssh.a: $(WOLF_O)
+	@rm -f $@
+	@$(AR) rcs $@ $^
+
+VERSION := $(shell sed -n 's/^\#define BUILD *"\(.*\)"/\1/p' $(SOURCES)/main.c)
+
+# release zip: apps/gcremote/default.dol + opening.bnr
+dist: all
+	@rm -rf $(BUILD)/dist && mkdir -p $(BUILD)/dist/apps/$(TARGET)
+	@cp $(TARGET).dol $(BUILD)/dist/apps/$(TARGET)/default.dol
+	@cp package/opening.bnr $(BUILD)/dist/apps/$(TARGET)/
+	@rm -f $(TARGET)-$(VERSION).zip
+	@cd $(BUILD)/dist && zip -qr ../../$(TARGET)-$(VERSION).zip apps
+	@echo $(TARGET)-$(VERSION).zip
+
+clean:
+	@echo clean ...
+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).dol
+
+else
+
+DEPENDS := $(OFILES:.o=.d)
+
+$(OUTPUT).dol: $(OUTPUT).elf
+$(OUTPUT).elf: $(OFILES) $(TOPDIR)/$(BUILD)/libgcssh.a
+
+-include $(DEPENDS)
+
+endif

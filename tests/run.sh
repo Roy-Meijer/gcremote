@@ -1,0 +1,41 @@
+#!/bin/bash
+# Build the Linux version of gcremote (fake cards, fake network) and run the protocol tests against it.
+# usage: run.sh <parent dir for a fresh temp run dir>
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+PARENT=${1:?parent dir for the run dir}
+PORT=${FTP_PORT:-2121}
+[ -f "$HERE/libgcssh_host.a" ] || "$HERE/build_ssh_host.sh" || exit 2
+rm -f "$HERE/gcremote_host"
+SAN=${SAN:-address,undefined}        # SAN=thread for the data-race run
+gcc -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-format-truncation \
+    -fsanitize=$SAN -fno-omit-frame-pointer -DHOST_CTRL_PORT=$PORT -DIDLE_KICK_MS=1500 \
+    -I "$HERE/shim" -I "$HERE/../source" "$HERE/../source/main.c" "$HERE/../source/dolcheck.c" "$HERE/../source/format.c" \
+    "$HERE/../source/ssh_port.c" -DGCREMOTE_HOST_BUILD -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS \
+    -I"$HERE/../lib/wolfssl" -I"$HERE/../lib/wolfssh" \
+    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_sidestep.c" "$HERE/libgcssh_host.a" -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
+RUN=$(mktemp -d "$PARENT/ftprun.XXXXXX") || exit 2
+mkdir "$RUN/flippyroot" "$RUN/sda:" "$RUN/sd2:"
+python3 -c "import calendar; print(calendar.timegm((2026, 7, 1, 12, 0, 0)))" > "$RUN/ntp_time"
+python3 "$HERE/fake_ntp.py" $((PORT + 2)) "$RUN/ntp_time" & NTP=$!
+( cd "$RUN" && TZ=UTC GCREMOTE_TEST_NTP=$((PORT + 2)) exec "$HERE/gcremote_host" > "$RUN/server.log" 2>&1 ) &
+SRV=$!
+for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null && break; sleep 0.1; done
+FTP_PORT=$PORT python3 "$HERE/test_ftp.py" "$RUN"
+RC=$?
+FTP_PORT=$PORT python3 "$HERE/test_shell.py" "$RUN" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_ssh.py" "$RUN" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_screen.py" "$RUN" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_sftp.py" "$RUN" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_memcard.py" "$RUN" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_net.py" "$RUN" || RC=1
+kill $NTP 2>/dev/null
+kill -TERM $SRV 2>/dev/null
+for i in $(seq 50); do kill -0 $SRV 2>/dev/null || break; sleep 0.1; done
+kill -KILL $SRV 2>/dev/null && echo "SERVER DID NOT EXIT ON START BUTTON"
+echo "--- server log: problems"
+grep -n -E "MISUSE|ERROR|runtime error|Sanitizer|SUMMARY|leak|WARNING: Thread|data race|SHIM sockets" "$RUN/server.log" | head -40
+echo "--- server log: last lines"
+tail -n 6 "$RUN/server.log"
+echo "run dir: $RUN"
+exit $RC

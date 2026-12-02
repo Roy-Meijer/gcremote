@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""SSH tests with the real OpenSSH client against the host build. usage: test_ssh.py <run dir>"""
+import hashlib, os, shutil, subprocess, sys, time
+
+RUN = sys.argv[1]
+PORT = str(int(os.environ.get("FTP_PORT", "2121")) + 1)
+KH = os.path.join(RUN, "known_hosts")
+OPTS = ["-p", PORT, "-o", "UserKnownHostsFile=" + KH, "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "PubkeyAuthentication=no", "-o", "ConnectTimeout=15"]
+NOPW = ["-o", "BatchMode=yes"]                     # fails instead of asking, if a password were needed
+PWOPTS = ["-o", "PreferredAuthentications=password"]
+passes, fails = 0, []
+
+
+def check(n, c, d=""):
+    global passes
+    if c:
+        passes += 1
+    else:
+        fails.append(n)
+        print("FAIL", n, repr(d)[:500])
+
+
+def sshcmd(cmd, pw=None, timeout=60):
+    argv = (["sshpass", "-p", pw, "ssh"] + OPTS + PWOPTS) if pw is not None else (["ssh"] + OPTS + NOPW)
+    p = subprocess.run(argv + ["gc@127.0.0.1", cmd], capture_output=True, timeout=timeout)
+    return p.returncode, p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace")
+
+
+def interactive(keys, pw=None, waits=None):
+    argv = (["sshpass", "-p", pw, "ssh", "-tt"] + OPTS + PWOPTS) if pw is not None else (["ssh", "-tt"] + OPTS + NOPW)
+    p = subprocess.Popen(argv + ["gc@127.0.0.1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    time.sleep(3)
+    for k in keys:
+        p.stdin.write(k.encode())
+        p.stdin.flush()
+        time.sleep(0.8)
+    try:
+        out, _ = p.communicate(timeout=20)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        out, _ = p.communicate()
+    return p.returncode, out.decode(errors="replace")
+
+
+# no password set: logs in without one
+check("no password file at start", not os.path.exists(os.path.join(RUN, "flippyroot/.gcremote/ssh_password")))
+rc, out, err = sshcmd("pwd")
+check("login without password or key", rc == 0 and out.strip() == "/", (rc, out, err))
+rc, out, err = sshcmd("pwd", pw="anything")
+check("any password is fine while none is set", rc == 0, (rc, err))
+# set one with passwd
+rc, out = interactive(["passwd\r", "secret1\r", "secret1\r", "exit\r"])
+check("passwd sets a password", "password set" in out, out[-300:])
+check("password saved on the card", open(os.path.join(RUN, "flippyroot/.gcremote/ssh_password")).read() == "secret1")
+rc, out, err = sshcmd("pwd")
+check("now a login without password is refused", rc != 0, (rc, out, err))
+rc, out, err = sshcmd("pwd", pw="secret1")
+check("login with the new password", rc == 0 and out.strip() == "/", (rc, err))
+PW = "secret1"
+
+
+def disk(rel):
+    return os.path.join(RUN, "flippyroot", rel)
+
+
+rc, out, err = sshcmd("ls /", pw=PW)
+check("exec ls", rc == 0 and "flippy/" in out, (rc, out, err))
+check("exec output has plain newlines", "\r" not in out, out)
+rc, out, err = sshcmd("mkdir -p /flippy/sshdir/sub", pw=PW)
+check("exec mkdir", rc == 0 and os.path.isdir(disk("sshdir/sub")), (rc, err))
+open(disk("sshdir/f.txt"), "w").write("from host\n")
+rc, out, err = sshcmd("cat /flippy/sshdir/f.txt", pw=PW)
+check("exec cat", out == "from host\n", out)
+rc, out, err = sshcmd("ls /flippy/sshdir", pw="wrong")
+check("wrong password refused", rc != 0 and "Permission denied" in err, (rc, err))
+big = os.urandom(200000)
+open(disk("sshdir/big.bin"), "wb").write(big)
+rc, out, err = sshcmd("hexdump -n 300000 /flippy/sshdir/big.bin", pw=PW, timeout=180)
+check("large output over ssh (window handling)", rc == 0 and len(out.splitlines()) == 12500, (len(out.splitlines()), err[-200:]))
+rc, out, err = sshcmd("man ls", pw=PW)
+check("man without a terminal just prints", rc == 0 and out.startswith("LS(1)") and "\nSYNOPSIS\n" in out and "\x1b" not in out, out[:300])
+rc, out, err = sshcmd("md5sum /flippy/sshdir/big.bin", pw=PW)
+check("exec md5sum", hashlib.md5(big).hexdigest() in out, out)
+
+# interactive: shell + vi through a pty
+p = subprocess.Popen(["sshpass", "-p", PW, "ssh", "-tt"] + OPTS + PWOPTS + ["gc@127.0.0.1"], stdin=subprocess.PIPE,
+                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def send(s, wait=0.6):
+    p.stdin.write(s.encode())
+    p.stdin.flush()
+    time.sleep(wait)
+
+
+time.sleep(3)
+send("cd /flippy/sshdir\r")
+send("vi note.txt\r", 1.2)
+send("iwritten over ssh", 0.5)
+send("\x1b", 0.5)
+send("yyp", 0.5)
+send(":wq\r", 1.0)
+send("cat note.txt\r", 0.8)
+send("exit\r", 1.5)
+try:
+    out, _ = p.communicate(timeout=20)
+except subprocess.TimeoutExpired:
+    p.kill()
+    out, _ = p.communicate()
+text = out.decode(errors="replace")
+saved = open(disk("sshdir/note.txt")).read() if os.path.exists(disk("sshdir/note.txt")) else None
+check("interactive vi saved", saved == "written over ssh\nwritten over ssh\n", (saved, text[-400:]))
+check("interactive shell prompt", "/flippy/sshdir" in text and "$" in text, text[-400:])
+check("interactive exit ends the session", p.returncode == 0, p.returncode)
+
+# two at once; a third is turned away; afterwards it works again
+procs = [subprocess.Popen(["sshpass", "-p", PW, "ssh", "-tt"] + OPTS + PWOPTS + ["gc@127.0.0.1"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(2)]
+time.sleep(5)
+rc, out, err = sshcmd("pwd", pw=PW, timeout=30)
+check("third ssh refused while two are open", rc != 0, (rc, out, err))
+for q in procs:
+    q.stdin.write(b"exit\r")
+    q.stdin.flush()
+for q in procs:
+    try:
+        q.communicate(timeout=15)
+    except subprocess.TimeoutExpired:
+        q.kill()
+time.sleep(1)
+rc, out, err = sshcmd("pwd", pw=PW)
+check("ssh works again after they close", rc == 0 and out.strip() == "/", (rc, out, err))
+# an idle interactive session must stay open (it used to drop on control messages)
+idle = subprocess.Popen(["sshpass", "-p", PW, "ssh", "-tt", "-o", "ServerAliveInterval=2"] + OPTS + PWOPTS + ["gc@127.0.0.1"],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+time.sleep(12)
+check("idle session with keepalives stays open for 12 s", idle.poll() is None)
+idle.stdin.write(b"pwd\rexit\r"); idle.stdin.flush()
+try:
+    out, _ = idle.communicate(timeout=15)
+except subprocess.TimeoutExpired:
+    idle.kill(); out, _ = idle.communicate()
+check("idle session still answers", b"/\r\n" in out or b"\n/" in out, out[-200:])
+# remove the password again: open
+rc, out = interactive(["passwd\r", "\r", "\r", "exit\r"], pw=PW)
+check("passwd with empty entry removes it", "password removed" in out, out[-300:])
+check("password file gone", not os.path.exists(os.path.join(RUN, "flippyroot/.gcremote/ssh_password")))
+rc, out, err = sshcmd("pwd")
+check("open again without password", rc == 0, (rc, err))
+
+shutil.rmtree(disk("sshdir"), ignore_errors=True)
+print("\nssh: %d passed, %d failed" % (passes, len(fails)))
+for n in fails:
+    print("  FAILED:", n)
+sys.exit(1 if fails else 0)
