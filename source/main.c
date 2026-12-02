@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02ao"
+#define BUILD         "2026-12-02ap"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -1817,9 +1817,11 @@ static void scr_row(int row, const char *color, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(text, sizeof(text), fmt, ap);
 	va_end(ap);
-	int max = scr_cols - 1;
-	if (max > (int)sizeof(text) - 1) max = sizeof(text) - 1;
-	text[max] = 0;
+	int seen = 0;                                /* cut at the screen width, colour codes not counted */
+	for (char *p = text; *p; p++) {
+		if (*p == 0x1b) { while (p[1] && !isalpha((u8)p[1])) p++; if (p[1]) p++; continue; }
+		if (++seen > scr_cols - 1) { *p = 0; break; }
+	}
 	snprintf(out, sizeof(out), "\x1b[%d;0H%s%s\x1b[K" C_RESET, row, color, text);
 	fputs(out, stdout);
 }
@@ -1897,7 +1899,7 @@ static void draw_screen(void)
 	char buf[160];
 	int n = 0;
 
-	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 21, "Y: settings  START: exit ");
+	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 1 - (int)strlen(" gcremote " BUILD), "Y: settings  START: exit ");
 
 	if (server_ready) scr_row(2, C_LABEL, " Address   " C_VALUE "%s" C_DIM " (%s)   name " C_VALUE "%s", localip, cfg.dhcp ? "DHCP" : "fixed", host_name);
 	else scr_row(2, C_LABEL, " Status    " C_WARN "%s", status_text);

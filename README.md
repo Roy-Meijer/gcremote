@@ -118,11 +118,11 @@ These work in the emulated test setup but have not run on a console yet:
 - The settings menu on the TV, a fixed IP address, services switched off
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
-- `wget`, `unzip`, `git` and `update` on the console (tested against local servers and real sites from the Linux build)
+- `unzip`, `git` and `update` on the console (`wget` over https works)
 - Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
 - The GBA link cable (`/gba`, tested with an emulated GBA)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
-- Card reads and writes overlapping the network (faster transfers), and the real TV picture in `screenshot`
+- Card reads and writes overlapping the network (faster transfers)
 
 ## License
 
