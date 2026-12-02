@@ -22,8 +22,11 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/mcb`    | memory card in slot B                    |
   | `/gcl`    | GC Loader SD card                        |
   | `/mmca` `/mmcb` `/mmc2` | MMCE memory card emulators (SD card inside) |
+  | `/dvd`    | the disc in the original drive, as `<title> [<ID>].iso` (read only) |
 
 - Copy and move between cards, rename, delete, resume interrupted transfers
+- **Rip discs:** download `/dvd/<title> [<ID>].iso`, or copy it to an SD card on the console (`cp /dvd/*.iso /sdb/`).
+  With a FlippyDrive the drive is reached through its bypass mode, so it cannot be read while a file on the FlippyDrive card is open.
 - **Memory cards:** every save is a `.gci` file (the format Dolphin, Swiss and GCMM use).
   Download to back up, upload to restore. `.gcs` (GameShark) and `.sav` (MaxDrive / Action Replay)
   are converted on upload. Uploading a save that is already on the card replaces it.
@@ -97,7 +100,7 @@ working copy once the new build answers.
 
 These work in the emulated test setup but have not run on a console yet:
 
-- GC Loader, MMCE memory card emulators, SD2SP2
+- GC Loader, MMCE memory card emulators, SD2SP2, the disc drive (`/dvd`)
 - Writing to a real memory card (import, replace, delete, `card.raw` upload); reading and `card.raw` download are tested
 - The settings menu on the TV, a fixed IP address, services switched off
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)

@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02af"
+#define BUILD         "2026-12-02ag"
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
@@ -110,7 +110,7 @@ static void say(const char *fmt, ...)
  * Storage devices
  * ==================================================================== */
 
-enum { DEV_FLIPPY, DEV_FAT, DEV_MEMCARD };
+enum { DEV_FLIPPY, DEV_FAT, DEV_MEMCARD, DEV_DVD };
 
 typedef struct {
 	const char *name;      /* folder name in FTP root */
@@ -137,6 +137,7 @@ static device devices[] = {
 	{ "mmca",   "MMCE in Slot A",   DEV_FAT,    get_io_mmca,  0 },
 	{ "mmcb",   "MMCE in Slot B",   DEV_FAT,    get_io_mmcb,  0 },
 	{ "mmc2",   "MMCE (port 2)",    DEV_FAT,    get_io_mmc2,  0 },
+	{ "dvd",    "Disc drive",       DEV_DVD,    NULL,         0 },
 };
 #define NDEV ((int)(sizeof(devices) / sizeof(devices[0])))
 
@@ -162,6 +163,7 @@ static const char *probe_block(int i)
 /* memory cards (memcard_impl.h, included after the listing code) */
 #define DIFF_SEC_1970_2000_MC 946684800u
 static int mc_try_mount(int dev);
+static int dvd_hw_present(void);
 static void mc_unmount(int dev);
 
 /* One lock for all card access. The x_ functions expect it to be held;
@@ -274,6 +276,7 @@ static void probe_devices(void)
 
 	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_FAT) devices[i].mounted = !probe_block(i) && fat_try_mount(i);
 	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_MEMCARD) devices[i].mounted = mc_try_mount(i);
+	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_DVD) devices[i].mounted = !devices[6].mounted && dvd_hw_present();
 	last_rescan = gettime();
 }
 
@@ -284,6 +287,7 @@ static void x_rescan(int force)
 	if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
 	last_rescan = now;
 	for (int i = 1; i < NDEV; i++) {
+		if (devices[i].kind == DEV_DVD) continue;              /* the drive stays; the disc is read on listing */
 		if (devices[i].kind == DEV_MEMCARD) {
 			int present = !probe_block(i) && CARD_Probe(i == 4 ? 0 : 1) > 0;
 			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; say("%s: removed\n", devices[i].label); }
@@ -347,6 +351,13 @@ static int mc_open_write(int dev, const char *name, vfile *vf);
 static int mc_close_write(int dev, vfile *vf);
 static int mc_delete(int dev, const char *name);
 
+/* the disc drive (dvd_impl.h, included after the listing code) */
+#define DVD_GC_SIZE   1459978240ULL          /* a full GameCube disc image */
+static u64 dvd_size = DVD_GC_SIZE;
+static int flippy_open_files;                /* FlippyDrive files open through the x_ layer */
+static int dvd_is_image(const char *name);
+static int dvd_read(void *buf, u32 len, u64 off);
+
 static int x_isdir(const char *path)
 {
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
@@ -360,7 +371,7 @@ static int x_isdir(const char *path)
 		return 1;
 	}
 	if (!strcmp(rest, "/")) return 1;        /* a mounted card's root; FatFs cannot stat it */
-	if (devices[dev].kind == DEV_MEMCARD) return 0;   /* memory cards have no folders */
+	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD) return 0;   /* no folders inside */
 	fat_path(dev, rest, fp, sizeof(fp));
 	struct stat st;
 	return stat(fp, &st) == 0 && S_ISDIR(st.st_mode);
@@ -379,6 +390,7 @@ static s64 x_filesize(const char *path)
 		return size;
 	}
 	if (devices[dev].kind == DEV_MEMCARD) return strchr(rest + 1, '/') ? -1 : mc_filesize(dev, rest + 1);
+	if (devices[dev].kind == DEV_DVD) return !strchr(rest + 1, '/') && dvd_is_image(rest + 1) ? (s64)dvd_size : -1;
 	fat_path(dev, rest, fp, sizeof(fp));
 	struct stat st;
 	return stat(fp, &st) == 0 ? (s64)st.st_size : -1;
@@ -412,11 +424,18 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 		}
 		return write ? mc_open_write(dev, rest + 1, vf) : mc_open_read(dev, rest + 1, vf);
 	}
+	if (devices[dev].kind == DEV_DVD) {
+		if (write) return FLIPPY_RESULT_WRITE_PROTECTED;
+		if (strchr(rest + 1, '/') || !dvd_is_image(rest + 1)) return FLIPPY_RESULT_NO_FILE;
+		vf->size = dvd_size;
+		return 0;
+	}
 	if (devices[dev].kind == DEV_FLIPPY) {
 		if (write && offset == 0) flippy_unlink(rest);   /* no truncate in the API */
 		int r = flippy_open(fi, rest, write ? (FLIPPY_FLAG_DEFAULT | FLIPPY_FLAG_WRITE) : FLIPPY_FLAG_DEFAULT);
 		if (r != FLIPPY_RESULT_OK) return r;
 		vf->size = fi->file.size;
+		flippy_open_files++;
 		return 0;
 	}
 	fat_path(dev, rest, fp, sizeof(fp));
@@ -435,6 +454,7 @@ static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 		memcpy(buf, vf->mem + off, len);
 		return 0;
 	}
+	if (devices[vf->dev].kind == DEV_DVD) return dvd_read(buf, len, off) ? -1 : 0;
 	if (devices[vf->dev].kind == DEV_FLIPPY)
 		return flippy_pread(vf->fi, buf, len, off) == FLIPPY_RESULT_OK ? 0 : -1;
 	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) return -1;
@@ -456,6 +476,7 @@ static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 		if (off + len > vf->size) vf->size = off + len;
 		return 0;
 	}
+	if (devices[vf->dev].kind == DEV_DVD) return -1;
 	if (devices[vf->dev].kind == DEV_FLIPPY)
 		return flippy_pwrite(vf->fi, buf, len, off) == FLIPPY_RESULT_OK ? 0 : -1;
 	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) return -1;
@@ -477,8 +498,11 @@ static int x_close(vfile *vf)
 		vf->mem = NULL;
 		return r;                                /* >0: the save was refused, with a reason code */
 	}
-	if (devices[vf->dev].kind == DEV_FLIPPY)
+	if (devices[vf->dev].kind == DEV_DVD) return 0;
+	if (devices[vf->dev].kind == DEV_FLIPPY) {
+		flippy_open_files--;
 		return flippy_close(vf->fi) == FLIPPY_RESULT_OK ? 0 : -1;
+	}
 	return close(vf->fd);
 }
 
@@ -487,7 +511,7 @@ static int x_mkdir(const char *path)
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
 	int dev = split_path(path, rest);
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
-	if (devices[dev].kind == DEV_MEMCARD) return FLIPPY_RESULT_DENIED;   /* no folders on a memory card */
+	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD) return FLIPPY_RESULT_DENIED;
 	if (devices[dev].kind == DEV_FLIPPY) return flippy_mkdir(rest);
 	fat_path(dev, rest, fp, sizeof(fp));
 	return mkdir(fp, 0777) == 0 ? 0 : 100 + errno;
@@ -499,6 +523,7 @@ static int x_delete(const char *path)
 	int dev = split_path(path, rest);
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
 	if (devices[dev].kind == DEV_MEMCARD) return mc_delete(dev, rest + 1);
+	if (devices[dev].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
 	if (devices[dev].kind == DEV_FLIPPY) return flippy_unlink(rest);
 	fat_path(dev, rest, fp, sizeof(fp));
 	if (unlink(fp) == 0) return 0;
@@ -550,6 +575,7 @@ static void dirlist_drop_hidden(dirlist *dl)
 
 /* 0 = ok, <0 = out of memory, >0 = card error code */
 static int mc_listdir(int dev, dirlist *dl);
+static int dvd_listdir(dirlist *dl);
 
 static int x_listdir(const char *path, dirlist *dl)
 {
@@ -564,6 +590,7 @@ static int x_listdir(const char *path, dirlist *dl)
 	}
 	if (dev < 0) return FLIPPY_RESULT_NO_PATH;
 	if (devices[dev].kind == DEV_MEMCARD) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : mc_listdir(dev, dl);
+	if (devices[dev].kind == DEV_DVD) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : dvd_listdir(dl);
 
 	if (devices[dev].kind == DEV_FLIPPY) {
 		int r = flippy_opendir(&g_dir, rest);
@@ -624,6 +651,7 @@ static int v_write(vfile *vf, const void *buf, u32 len, u32 off) { ST_LOCK(); in
 static int v_close(vfile *vf) { ST_LOCK(); int r = x_close(vf); ST_UNLOCK(); return r; }
 
 #include "memcard_impl.h"
+#include "dvd_impl.h"
 #include "config_impl.h"
 
 /* ======================================================================
@@ -764,8 +792,27 @@ static int aio_finish(aio_req *r)
 static int copy_file(session *s, const char *from, const char *to)
 {
 	vfile in, out;
+	char fr[PATH_MAX_LEN], tr[PATH_MAX_LEN];
+	int fdev = split_path(from, fr), todev = split_path(to, tr);
 	int r = v_open(from, &in, s->fi, 0, 0);
 	if (r) return r;
+	if (fdev >= 0 && todev >= 0 && devices[fdev].kind == DEV_DVD && devices[todev].kind == DEV_FLIPPY) {
+		/* the drive is only reachable while no FlippyDrive file is open: write in 1 MB steps */
+		u8 *big = memalign(32, 1 << 20);
+		if (!big) { v_close(&in); return FLIPPY_RESULT_NOT_ENOUGH_CORE; }
+		for (u64 off = 0; !r && off < in.size; off += 1 << 20) {
+			u32 n = in.size - off > (1 << 20) ? 1 << 20 : (u32)(in.size - off);
+			if (v_read(&in, big, n, (u32)off)) { r = FLIPPY_RESULT_DISK_ERR; break; }
+			r = v_open(to, &out, s->fi2, 1, (u32)off);
+			if (r) break;
+			if (v_write(&out, big, n, (u32)off)) r = FLIPPY_RESULT_DISK_ERR;
+			if (v_close(&out) && !r) r = FLIPPY_RESULT_DISK_ERR;
+		}
+		free(big);
+		v_close(&in);
+		if (r) v_delete(to);
+		return r;
+	}
 	r = v_open(to, &out, s->fi2, 1, 0);
 	if (r) { v_close(&in); return r; }
 	u64 off = 0;
@@ -839,6 +886,7 @@ static int do_rename(session *s, const char *from, const char *to)
 
 	int r;
 	if (devices[d1].kind == DEV_MEMCARD) return FLIPPY_RESULT_DENIED;   /* saves keep their own names */
+	if (devices[d1].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
 	ST_LOCK();
 	if (devices[d1].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
 	else {
@@ -1306,6 +1354,7 @@ static void site_cards(session *s)
 #ifndef GCREMOTE_HOST
 	static u8 sec[512] ATTRIBUTE_ALIGN(32);
 	for (int i = 1; i < NDEV; i++) {
+		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].name, devices[i].label, devices[i].mounted ? "drive found" : "not found"); continue; }
 		if (devices[i].kind == DEV_MEMCARD) {
 			reply(s, " %s (%s): %s", devices[i].name, devices[i].label, devices[i].mounted ? "MOUNTED" :
 			      probe_block(i) ? probe_block(i) : "not found");
@@ -1917,7 +1966,7 @@ static void stop_cards(void)
 	ST_LOCK();                                   /* never released */
 	if (devices[0].mounted) flippy_closefrom(1);
 	for (int i = 1; i < NDEV; i++)
-		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else fat_unmount_all(i); }
+		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else if (devices[i].kind == DEV_FAT) fat_unmount_all(i); }
 }
 
 static void do_action(int act)

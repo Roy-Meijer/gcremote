@@ -136,7 +136,7 @@ static void conf_adopt(void)
 	snprintf(mine, sizeof(mine), "/%s/%s", conf_card, conf_dir);
 	ST_LOCK();
 	for (int i = 0; i < NDEV && !x_isdir(mine); i++) {
-		if (!devices[i].mounted || devices[i].kind == DEV_MEMCARD || !strcmp(devices[i].name, conf_card)) continue;
+		if (!devices[i].mounted || devices[i].kind > DEV_FAT || !strcmp(devices[i].name, conf_card)) continue;
 		for (int k = 0; k < 2; k++) {
 			snprintf(src, sizeof(src), "/%s/%s", devices[i].name, k ? "gcremote" : ".gcremote");
 			dirlist dl = { 0 };
