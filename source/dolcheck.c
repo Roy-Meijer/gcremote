@@ -1,10 +1,10 @@
 /* dol_check - decide whether a file is a DOL the loader can start. */
 #include <stddef.h>
-#include "sidestep.h"
+#include "dolrun.h"
 
 #define DOLHDRLENGTH 256
 #define NSEC         18          /* 7 text + 11 data sections */
-#define ARAMSTART    0x8000
+#define ARAMSTART    0x10000
 
 static unsigned int be32(const unsigned char *p)
 {

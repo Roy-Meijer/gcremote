@@ -15,7 +15,7 @@ gcc -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -
     -I "$HERE/shim" -I "$HERE/../source" "$HERE/../source/main.c" "$HERE/../source/dolcheck.c" "$HERE/../source/format.c" \
     "$HERE/../source/ssh_port.c" -DGCREMOTE_HOST_BUILD -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS \
     -I"$HERE/../lib/wolfssl" -I"$HERE/../lib/wolfssh" -I"$HERE/../lib/libsmb2/include" \
-    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_sidestep.c" "$HERE/libgcssh_host.a" "$HERE/libsmb2_host.a" -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
+    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_dolrun.c" "$HERE/libgcssh_host.a" "$HERE/libsmb2_host.a" -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
 RUN=$(mktemp -d "$PARENT/ftprun.XXXXXX") || exit 2
 mkdir "$RUN/flippyroot" "$RUN/sda:" "$RUN/sd2:"
 python3 -c "import calendar; print(calendar.timegm((2026, 7, 1, 12, 0, 0)))" > "$RUN/ntp_time"

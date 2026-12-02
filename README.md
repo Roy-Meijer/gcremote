@@ -96,12 +96,13 @@ These work in the emulated test setup but have not run on a console yet:
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 - `gcplay.py` on Windows (tested on Linux with Dolphin 2503 and mGBA 0.10.5)
+- The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
-Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file API, SideStep DOL loader, GPL-2.0-or-later),
+Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file API, GPL-2.0-or-later),
 [wolfSSL](https://github.com/wolfSSL/wolfssl) and [wolfSSH](https://github.com/wolfSSL/wolfssh) (GPL-3.0),
 [libsmb2](https://github.com/sahlberg/libsmb2) (LGPL-2.1).
 Game Boy Player register layout from [Dolphin](https://github.com/dolphin-emu/dolphin).
