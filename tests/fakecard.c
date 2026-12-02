@@ -1,6 +1,6 @@
 /* Host-test memory card: a card is in slot A while the file "mca.present" exists in the
- * current directory (B: "mcb.present"). 251 blocks of 8 KB, 127 directory entries, like a
- * real Memory Card 251. Contents live in memory only. Strict: reads/writes must be whole
+ * current directory (B: "mcb.present"). 16 Mbit: 256 blocks of 8 KB of which 251 hold saves,
+ * 127 directory entries, like a real Memory Card 251. Contents live in memory only. Strict: reads/writes must be whole
  * 512-byte sectors and inside the file, as on the console. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +8,7 @@
 #include <unistd.h>
 #include "ogc/card.h"
 
-#define BLOCKS 251
+#define BLOCKS 256
 #define ENTRIES 127
 typedef struct { int used; card_dir d; card_stat st; u8 attr; u8 *data; } fentry_t;
 static struct { int mounted; fentry_t f[ENTRIES]; } card[2];

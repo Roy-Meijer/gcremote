@@ -23,11 +23,13 @@ def check(name, cond, detail=""):
 
 
 class Server:
-    def __init__(self, argv0=None, run=None):
+    def __init__(self, argv0=None, run=None, cards=("flippyroot", "sda:")):
         self.run = run or tempfile.mkdtemp(prefix="life.", dir=PARENT)
-        os.makedirs(os.path.join(self.run, "flippyroot", "Apps"), exist_ok=True)
-        os.makedirs(os.path.join(self.run, "sda:"), exist_ok=True)
-        shutil.copy(DOL, os.path.join(self.run, "flippyroot", "Apps", "good.dol"))
+        for c in cards:
+            os.makedirs(os.path.join(self.run, c), exist_ok=True)
+        if "flippyroot" in cards:
+            os.makedirs(os.path.join(self.run, "flippyroot", "Apps"), exist_ok=True)
+            shutil.copy(DOL, os.path.join(self.run, "flippyroot", "Apps", "good.dol"))
         self.log = open(os.path.join(self.run, "server.log"), "wb")
         self.p = subprocess.Popen([argv0 or BIN], executable=BIN, cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(100):
@@ -61,6 +63,13 @@ def connect():
     f.connect(HOST, PORT, timeout=20)
     f.login("a", "b")
     return f
+
+
+def ftp_error(fn):
+    try:
+        return fn()
+    except ftplib.all_errors as e:
+        return e
 
 
 def gone(f):
@@ -206,6 +215,36 @@ skey = os.path.join(s.run, "sda:", ".gcremote", "ssh_host_ed25519_key.der")
 check("settings: started from SD card A, settings copied there with the same key",
       os.path.exists(skey) and open(skey, "rb").read() == open(fkey, "rb").read(), info)
 s2.clean("settings on the start card")
+
+# --- GC Loader and MMCE ---------------------------------------------------------------
+def root(f):
+    return set(f.nlst("/"))
+
+s = Server(cards=("flippyroot", "gcl:", "sda:", "mmca:", "mmcb:", "mmc2:"))
+open(os.path.join(s.run, "mcb.present"), "w").close()
+a = connect()
+r = root(a)
+check("devices: GC Loader is not probed while a FlippyDrive is there", "gcl" not in r and "flippy" in r, r)
+check("devices: SD Gecko wins over MMCE in the same slot", "sda" in r and "mmca" not in r, r)
+check("devices: MMCE found, and the memory card in its slot is not probed", "mmcb" in r and "mcb" not in r, r)
+check("devices: MMCE in port 2", "mmc2" in r, r)
+a.storbinary("STOR /mmcb/x.bin", io.BytesIO(b"mmce"))
+check("devices: MMCE card is writable", open(os.path.join(s.run, "mmcb:", "x.bin"), "rb").read() == b"mmce")
+cards = a.sendcmd("SITE CARDS")
+a.sendcmd("SITE EXIT"); s.wait()
+s.clean("devices with Flippy")
+
+s = Server("gcldr:/apps/gcremote/default.dol", cards=("gcl:",))
+a = connect()
+r = root(a)
+check("devices: GC Loader found when there is no FlippyDrive", r == {"gcl"}, r)
+a.storbinary("STOR /gcl/y.bin", io.BytesIO(b"loader"))
+check("devices: GC Loader card is writable", open(os.path.join(s.run, "gcl:", "y.bin"), "rb").read() == b"loader")
+check("devices: started from the GC Loader, format refused", a.sendcmd("SITE INFO").find("gcldr:") > 0 and
+      "started from" in str(ftp_error(lambda: a.sendcmd("SITE FORMAT gcl gcl"))))
+a.sendcmd("SITE EXIT"); s.wait()
+check("devices: settings on the GC Loader card", os.path.exists(os.path.join(s.run, "gcl:", ".gcremote", "ssh_host_ed25519_key.der")))
+s.clean("GC Loader")
 
 print("\n%d passed, %d failed" % (passes, len(fails)))
 for n in fails:

@@ -1,5 +1,6 @@
 /*
  * memcard_impl.h - memory cards as folders /mca and /mcb, saves shown as .gci (included into main.c).
+ * card.raw is the whole card as a Dolphin raw image; uploading any .raw imports its saves.
  * Saves are backed up to /<card>/.gcremote/backups before delete or replace. Runs with st_lock held.
  */
 
@@ -7,6 +8,9 @@
 
 #define MC_BLOCK      8192
 #define MC_MAX_SIZE   (64 + 2043 * MC_BLOCK)     /* the biggest card */
+#define MC_RAW_NAME   "card.raw"
+#define MC_RAW_MAX    (2048 * MC_BLOCK)
+#define MC_DIRLEN     127
 
 #define MC_RESULT_NO_BACKUP 90           /* refused: the backup copy could not be made */
 
@@ -15,13 +19,10 @@ static int mc_inited;
 
 static int mc_chan(int dev) { return devices[dev].name[2] == 'a' ? 0 : 1; }
 
-/* the SD slot device that shares this memory card slot */
-static int mc_sd_dev(int dev) { return mc_chan(dev) == 0 ? 1 : 2; }
-
 static int mc_try_mount(int dev)
 {
 	int chn = mc_chan(dev);
-	if (devices[mc_sd_dev(dev)].mounted) return 0;        /* an SD Gecko is in that slot */
+	if (probe_block(dev)) return 0;                     /* an SD Gecko or MMCE is in that slot */
 	if (!mc_inited) { CARD_Init("GCRM", "00"); mc_inited = 1; }
 	if (!mc_work[chn]) mc_work[chn] = memalign(32, CARD_WORKAREA);
 	if (!mc_work[chn]) return 0;
@@ -62,9 +63,19 @@ static int mc_find(int dev, const char *name, card_dir *out)
 	return -1;
 }
 
+/* card size in blocks, system blocks included; 0 if it is not a size Dolphin's raw format has */
+static u32 mc_card_blocks(int dev)
+{
+	s32 mem = 0, sect = 0;
+	if (CARD_ProbeEx(mc_chan(dev), &mem, &sect) < 0 || sect != MC_BLOCK) return 0;
+	for (u32 mb = 4; mb <= 128; mb *= 2) if ((u32)mem == mb) return mb * 16;
+	return 0;
+}
+
 static s64 mc_filesize(int dev, const char *name)
 {
 	card_dir d;
+	if (!strcasecmp(name, MC_RAW_NAME)) { u32 b = mc_card_blocks(dev); return b ? (s64)b * MC_BLOCK : -1; }
 	return mc_find(dev, name, &d) ? -1 : (s64)(64 + d.filelen);
 }
 
@@ -72,6 +83,13 @@ static int mc_listdir(int dev, dirlist *dl)
 {
 	card_dir d;
 	int chn = mc_chan(dev);
+	u32 blocks = mc_card_blocks(dev);
+	if (blocks) {
+		time_t now = time(NULL);
+		struct tm tmv;
+		gmtime_r(&now, &tmv);
+		if (dirlist_add(dl, MC_RAW_NAME, 0, (u64)blocks * MC_BLOCK, tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday) < 0) return -1;
+	}
 	int r = CARD_FindFirst(chn, &d, true);
 	while (r == CARD_ERROR_READY) {
 		char n[80];
@@ -164,15 +182,13 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 	return 0;
 }
 
-/* reads a whole save into vf->mem as a .gci */
-static int mc_open_read(int dev, const char *name, vfile *vf)
+/* reads a whole save as a .gci into a new buffer */
+static int mc_read_save(int chn, card_dir *dp, u8 **out, u32 *out_len)
 {
-	card_dir d;
+	card_dir d = *dp;
 	card_stat st;
 	card_file f;
-	int chn = mc_chan(dev);
 	u8 attr = 0;
-	if (mc_find(dev, name, &d)) return FLIPPY_RESULT_NO_FILE;
 	if (CARD_GetStatus(chn, d.fileno, &st) != CARD_ERROR_READY) return FLIPPY_RESULT_DISK_ERR;
 	CARD_GetAttributes(chn, d.fileno, &attr);
 	u32 total = 64 + d.filelen;
@@ -201,18 +217,103 @@ static int mc_open_read(int dev, const char *name, vfile *vf)
 		if (CARD_Read(&f, mem + 64 + off, MC_BLOCK, off) != CARD_ERROR_READY) bad = 1;
 	CARD_Close(&f);
 	if (bad) { free(mem); return FLIPPY_RESULT_DISK_ERR; }
+	*out = mem;
+	*out_len = total;
+	return 0;
+}
+
+/* Dolphin / BIOS checksum: big-endian u16 sum and inverted sum, 0xFFFF stored as 0 */
+static void mc_sum(const u8 *p, u32 len, u8 *out)
+{
+	u16 c = 0, i = 0;
+	for (u32 k = 0; k < len; k += 2) { u16 v = get16(p + k); c += v; i += v ^ 0xFFFF; }
+	put16(out, c == 0xFFFF ? 0 : c);
+	put16(out + 2, i == 0xFFFF ? 0 : i);
+}
+
+static int mc_sum_ok(const u8 *p, u32 len, const u8 *stored)
+{
+	u8 t[4];
+	mc_sum(p, len, t);
+	return !memcmp(t, stored, 4);
+}
+
+/* The whole card as a raw image: the card's own header (it holds the serial that some saves
+ * are tied to) when it checks out, a directory and allocation table rebuilt from the saves. */
+static int mc_raw_build(int dev, vfile *vf)
+{
+	int chn = mc_chan(dev);
+	u32 blocks = mc_card_blocks(dev);
+	if (!blocks) return FLIPPY_RESULT_DISK_ERR;
+	u8 *img = memalign(32, blocks * MC_BLOCK);
+	if (!img) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
+	memset(img, 0xFF, blocks * MC_BLOCK);
+	u8 *hdr = img, *dir = img + MC_BLOCK, *bat = img + 3 * MC_BLOCK;
+#ifndef GCREMOTE_HOST
+	const u8 *w = mc_work[chn];                        /* CARD_Mount reads the system blocks into it */
+	if (w && get16(w + 0x22) * 16 == blocks && mc_sum_ok(w, 0x1FC, w + 0x1FC)) memcpy(hdr, w, MC_BLOCK);
+	else
+#endif
+	{
+		memset(hdr, 0, 0x26);
+		put16(hdr + 0x22, blocks / 16);
+		mc_sum(hdr, 0x1FC, hdr + 0x1FC);
+	}
+	memset(bat + 4, 0, MC_BLOCK - 4);
+	u32 next = 5;
+	card_dir d;
+	int r = CARD_FindFirst(chn, &d, true);
+	while (r == CARD_ERROR_READY) {
+		u8 *save;
+		u32 len, nb = d.filelen / MC_BLOCK;
+		int e = mc_read_save(chn, &d, &save, &len);
+		if (!e && (d.fileno >= MC_DIRLEN || next + nb > blocks || get16(dir + d.fileno * 64) != 0xFFFF)) { free(save); e = FLIPPY_RESULT_DISK_ERR; }
+		if (e) { free(img); return e; }
+		u8 *ent = dir + d.fileno * 64;
+		memcpy(ent, save, 64);
+		put16(ent + 0x36, next);
+		for (u32 k = 0; k < nb; k++) {
+			memcpy(img + (next + k) * MC_BLOCK, save + 64 + k * MC_BLOCK, MC_BLOCK);
+			put16(bat + 10 + 2 * (next + k - 5), k + 1 < nb ? next + k + 1 : 0xFFFF);
+		}
+		next += nb;
+		free(save);
+		r = CARD_FindNext(&d);
+	}
+	put16(dir + 0x1FFA, 0);
+	mc_sum(dir, 0x1FFC, dir + 0x1FFC);
+	put16(bat + 6, blocks - next);
+	put16(bat + 8, next - 1);
+	mc_sum(bat + 4, MC_BLOCK - 4, bat);
+	memcpy(img + 2 * MC_BLOCK, dir, MC_BLOCK);
+	memcpy(img + 4 * MC_BLOCK, bat, MC_BLOCK);
+	vf->mem = img;
+	vf->mcap = vf->size = blocks * MC_BLOCK;
+	return 0;
+}
+
+static int mc_open_read(int dev, const char *name, vfile *vf)
+{
+	card_dir d;
+	u8 *mem;
+	u32 total;
+	if (!strcasecmp(name, MC_RAW_NAME)) return mc_raw_build(dev, vf);
+	if (mc_find(dev, name, &d)) return FLIPPY_RESULT_NO_FILE;
+	int r = mc_read_save(mc_chan(dev), &d, &mem, &total);
+	if (r) return r;
 	vf->mem = mem;
 	vf->mcap = total;
 	vf->size = total;
 	return 0;
 }
 
-/* an upload collects the .gci in memory; it reaches the card on close */
+/* an upload collects the .gci (or .raw) in memory; it reaches the card on close */
 static int mc_open_write(int dev, const char *name, vfile *vf)
 {
-	vf->mem = memalign(32, MC_MAX_SIZE);
+	u32 cap = strcasecmp(vf->mext, ".raw") ? MC_MAX_SIZE : MC_RAW_MAX;
+	vf->mem = memalign(32, cap);
 	if (!vf->mem) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
-	vf->mcap = MC_MAX_SIZE;
+	vf->mcap = cap;
 	vf->size = 0;
 	return 0;
 }
@@ -274,12 +375,10 @@ static int mc_backup(int dev, const char *nm, const vfile *cur)
 	return backup_save(mc_chan(dev) ? "mcb" : "mca", nm, cur->mem, (u32)cur->size);
 }
 
-static int mc_close_write(int dev, vfile *vf)
+/* imports one .gci; a save with the same name is replaced after a backup */
+static int mc_import_gci(int dev, const u8 *h, u32 n)
 {
 	int chn = mc_chan(dev);
-	mc_convert(vf);
-	const u8 *h = vf->mem;
-	u32 n = (u32)vf->size;
 	if (n < 64 + MC_BLOCK || (n - 64) % MC_BLOCK || get16(h + 0x38) != (n - 64) / MC_BLOCK) {
 		say("Memory card: not a .gci file (%u bytes)\n", n);
 		return FLIPPY_RESULT_INVALID_PARAMETER;
@@ -312,10 +411,113 @@ static int mc_close_write(int dev, vfile *vf)
 	return r;
 }
 
+/* Imports every save of a raw card image. Everything is checked before the first save is
+ * written; saves added before a failure are taken off again. */
+static int mc_raw_import(int dev, const u8 *img, u32 size)
+{
+	int chn = mc_chan(dev);
+	u32 blocks = size / MC_BLOCK;
+	if (size % MC_BLOCK || blocks < 64 || blocks > 2048 || (blocks & (blocks - 1)) ||
+	    get16(img + 0x22) * 16 != blocks || !mc_sum_ok(img, 0x1FC, img + 0x1FC)) {
+		say("Memory card: not a raw card image (%u bytes)\n", size);
+		return FLIPPY_RESULT_INVALID_PARAMETER;
+	}
+	/* directory: checksum over 0..0x1FFC, counter at 0x1FFA; BAT: checksum over 4..end, counter at 4 */
+	const u8 *dir = img + MC_BLOCK, *dir2 = img + 2 * MC_BLOCK;
+	int d1 = mc_sum_ok(dir, 0x1FFC, dir + 0x1FFC), d2 = mc_sum_ok(dir2, 0x1FFC, dir2 + 0x1FFC);
+	if (d1 && d2) dir = (s16)get16(dir + 0x1FFA) >= (s16)get16(dir2 + 0x1FFA) ? dir : dir2;
+	else if (!d1) dir = d2 ? dir2 : NULL;
+	const u8 *bat = img + 3 * MC_BLOCK, *bat2 = img + 4 * MC_BLOCK;
+	int b1 = mc_sum_ok(bat + 4, MC_BLOCK - 4, bat), b2 = mc_sum_ok(bat2 + 4, MC_BLOCK - 4, bat2);
+	if (b1 && b2) bat = (s16)get16(bat + 4) >= (s16)get16(bat2 + 4) ? bat : bat2;
+	else if (!b1) bat = b2 ? bat2 : NULL;
+	if (!dir || !bat) { say("Memory card: raw image has a broken directory or allocation table\n"); return FLIPPY_RESULT_INVALID_PARAMETER; }
+
+	/* check every save's block chain, and that the card has room for what is new */
+	u32 card_blocks = mc_card_blocks(dev), used = 0, count = 0, nnew = 0;
+	s32 need = 0;
+	card_dir cd, ex;
+	for (int r = CARD_FindFirst(chn, &cd, true); r == CARD_ERROR_READY; r = CARD_FindNext(&cd)) { used += cd.filelen / MC_BLOCK; count++; }
+	for (int i = 0; i < MC_DIRLEN; i++) {
+		const u8 *e = dir + i * 64;
+		if (get32(e) == 0xFFFFFFFF) continue;
+		u32 nb = get16(e + 0x38), b = get16(e + 0x36);
+		if (!nb || nb > blocks - 5) return FLIPPY_RESULT_INVALID_PARAMETER;
+		for (u32 k = 0; k < nb; k++) {
+			u32 nx = b >= 5 && b < blocks ? get16(bat + 10 + 2 * (b - 5)) : 0;
+			if (!nx || (k + 1 < nb) != (nx != 0xFFFF)) { say("Memory card: raw image save %d has a broken block chain\n", i); return FLIPPY_RESULT_INVALID_PARAMETER; }
+			b = nx;
+		}
+		char nm[80];
+		memset(&cd, 0, sizeof(cd));
+		memcpy(cd.gamecode, e, 4);
+		memcpy(cd.company, e + 4, 2);
+		memcpy(cd.filename, e + 8, CARD_FILENAMELEN);
+		mc_name(&cd, nm, sizeof(nm));
+		need += nb;
+		if (!mc_find(dev, nm, &ex)) need -= ex.filelen / MC_BLOCK;
+		else nnew++;
+	}
+	if (!card_blocks || (s32)used + need > (s32)card_blocks - 5 || count + nnew > MC_DIRLEN) {
+		say("Memory card: not enough room for the saves in the raw image\n");
+		return FLIPPY_RESULT_DENIED;
+	}
+
+	/* import; on a failure, take off the saves this import added */
+	u8 added[MC_DIRLEN] = { 0 };
+	int r = 0, done = 0;
+	for (int i = 0; i < MC_DIRLEN && !r; i++) {
+		const u8 *e = dir + i * 64;
+		if (get32(e) == 0xFFFFFFFF) continue;
+		u32 nb = get16(e + 0x38), b = get16(e + 0x36);
+		u8 *g = memalign(32, 64 + nb * MC_BLOCK);
+		if (!g) { r = FLIPPY_RESULT_NOT_ENOUGH_CORE; break; }
+		memcpy(g, e, 64);
+		for (u32 k = 0; k < nb; k++, b = get16(bat + 10 + 2 * (b - 5)))
+			memcpy(g + 64 + k * MC_BLOCK, img + b * MC_BLOCK, MC_BLOCK);
+		char nm[80];
+		memset(&cd, 0, sizeof(cd));
+		memcpy(cd.gamecode, e, 4);
+		memcpy(cd.company, e + 4, 2);
+		memcpy(cd.filename, e + 8, CARD_FILENAMELEN);
+		mc_name(&cd, nm, sizeof(nm));
+		added[i] = mc_find(dev, nm, &ex) != 0;
+		r = mc_import_gci(dev, g, 64 + nb * MC_BLOCK);
+		if (r) added[i] = 0;
+		else done++;
+		free(g);
+	}
+	if (r) {
+		for (int i = 0; i < MC_DIRLEN; i++) {
+			if (!added[i]) continue;
+			char nm[80];
+			const u8 *e = dir + i * 64;
+			memset(&cd, 0, sizeof(cd));
+			memcpy(cd.gamecode, e, 4);
+			memcpy(cd.company, e + 4, 2);
+			memcpy(cd.filename, e + 8, CARD_FILENAMELEN);
+			mc_name(&cd, nm, sizeof(nm));
+			if (!mc_find(dev, nm, &ex)) CARD_DeleteEntry(chn, &ex);
+		}
+		say("Memory card %c: raw import stopped, the saves it added were taken off again\n", chn ? 'B' : 'A');
+		return r;
+	}
+	say("Memory card %c: imported %d saves from a raw image\n", chn ? 'B' : 'A', done);
+	return 0;
+}
+
+static int mc_close_write(int dev, vfile *vf)
+{
+	if (!strcasecmp(vf->mext, ".raw")) return mc_raw_import(dev, vf->mem, (u32)vf->size);
+	mc_convert(vf);
+	return mc_import_gci(dev, vf->mem, (u32)vf->size);
+}
+
 static int mc_delete(int dev, const char *name)
 {
 	card_dir d;
 	char nm[80];
+	if (!strcasecmp(name, MC_RAW_NAME)) return FLIPPY_RESULT_DENIED;
 	if (mc_find(dev, name, &d)) return FLIPPY_RESULT_NO_FILE;
 	mc_name(&d, nm, sizeof(nm));
 	vfile cur = { 0 };

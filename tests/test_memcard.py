@@ -12,6 +12,8 @@ def ftp():
     f = ftplib.FTP(); f.connect("127.0.0.1", BASE, timeout=30); f.login("a", "b"); return f
 def names(f, p):
     l = []; f.retrlines("LIST " + p, l.append); return {x.split(None, 8)[8]: int(x.split()[4]) for x in l}
+def saves(f, p):
+    return {k: v for k, v in names(f, p).items() if k != "card.raw"}
 def get(f, p):
     b = io.BytesIO(); f.retrbinary("RETR " + p, b.write); return b.getvalue()
 def put(f, p, data):
@@ -29,17 +31,75 @@ def gci(game, maker, name, blocks, seed):
     data = bytes((seed + i * 7) & 0xFF for i in range(blocks * 8192))
     return bytes(h) + data
 
+# Dolphin's raw card format (GCMemcard.h): header, directory x2, block allocation table x2, data
+def be16(b, o): return int.from_bytes(b[o:o + 2], "big")
+def csum(b):
+    c = i = 0
+    for k in range(0, len(b), 2):
+        v = be16(b, k); c = (c + v) & 0xFFFF; i = (i + (v ^ 0xFFFF)) & 0xFFFF
+    return (0 if c == 0xFFFF else c).to_bytes(2, "big") + (0 if i == 0xFFFF else i).to_bytes(2, "big")
+def read_raw(img):
+    """problems found, and the saves as {Dolphin name: gci with first block 0}"""
+    bad, out = [], {}
+    n = len(img) // 8192
+    blk = lambda i: img[i * 8192:(i + 1) * 8192]
+    h = blk(0)
+    if len(img) % 8192 or be16(h, 0x22) * 16 != n: bad.append("size")
+    if csum(h[:0x1FC]) != h[0x1FC:0x200]: bad.append("header checksum")
+    if set(h[0x26:0x1FA]) | set(h[0x200:]) != {0xFF}: bad.append("header unused area")
+    dirs = [blk(1), blk(2)]; bats = [blk(3), blk(4)]
+    for k, d in enumerate(dirs):
+        if csum(d[:0x1FFC]) != d[0x1FFC:]: bad.append("dir%d checksum" % k)
+        if set(d[0x1FC0:0x1FFA]) != {0xFF}: bad.append("dir%d padding" % k)
+    for k, b in enumerate(bats):
+        if csum(b[4:]) != b[:4]: bad.append("bat%d checksum" % k)
+        m = [be16(b, 10 + 2 * j) for j in range((8192 - 10) // 2)]
+        if be16(b, 6) != sum(1 for j in range(n - 5) if m[j] == 0): bad.append("bat%d free count" % k)
+        if any(m[n - 5:]): bad.append("bat%d data in unused area" % k)
+    sgn = lambda v: v - 0x10000 if v & 0x8000 else v
+    d = dirs[0] if sgn(be16(dirs[0], 0x1FFA)) >= sgn(be16(dirs[1], 0x1FFA)) else dirs[1]
+    b = bats[0] if sgn(be16(bats[0], 4)) >= sgn(be16(bats[1], 4)) else bats[1]
+    for e in range(127):
+        ent = d[e * 64:(e + 1) * 64]
+        if ent[:4] == b"\xff" * 4: continue
+        cnt, cur, data = be16(ent, 0x38), be16(ent, 0x36), b""
+        for k in range(cnt):
+            data += blk(cur)
+            nxt = be16(b, 10 + 2 * (cur - 5))
+            if (k + 1 < cnt) != (nxt != 0xFFFF): bad.append("chain of entry %d" % e); break
+            cur = nxt
+        name = "%s-%s-%s.gci" % (ent[4:6].decode(), ent[:4].decode(), ent[8:40].split(b"\0")[0].decode())
+        out[name] = ent[:0x36] + b"\0\0" + ent[0x38:] + data
+    return bad, out
+def make_raw(gcis, mbits=16):
+    """an independent writer: saves packed from block 5 on"""
+    n = mbits * 16
+    img = bytearray(b"\xff" * (n * 8192))
+    h = bytearray(b"\xff" * 8192); h[:0x26] = bytes(0x26); h[0x22:0x24] = mbits.to_bytes(2, "big"); h[0x1FC:0x200] = csum(h[:0x1FC])
+    d = bytearray(b"\xff" * 8192); bat = bytearray(8192); nxt = 5
+    for i, g in enumerate(gcis):
+        cnt = len(g[64:]) // 8192
+        ent = bytearray(g[:64]); ent[0x36:0x38] = nxt.to_bytes(2, "big"); d[i * 64:(i + 1) * 64] = ent
+        for k in range(cnt):
+            img[(nxt + k) * 8192:(nxt + k + 1) * 8192] = g[64 + k * 8192:64 + (k + 1) * 8192]
+            bat[10 + 2 * (nxt + k - 5):12 + 2 * (nxt + k - 5)] = (nxt + k + 1 if k + 1 < cnt else 0xFFFF).to_bytes(2, "big")
+        nxt += cnt
+    d[0x1FFA:0x1FFC] = (1).to_bytes(2, "big"); d[0x1FFC:] = csum(d[:0x1FFC])
+    bat[4:6] = (1).to_bytes(2, "big"); bat[6:8] = (n - nxt).to_bytes(2, "big"); bat[8:10] = (nxt - 1).to_bytes(2, "big"); bat[:4] = csum(bat[4:])
+    img[0:8192] = h; img[8192:16384] = bytes(8192); img[16384:24576] = d; img[24576:32768] = bytes(8192); img[32768:40960] = bat
+    return bytes(img)                     # directory and BAT copy 0 are zeros (broken): copy 1 must be used
+
 f = ftp()
 check("no memory card yet", "mcb" not in names(f, "/"))
 open(os.path.join(RUN, "mcb.present"), "w").close()
 time.sleep(3.3)
 check("inserted memory card found", "mcb" in names(f, "/"), names(f, "/"))
 check("slot A holds an SD card, so no memory card is looked for there", "mca" not in names(f, "/"))
-check("new card is empty", names(f, "/mcb") == {})
+check("new card is empty", saves(f, "/mcb") == {})
 
 save = gci(b"GALE", b"01", b"SuperSmashBros0110290334", 3, 5)
 put(f, "/mcb/whatever.gci", save)
-ls = names(f, "/mcb")
+ls = saves(f, "/mcb")
 check("import: listed under its Dolphin-style name", ls == {"01-GALE-SuperSmashBros0110290334.gci": len(save)}, ls)
 back = get(f, "/mcb/01-GALE-SuperSmashBros0110290334.gci")
 same = len(back) == len(save) and back[64:] == save[64:] and back[:0x35] == save[:0x35] and back[0x38:] [:2] == save[0x38:0x3A] and back[0x3C:0x40] == save[0x3C:0x40]
@@ -54,7 +114,7 @@ check("FTP LIST hides .gcremote, LIST -a shows it", not any(".gcremote" in x for
 # uploading a save that is already there replaces it, after a backup of the old one
 save_v2 = gci(b"GALE", b"01", b"SuperSmashBros0110290334", 3, 77)
 put(f, "/mcb/again.gci", save_v2)
-ls = names(f, "/mcb")
+ls = saves(f, "/mcb")
 check("replace: still one save", ls == {"01-GALE-SuperSmashBros0110290334.gci": len(save)}, ls)
 check("replace: the card has the new data", get(f, "/mcb/01-GALE-SuperSmashBros0110290334.gci")[64:] == save_v2[64:])
 check("replace: one backup made", len(backups()) == 1 and backups()[0].endswith("-01-GALE-SuperSmashBros0110290334.gci"), backups())
@@ -91,24 +151,24 @@ for label, junk in (("not a gci", b"hello"), ("wrong block count", save[:64] + s
         put(f, "/mcb/junk.gci", junk); check("refused: " + label, False)
     except ftplib.error_perm:
         check("refused: " + label, True)
-check("nothing extra on the card after refusals", len(names(f, "/mcb")) == 1)
+check("nothing extra on the card after refusals", len(saves(f, "/mcb")) == 1)
 # GameShark .gcs and MaxDrive .sav are converted on import
 g3 = gci(b"GMSE", b"01", b"mario sunshine", 2, 3)
 put(f, "/mcb/from-gameshark.gcs", b"GCSAVE" + b"\0" * (0x110 - 6) + g3)
-got = get(f, "/mcb/01-GMSE-mario sunshine.gci") if "01-GMSE-mario sunshine.gci" in names(f, "/mcb") else b""
-check(".gcs is converted and imported", got[64:] == g3[64:] and got[:0x35] == g3[:0x35], names(f, "/mcb"))
+got = get(f, "/mcb/01-GMSE-mario sunshine.gci") if "01-GMSE-mario sunshine.gci" in saves(f, "/mcb") else b""
+check(".gcs is converted and imported", got[64:] == g3[64:] and got[:0x35] == g3[:0x35], saves(f, "/mcb"))
 f.delete("/mcb/01-GMSE-mario sunshine.gci")
 sav = bytearray(g3[:64])
 sav[6], sav[7] = sav[7], sav[6]
 for i in range(0x2C, 0x40, 2):
     sav[i], sav[i + 1] = sav[i + 1], sav[i]
 put(f, "/mcb/from-maxdrive.sav", b"\0" * 0x80 + bytes(sav) + g3[64:])
-got = get(f, "/mcb/01-GMSE-mario sunshine.gci") if "01-GMSE-mario sunshine.gci" in names(f, "/mcb") else b""
+got = get(f, "/mcb/01-GMSE-mario sunshine.gci") if "01-GMSE-mario sunshine.gci" in saves(f, "/mcb") else b""
 check(".sav (byte-swapped fields) is converted and imported", got[64:] == g3[64:] and got[:0x35] == g3[:0x35] and got[0x38:0x3A] == g3[0x38:0x3A], (got[:64].hex(), g3[:64].hex()))
 f.delete("/mcb/01-GMSE-mario sunshine.gci")
 save2 = gci(b"GZLE", b"01", b"gczelda", 2, 9)
 put(f, "/mcb/z.gci", save2)
-check("second save", len(names(f, "/mcb")) == 2)
+check("second save", len(saves(f, "/mcb")) == 2)
 for label, fn in (("mkdir on a memory card", lambda: f.mkd("/mcb/folder")),
                   ("rename a save", lambda: f.rename("/mcb/01-GZLE-gczelda.gci", "/mcb/x.gci")),
                   ("resume upload", lambda: f.storbinary("STOR /mcb/r.gci", io.BytesIO(save2), rest=100))):
@@ -122,12 +182,50 @@ check("cp save to SD, rm from card", open(os.path.join(RUN, "sda:", "01-GZLE-gcz
 out = ssh("cp /sda/01-GZLE-gczelda.gci /mcb/ && ls /mcb")
 check("cp from SD imports onto the card", "01-GZLE-gczelda.gci" in out, out)
 os.remove(os.path.join(RUN, "sda:", "01-GZLE-gczelda.gci"))
+# card.raw: the whole card as a Dolphin raw image
+check("card.raw listed with the card's size", names(f, "/mcb").get("card.raw") == 256 * 8192, names(f, "/mcb"))
+raw = get(f, "/mcb/card.raw")
+bad, inraw = read_raw(raw)
+check("card.raw passes Dolphin's checks", bad == [] and len(raw) == 256 * 8192, bad)
+mine = {n: get(f, "/mcb/" + n) for n in saves(f, "/mcb")}
+check("card.raw holds exactly the saves on the card", set(inraw) == set(mine) and
+      all(inraw[n][64:] == mine[n][64:] and inraw[n][:0x36] == mine[n][:0x36] and inraw[n][0x38:64] == mine[n][0x38:64] for n in mine), (sorted(inraw), sorted(mine)))
+out = ssh("cp /mcb/card.raw /sda/ && ls -l /sda/card.raw")
+check("cp card.raw to an SD card", open(os.path.join(RUN, "sda:", "card.raw"), "rb").read() == raw, out)
+os.remove(os.path.join(RUN, "sda:", "card.raw"))
+try:
+    f.delete("/mcb/card.raw"); check("card.raw cannot be deleted", False)
+except ftplib.error_perm:
+    check("card.raw cannot be deleted", True)
+b1 = set(backups())
+put(f, "/mcb/MemoryCardB.USA.raw", raw)
+check("raw upload of the same card: saves replaced, each backed up first", saves(f, "/mcb") == {n: len(mine[n]) for n in mine} and len(set(backups()) - b1) == len(mine), sorted(set(backups()) - b1))
+check("raw upload of the same card: contents unchanged", all(get(f, "/mcb/" + n) == mine[n] for n in mine))
+for n in mine: f.delete("/mcb/" + n)
+put(f, "/mcb/back.raw", raw)
+check("raw upload onto an empty card brings every save back", {n: get(f, "/mcb/" + n) for n in saves(f, "/mcb")} == mine, sorted(saves(f, "/mcb")))
+for label, junk in (("bad header checksum", raw[:0x1FC] + b"\0\0\0\0" + raw[0x200:]), ("odd size", raw[:-8192]),
+                    ("broken directory and BAT", raw[:8192] + bytes(4 * 8192) + raw[5 * 8192:])):
+    try:
+        put(f, "/mcb/junk.raw", junk); check("raw refused: " + label, False)
+    except ftplib.error_perm as e:
+        check("raw refused: " + label, ".raw" in str(e), str(e))
+check("refused raw images change nothing", {n: get(f, "/mcb/" + n) for n in saves(f, "/mcb")} == mine)
+g4 = gci(b"GFZE", b"8P", b"f-zero", 4, 11)
+put(f, "/mcb/indep.raw", make_raw([g4, mine["01-GZLE-gczelda.gci"]]))
+check("raw image from another writer (second directory copy) imports", get(f, "/mcb/8P-GFZE-f-zero.gci")[64:] == g4[64:] and len(saves(f, "/mcb")) == 3, sorted(saves(f, "/mcb")))
+before = {n: get(f, "/mcb/" + n) for n in saves(f, "/mcb")}
+try:
+    put(f, "/mcb/huge.raw", make_raw([gci(b"GHUG", b"01", b"huge", 245, 3)])); check("raw with no room refused", False)
+except ftplib.error_perm as e:
+    check("raw with no room refused before anything changes", "Not enough room" in str(e) and {n: get(f, "/mcb/" + n) for n in saves(f, "/mcb")} == before, str(e))
+f.delete("/mcb/8P-GFZE-f-zero.gci")
 b0 = set(backups())
 f.delete("/mcb/01-GALE-SuperSmashBros0110290334.gci")
 added = sorted(set(backups()) - b0)
 check("delete makes a backup of the save first", len(added) == 1 and open(os.path.join(BK, added[0]), "rb").read() == back, added)
 f.delete("/mcb/01-GZLE-gczelda.gci")
-check("delete saves", names(f, "/mcb") == {})
+check("delete saves", saves(f, "/mcb") == {})
 # card full
 big = gci(b"GBIG", b"01", b"big", 200, 1)
 put(f, "/mcb/big.gci", big)

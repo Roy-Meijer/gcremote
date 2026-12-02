@@ -1,7 +1,8 @@
 #define _GNU_SOURCE   /* strcasestr */
 /*
  * gcremote: FTP server and main loop, runs on the GameCube to give network access to its cards.
- * Folders: /flippy (FlippyDrive), /sda /sdb (SD Gecko), /sd2 (SD2SP2), /mca /mcb (memory cards).
+ * Folders: /flippy (FlippyDrive), /gcl (GC Loader), /sda /sdb (SD Gecko), /sd2 (SD2SP2),
+ * /mmca /mmcb /mmc2 (MMCE memory card emulators), /mca /mcb (memory cards).
  * Card access is serialised by st_lock; per-transfer state lives in the session.
  */
 #include <stdio.h>
@@ -24,6 +25,8 @@
 #include <network.h>
 #include <fat.h>
 #include <sdcard/gcsd.h>
+#include <ogc/dvd.h>
+#include <ogc/mmce.h>
 #include "flippy.h"
 #include "sidestep.h"
 #include "format.h"
@@ -103,6 +106,12 @@ typedef struct {
 	atomic_int mounted;    /* changed under st_lock, read anywhere */
 } device;
 
+static DISC_INTERFACE *get_io_gcl(void) { return &__io_gcode; }
+static DISC_INTERFACE *get_io_mmca(void) { return &__io_mmcea; }
+static DISC_INTERFACE *get_io_mmcb(void) { return &__io_mmceb; }
+static DISC_INTERFACE *get_io_mmc2(void) { return &__io_mmce2; }
+
+/* indexes 0-5 are used by number in places; new devices go at the end */
 static device devices[] = {
 	{ "flippy", "FlippyDrive",      DEV_FLIPPY, NULL,         0 },
 	{ "sda",    "SD in Slot A",     DEV_FAT,    get_io_gcsda, 0 },
@@ -110,12 +119,31 @@ static device devices[] = {
 	{ "sd2",    "SD2SP2 (port 2)",  DEV_FAT,    get_io_gcsd2, 0 },
 	{ "mca",    "Memory card A",    DEV_MEMCARD, NULL,        0 },
 	{ "mcb",    "Memory card B",    DEV_MEMCARD, NULL,        0 },
+	{ "gcl",    "GC Loader",        DEV_FAT,    get_io_gcl,   0 },
+	{ "mmca",   "MMCE in Slot A",   DEV_FAT,    get_io_mmca,  0 },
+	{ "mmcb",   "MMCE in Slot B",   DEV_FAT,    get_io_mmcb,  0 },
+	{ "mmc2",   "MMCE (port 2)",    DEV_FAT,    get_io_mmc2,  0 },
 };
 #define NDEV ((int)(sizeof(devices) / sizeof(devices[0])))
 
 /* gcremote's own folder on a card (settings, SSH key, backups). The dot hides it from
  * listings; SD cards also get the hidden attribute for Windows. */
 static const char *conf_dir = ".gcremote";
+
+/* Why device i must not be probed now, or NULL. The GC Loader shares the DVD interface with
+ * the FlippyDrive; each slot holds one of SD Gecko, MMCE or memory card, probed in that order. */
+static const char *probe_block(int i)
+{
+	static const int sd[3] = { 1, 2, 3 }, mmce[3] = { 7, 8, 9 }, mc[3] = { 4, 5, -1 };
+	if (i == 6) return devices[0].mounted ? "the FlippyDrive uses the DVD interface" : NULL;
+	for (int s = 0; s < 3; s++) {
+		int has_sd = devices[sd[s]].mounted, has_mmce = devices[mmce[s]].mounted, has_mc = mc[s] >= 0 && devices[mc[s]].mounted;
+		if (i == sd[s]) return has_mmce ? "slot holds an MMCE" : has_mc ? "slot holds a memory card" : NULL;
+		if (i == mmce[s]) return has_sd ? "slot holds an SD card" : has_mc ? "slot holds a memory card" : NULL;
+		if (i == mc[s]) return has_sd ? "slot holds an SD card" : has_mmce ? "slot holds an MMCE" : NULL;
+	}
+	return NULL;
+}
 
 /* memory cards (memcard_impl.h, included after the listing code) */
 #define DIFF_SEC_1970_2000_MC 946684800u
@@ -230,7 +258,7 @@ static void probe_devices(void)
 	devices[0].mounted = (r == FLIPPY_RESULT_OK);
 
 
-	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_FAT) devices[i].mounted = fat_try_mount(i);
+	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_FAT) devices[i].mounted = !probe_block(i) && fat_try_mount(i);
 	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_MEMCARD) devices[i].mounted = mc_try_mount(i);
 	last_rescan = gettime();
 }
@@ -243,7 +271,7 @@ static void x_rescan(int force)
 	last_rescan = now;
 	for (int i = 1; i < NDEV; i++) {
 		if (devices[i].kind == DEV_MEMCARD) {
-			int present = !devices[i == 4 ? 1 : 2].mounted && CARD_Probe(i == 4 ? 0 : 1) > 0;
+			int present = !probe_block(i) && CARD_Probe(i == 4 ? 0 : 1) > 0;
 			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; say("%s: removed\n", devices[i].label); }
 			else if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; say("%s: found\n", devices[i].label); }
 			continue;
@@ -255,7 +283,7 @@ static void x_rescan(int force)
 				devices[i].mounted = 0;
 				say("%s: card removed\n", devices[i].label);
 			}
-		} else if (fat_try_mount(i)) {
+		} else if (!probe_block(i) && fat_try_mount(i)) {
 			devices[i].mounted = 1;
 			say("%s: card found\n", devices[i].label);
 		}
@@ -974,7 +1002,7 @@ static const char *refusal_text(int r)
 	switch (r) {
 	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card: delete it first";
 	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
-	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs or .sav)";
+	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
 	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
 	default: return "Write error on card";
 	}
@@ -1156,16 +1184,17 @@ static void site_cards(session *s)
 	for (int i = 1; i < NDEV; i++) {
 		if (devices[i].kind == DEV_MEMCARD) {
 			reply(s, " %s (%s): %s", devices[i].name, devices[i].label, devices[i].mounted ? "MOUNTED" :
-			      devices[i == 4 ? 1 : 2].mounted ? "slot holds an SD card" : "not found");
+			      probe_block(i) ? probe_block(i) : "not found");
 			continue;
 		}
+		if (!devices[i].mounted && probe_block(i)) { reply(s, " %s (%s): %s", devices[i].name, devices[i].label, probe_block(i)); continue; }
 		ST_LOCK();
 		DISC_INTERFACE *io = devices[i].iface();
 		int mounted = devices[i].mounted;
 		int up = 0, ins = 0, rd = 0;
 		u32 nsec = 0, bps = 0;
 		if (io) {
-			up = io->startup(io);
+			up = mounted && i == 6 ? 1 : io->startup(io);     /* GC Loader startup resets the drive */
 			ins = up && io->isInserted(io);
 			nsec = io->numberOfSectors;
 			bps = io->bytesPerSector;
@@ -1251,9 +1280,9 @@ static void site_format(session *s, char *arg)
 	if (b) { *b++ = 0; while (*b == ' ') b++; } else b = "";
 	int dev = -1;
 	for (int i = 0; i < NDEV; i++) if (!strcmp(a, devices[i].name)) dev = i;
-	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <slot> <slot again>, slot = sda, sdb or sd2"); return; }
+	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. sdb sdb"); return; }
 	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive card cannot be formatted from here"); return; }
-	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (sda, sdb, sd2)"); return; }
+	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (sda, sdb, sd2, gcl, mmca, mmcb, mmc2)"); return; }
 	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_path); return; }
 	if (strcmp(a, b)) { reply(s, "501 Type the slot name twice to confirm: SITE FORMAT %s %s", a, a); return; }
 #ifdef GCREMOTE_HOST
@@ -1268,6 +1297,12 @@ static void site_format(session *s, char *arg)
 		return;
 	}
 	u32 total = io->numberOfSectors;
+	if (!total || total == ~0u) {
+		devices[dev].mounted = fat_try_mount(dev);
+		ST_UNLOCK();
+		reply(s, "550 %s does not report its size, so it cannot be formatted here", devices[dev].label);
+		return;
+	}
 	fmt_plan plan;
 	const char *why = fat32_plan(total, &plan);
 	if (why) { devices[dev].mounted = fat_try_mount(dev); ST_UNLOCK(); reply(s, "550 %s", why); return; }
@@ -1713,9 +1748,14 @@ int main(int argc, char **argv)
 	boot_time = gettime();
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
-		/* Swiss: sda:/ sdb:/ sdc:/ (SD2SP2) fldrv:/; libogc: carda: cardb: sd:; gcremote: flippy: sda: sdb: sd2: */
+		/* Swiss: sda:/ sdb:/ sdc:/ (SD2SP2) fldrv:/ gcldr:/ mcpa:/ mcpb:/ mcpc:/ (MMCE);
+		 * libogc: carda: cardb: sd:; gcremote: its own folder names */
 		const char *a0 = argv[0];
-		if (!strncmp(a0, "sda", 3) || !strncmp(a0, "carda", 5)) launch_dev = 1;
+		if (!strncmp(a0, "gcl", 3)) launch_dev = 6;
+		else if (!strncmp(a0, "mcpa", 4) || !strncmp(a0, "mmca", 4)) launch_dev = 7;
+		else if (!strncmp(a0, "mcpb", 4) || !strncmp(a0, "mmcb", 4)) launch_dev = 8;
+		else if (!strncmp(a0, "mcpc", 4) || !strncmp(a0, "mmc2", 4)) launch_dev = 9;
+		else if (!strncmp(a0, "sda", 3) || !strncmp(a0, "carda", 5)) launch_dev = 1;
 		else if (!strncmp(a0, "sdb", 3) || !strncmp(a0, "cardb", 5)) launch_dev = 2;
 		else if (!strncmp(a0, "sdc", 3) || !strncmp(a0, "sd2", 3) || !strncmp(a0, "sd:", 3)) launch_dev = 3;
 		else if (!strncmp(a0, "fl", 2)) launch_dev = 0;
