@@ -33,7 +33,9 @@ def wait_for(path, secs=10):
         time.sleep(0.1)
     return False
 
-open(os.path.join(run, "mcb.present"), "w").close(); time.sleep(3.3)
+open(os.path.join(run, "mcb.present"), "w").close(); time.sleep(4)
+log.flush()
+check("a card put in is found without listing /", "Memory card B: found" in open(os.path.join(run, "server.log"), errors="replace").read())
 f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=30); f.login("a", "b"); f.nlst("/")
 save = gci(b"GPCB", b"pcsave", 2, 3)
 f.storbinary("STOR /memcard-b/s.gci", io.BytesIO(save))

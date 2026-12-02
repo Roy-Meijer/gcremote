@@ -49,6 +49,7 @@ static inline s32 LWP_MutexInit(mutex_t *m, bool recursive)
 }
 static inline s32 LWP_MutexLock(mutex_t m) { return pthread_mutex_lock(m); }
 static inline s32 LWP_MutexUnlock(mutex_t m) { return pthread_mutex_unlock(m); }
+static inline s32 LWP_MutexTryLock(mutex_t m) { return pthread_mutex_trylock(m); }
 
 /* counting semaphores (named sem_t in libogc; POSIX <semaphore.h> is not included here) */
 typedef struct shim_sem { pthread_mutex_t m; pthread_cond_t c; u32 count, max; } *sem_t;

@@ -7,6 +7,7 @@
 #define DVD_GC_MAGIC  0xC2339F3D
 
 static u8 dvd_hdr[0x440] ATTRIBUTE_ALIGN(32);
+#define DVD_TIMEOUT_MS 15000
 static char dvd_name[96];                    /* "" = no GameCube disc */
 
 #ifdef GCREMOTE_HOST
@@ -32,6 +33,27 @@ static int dvd_hw_mount(void)
 #else
 static dvdcmdblk dvd_blk;
 static int dvd_spun_up;
+static volatile int dvd_done;
+static s32 dvd_result;
+
+static void dvd_cb(s32 result, dvdcmdblk *blk) { dvd_result = result; dvd_done = 1; }
+
+/* waits for the command just started; a drive that never answers is given up on, so it
+ * cannot keep all cards locked (dvd_dead until the next rescan command) */
+static int dvd_wait(int started, const char *what)
+{
+	if (started < 0) return -1;
+	for (int ms = 0; !dvd_done; ms++) {
+		if (ms > DVD_TIMEOUT_MS) {
+			DVD_CancelAllAsync(NULL);
+			dvd_dead = 1;
+			say("Disc drive: no answer to %s, disc turned off until rescan\n", what);
+			return -1;
+		}
+		usleep(1000);
+	}
+	return dvd_result;
+}
 
 static int dvd_bypass(int on)
 {
@@ -50,7 +72,8 @@ static int dvd_hw_present(void)
 static int dvd_hw_mount(void)
 {
 	if (dvd_bypass(1) != FLIPPY_RESULT_OK) return -1;
-	int r = DVD_Mount();
+	dvd_done = 0;
+	int r = dvd_wait(DVD_MountAsync(&dvd_blk, dvd_cb), "spin-up");
 	dvd_bypass(0);
 	dvd_spun_up = r >= 0;
 	return dvd_spun_up ? 0 : -1;
@@ -62,10 +85,16 @@ static int dvd_hw_read(void *buf, u32 len, u64 off)
 	if (dvd_bypass(1) != FLIPPY_RESULT_OK) return -1;
 	int r = -1;
 	for (int tries = 0; tries < 3 && r < 0; tries++) {
-		if (!dvd_spun_up && DVD_Mount() >= 0) dvd_spun_up = 1;      /* the motor stops when idle */
+		if (!dvd_spun_up) {                                           /* the motor stops when idle */
+			dvd_done = 0;
+			if (dvd_wait(DVD_MountAsync(&dvd_blk, dvd_cb), "spin-up") >= 0) dvd_spun_up = 1;
+		}
+		if (dvd_dead) break;
 		DCInvalidateRange(buf, len);
-		r = DVD_ReadAbs(&dvd_blk, buf, len, off);
+		dvd_done = 0;
+		r = dvd_wait(DVD_ReadAbsAsync(&dvd_blk, buf, len, off, dvd_cb), "a read");
 		if (r < 0) dvd_spun_up = 0;
+		if (dvd_dead) break;
 	}
 	dvd_bypass(0);
 	return r < 0 ? -1 : 0;
@@ -76,7 +105,7 @@ static int dvd_hw_read(void *buf, u32 len, u64 off)
 static void dvd_refresh(void)
 {
 	dvd_name[0] = 0;
-	if (flippy_open_files || dvd_hw_mount() || dvd_hw_read(dvd_hdr, sizeof(dvd_hdr), 0)) return;
+	if (dvd_dead || flippy_open_files || dvd_hw_mount() || dvd_hw_read(dvd_hdr, sizeof(dvd_hdr), 0)) return;
 	const u8 *h = dvd_hdr;
 	if (((u32)h[0x1C] << 24 | h[0x1D] << 16 | h[0x1E] << 8 | h[0x1F]) != DVD_GC_MAGIC) return;
 	char title[64];
@@ -110,6 +139,7 @@ static int dvd_read(void *buf, u32 len, u64 off)
 {
 	static u8 bounce[IO_SIZE + 64] ATTRIBUTE_ALIGN(32);
 	if (flippy_open_files) return FLIPPY_RESULT_LOCKED;
+	if (dvd_dead) return FLIPPY_RESULT_DISK_ERR;
 	u8 *out = buf;
 	while (len) {
 		u64 start = off & ~31ULL;
