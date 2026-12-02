@@ -56,6 +56,16 @@ static const char conf_default[] =
 	"; set the clock from the internet\n"
 	"sync = on\n"
 	"\n"
+	"[backup]\n"
+	"; also copy every save backup to a share on a PC or NAS, e.g. \\\\mypc\\gamecube-backups\n"
+	"target = \n"
+	"user = \n"
+	"password = \n"
+	"\n"
+	"[disc]\n"
+	"; look for the original disc drive (with a FlippyDrive: through its bypass mode)\n"
+	"enabled = on\n"
+	"\n"
 	"[cards]\n"
 	"; SD card sectors read at a time: 8, 16, 32, 64 or 128. More is faster; some adapters fail at 64\n"
 	"sd_sectors = 8\n"
@@ -304,6 +314,7 @@ static void conf_load(const char *text)
 	B("clock", "sync", clock_sync);
 	B("memcard", "backup", mc_backup);
 	B("memcard", "replace", mc_replace);
+	B("disc", "enabled", disc);
 	if (!ini_get(text, "cards", "sd_sectors", v, sizeof(v))) {
 		int n = atoi(v);
 		if (n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;

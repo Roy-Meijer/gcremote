@@ -48,6 +48,16 @@ s = Server(); f = ftp()
 check("drive without a disc: empty /disc", "disc" in ls(f, "/") and ls(f, "/disc") == {})
 f.quit(); s.stop()
 
+# [disc] enabled = off: the drive is not looked for
+off = Server()
+os.makedirs(os.path.join(off.run, "flippyroot", ".gcremote"), exist_ok=True)
+off.stop()
+open(os.path.join(off.run, "flippyroot", ".gcremote", "config.ini"), "w").write("[disc]\nenabled = off\n")
+off.p = subprocess.Popen([BIN], cwd=off.run, stdout=off.log, stderr=subprocess.STDOUT, env=dict(os.environ, LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+time.sleep(2.5); f = ftp()
+check("disc drive switched off in config.ini", "disc" not in ls(f, "/"))
+f.quit(); off.stop()
+
 d = disc()
 s = Server(data=d); f = ftp()
 names = ls(f, "/dvd")
