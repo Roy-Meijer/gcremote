@@ -115,7 +115,13 @@ f.delete("/mcb/01-GCFG-cfgsave.gci")
 check("backup = off: no backup made", not os.path.exists(os.path.join(s.run, "flippyroot", ".gcremote", "backups")))
 f.quit(); s.stop()
 
-# 4. dhcp = off without an address falls back to DHCP
+# 4. SD read size from config.ini
+s = Server(ini="[cards]\nsd_sectors = 32\n")
+check("SD cards remounted with the read size from config.ini", "SD cards read 32 sectors at a time" in s.text() and "fatUnmount sda" in s.text(), s.text()[-400:])
+f = ftp(); check("SD card still there after the remount", "sda" in f.nlst("/"), f.nlst("/")); f.quit()
+s.stop()
+
+# 5. dhcp = off without an address falls back to DHCP
 s = Server(ini="[network]\ndhcp = off\n")
 check("dhcp off without address: DHCP anyway, with a note", "no address, using DHCP" in s.text() and port_open(PORT), s.text()[-300:])
 s.stop()

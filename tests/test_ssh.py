@@ -188,6 +188,10 @@ try:
     check("screenshot is a valid 640x480 PNG", im.size == (640, 480) and im.mode == "RGB" and px[0][0] > 250 and px[1][1] > 250, (im.size, px))
 except Exception as e:
     check("screenshot is a valid 640x480 PNG", False, str(e))
+open(os.path.join(RUN, "flippyroot", "bench.bin"), "wb").write(os.urandom(3 << 20))
+rc, out, err = sshcmd("bench /flippy/bench.bin; bench /flippy/bench.bin 1")
+check("bench reports the card speed (whole file, first MB)", out.count("KB/s") == 2 and "3072 KB in" in out and "1024 KB in" in out, out)
+os.remove(os.path.join(RUN, "flippyroot", "bench.bin"))
 print("\nssh: %d passed, %d failed" % (passes, len(fails)))
 for n in fails:
     print("  FAILED:", n)

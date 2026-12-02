@@ -81,6 +81,8 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | `[smb]` | `enabled`, `guest` |
 | `[clock]` | `timezone` (`+60 eu`), `sync` |
 | `[memcard]` | `backup` (copy before delete or replace), `replace` (uploads may replace saves) |
+| `[cards]` | `sd_sectors`: SD card sectors per read (8 to 128; more is faster, some adapters fail at 64). `bench <file>` measures it |
+| `[update]` | `repo`: the GitHub repository `update` looks in |
 
 Also in `.gcremote/`: the SSH host key and `backups/`.
 
