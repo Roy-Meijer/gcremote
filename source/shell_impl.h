@@ -33,6 +33,10 @@ typedef struct term {
 	int inlen, inpos;
 	int closed;
 	int failed;                  /* the last command reported an error (for &&) */
+	char *cap;                   /* output of a command before | goes here instead of the terminal */
+	int caplen, capmax;
+	const char *pin;             /* and is the input of the command after it */
+	int pinlen;
 	char hist[HIST_LEN][LINE_MAX_LEN];
 	int nhist;
 } term;
@@ -44,6 +48,11 @@ static session shells[MAX_SHELLS];
 static void term_write(term *t, const void *data, int n)
 {
 	if (t->closed || n <= 0) return;
+	if (t->cap) {
+		if (t->caplen + n > t->capmax) n = t->capmax - t->caplen;
+		if (n > 0) memcpy(t->cap + t->caplen, data, n), t->caplen += n;
+		return;
+	}
 	if (t->rawsend(t, data, n) < 0) t->closed = 1;
 }
 
@@ -56,7 +65,8 @@ static void term_puts(term *t, const char *str)
 		int len = nl ? nl - p : (int)strlen(p);
 		term_write(t, p, len);
 		if (!nl) break;
-		term_write(t, t->crlf ? "\r\n" : "\n", t->crlf ? 2 : 1);
+		if (t->crlf && !t->cap) term_write(t, "\r\n", 2);
+		else term_write(t, "\n", 1);
 		p = nl + 1;
 	}
 }
@@ -405,7 +415,7 @@ static void cmd_ls(cmdctx *c)
 			int w = 1;
 			for (int k = 0; k < dl.n; k++) { int l = strlen(dl.e[k].name) + (dl.e[k].isdir ? 1 : 0); if (l > w) w = l; }
 			w += 2;
-			int per = c->t->cols / w;
+			int per = c->t->cap ? 1 : c->t->cols / w;      /* one name per line into a pipe */
 			if (per < 1) per = 1;
 			for (int k = 0; k < dl.n; k++) {
 				char nm[260];
@@ -662,6 +672,7 @@ static const helpentry helptab[] = {
 	{ "ls",      "ls [-l] [path...]",           "list a folder",                 "-l shows date and size. Folders end in /. Also: ll, dir." },
 	{ "cd",      "cd [path]",                   "change folder",                 "Without a path: back to /. .. goes up one folder." },
 	{ "pwd",     "pwd",                         "show the current folder",       NULL },
+	{ "echo",    "echo text",                   "print text",                    NULL },
 	{ "mkdir",   "mkdir [-p] folder...",        "make a folder",                 "-p also makes missing folders on the way." },
 	{ "touch",   "touch file...",               "make an empty file",            "Leaves existing files alone." },
 	{ "cp",      "cp from... to",               "copy files or folders",         "Works between cards. Never overwrites: remove the target first. If 'to' is a folder, copies into it." },
@@ -669,8 +680,11 @@ static const helpentry helptab[] = {
 	{ "rm",      "rm [-r] path...",             "delete files",                  "-r deletes a folder with everything in it. A card itself cannot be deleted." },
 	{ "rmdir",   "rmdir folder...",             "delete an empty folder",        NULL },
 	{ "cat",     "cat file...",                 "print a text file",             "Ctrl-C stops it." },
-	{ "head",    "head [-n N] file",            "first lines of a file",         "N lines, 10 if not given." },
-	{ "tail",    "tail [-n N] file",            "last lines of a file",          "N lines, 10 if not given." },
+	{ "head",    "head [-n N] file",            "first lines of a file",         "N lines, 10 if not given. Also after a |." },
+	{ "grep",    "grep [-i -v -c -n] text [file...]", "lines that contain text",    "-i any case, -v lines without it, -c count, -n line numbers. Also after a |: ls | grep iso" },
+	{ "wc",      "wc [file...]",                "count lines, words, bytes",     "Also after a |: ls | wc" },
+	{ "sort",    "sort [-r] [file...]",         "sort lines",                    "-r reverse. Also after a |." },
+	{ "tail",    "tail [-n N] file",            "last lines of a file",          "N lines, 10 if not given. Also after a |." },
 	{ "hexdump", "hexdump [-s off] [-n len] file", "show bytes in hex",          "From offset off, len bytes (256 if not given). Also: xxd." },
 	{ "vi",      "vi file",                     "edit a text file",              "i insert, Esc stop inserting, :w save, :q quit, :wq both, :q! quit without saving. "
 	                                                                             "Also h j k l, w b, 0 $, gg G, x dd yy p u, /search n. Files up to 1 MB." },
@@ -841,6 +855,7 @@ static void man_build(lines_t *L, const helpentry *h, int width)
 /* less-like pager */
 static void pager(term *t, lines_t *L, const char *title)
 {
+	if (t->cap) { for (int i = 0; i < L->n; i++) term_printf(t, "%s\n", L->l[i]); return; }   /* into a pipe: plain text */
 	int top = 0, rows = t->rows - 1;
 	char search[128] = "", msg[160] = "";
 	term_puts(t, "\x1b[?1049h");
@@ -997,6 +1012,151 @@ static void cmd_config(term *t, int argc, char **argv)
 	say("Setting %s.%s changed\n", sec, key);
 }
 
+#define PIPE_MAX (1024 * 1024)
+
+/* "a | b | c": the output of each command is the input of the next (head, tail, grep, wc, sort, cat) */
+static int shell_run_pipe(term *t, char *seg)
+{
+	char *stage[8];
+	int n = 0, quote = 0;
+	stage[n++] = seg;
+	for (char *p = seg; *p && n < 8; p++) {
+		if (*p == '"') quote = !quote;
+		else if (*p == '\\' && p[1]) p++;
+		else if (!quote && *p == '|') { *p = 0; stage[n++] = p + 1; }
+	}
+	char *in = NULL;
+	int inlen = 0, end = 0;
+	for (int i = 0; i < n && !end && !t->closed; i++) {
+		char *out = NULL;
+		if (i < n - 1) {
+			out = malloc(PIPE_MAX);
+			if (!out) { term_err(t, "%s", "out of memory\n"); break; }
+			t->cap = out;
+			t->caplen = 0;
+			t->capmax = PIPE_MAX;
+		}
+		t->pin = in;
+		t->pinlen = inlen;
+		end = shell_run_one(t, stage[i]);
+		t->cap = NULL;
+		t->pin = NULL;
+		free(in);
+		in = out;
+		inlen = out ? t->caplen : 0;
+	}
+	free(in);
+	return end;
+}
+
+/* head, tail, grep, wc, sort on text from a pipe or a file */
+static int text_load(cmdctx *c, const char *arg, char **buf, int *len)
+{
+	char path[PATH_MAX_LEN];
+	vfile vf;
+	if (resolve(c, arg, path)) return -1;
+	int r = v_open(path, &vf, c->s->fi, 0, 0);
+	if (r) { term_err(c->t, "%s: %s\n", arg, errtext(r)); return -1; }
+	u32 n = vf.size > PIPE_MAX ? PIPE_MAX : (u32)vf.size;
+	*buf = malloc(n + 1);
+	r = !*buf;
+	for (u32 off = 0; !r && off < n; off += IO_SIZE) {
+		u32 k = n - off > IO_SIZE ? IO_SIZE : n - off;
+		if (v_read(&vf, c->s->buf, k, off)) r = 1;
+		else memcpy(*buf + off, c->s->buf, k);
+	}
+	v_close(&vf);
+	if (r) { free(*buf); term_err(c->t, "%s: read error\n", arg); return -1; }
+	*len = n;
+	return 0;
+}
+
+static int cmp_lines(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static void text_filter(cmdctx *c, const char *cmd, const char *buf, int len, int nlines, const char *pat, int opt_i, int opt_v, int opt_c, int opt_n, int opt_r)
+{
+	term *t = c->t;
+	int total = 0;
+	for (int i = 0; i < len; i++) if (buf[i] == '\n') total++;
+	if (len && buf[len - 1] != '\n') total++;
+	if (!strcmp(cmd, "wc")) {
+		int words = 0, inw = 0;
+		for (int i = 0; i < len; i++) { int sp = isspace((unsigned char)buf[i]); if (!sp && !inw) words++; inw = !sp; }
+		term_printf(t, "%7d %7d %7d\n", total, words, len);
+		return;
+	}
+	char **lines = malloc(sizeof(char *) * (total + 1));
+	char *copy = malloc(len + 1);
+	if (!lines || !copy) { free(lines); free(copy); term_err(t, "%s", "out of memory\n"); return; }
+	memcpy(copy, buf, len);
+	copy[len] = 0;
+	int k = 0;
+	for (char *p = copy; *p && k < total; ) {
+		lines[k++] = p;
+		char *nl = strchr(p, '\n');
+		if (!nl) break;
+		*nl = 0;
+		p = nl + 1;
+	}
+	for (int i = 0; i < k; i++) { int l = strlen(lines[i]); if (l && lines[i][l - 1] == '\r') lines[i][l - 1] = 0; }
+	if (!strcmp(cmd, "sort")) {
+		qsort(lines, k, sizeof(char *), cmp_lines);
+		for (int i = 0; i < k && !term_interrupted(t); i++) term_printf(t, "%s\n", lines[opt_r ? k - 1 - i : i]);
+	} else if (!strcmp(cmd, "grep")) {
+		int hits = 0;
+		for (int i = 0; i < k && !term_interrupted(t); i++) {
+			int m = 0;
+			for (const char *p = lines[i]; *p && !m; p++) m = opt_i ? !strncasecmp(p, pat, strlen(pat)) : !strncmp(p, pat, strlen(pat));
+			if (!*pat) m = 1;
+			if (m == opt_v) continue;
+			hits++;
+			if (opt_c) continue;
+			if (opt_n) term_printf(t, "%d:%s\n", i + 1, lines[i]);
+			else term_printf(t, "%s\n", lines[i]);
+		}
+		if (opt_c) term_printf(t, "%d\n", hits);
+		if (!hits) t->failed = 1;                      /* like grep: nothing found = failure, for && */
+	} else {
+		int from = !strcmp(cmd, "tail") && k > nlines ? k - nlines : 0;
+		for (int i = from; i < k && (i - from) < nlines && !term_interrupted(t); i++) term_printf(t, "%s\n", lines[i]);
+	}
+	free(lines);
+	free(copy);
+}
+
+static void cmd_text(cmdctx *c)
+{
+	const char *cmd = c->argv[0];
+	int nlines = 10, opt_i = 0, opt_v = 0, opt_c = 0, opt_n = 0, opt_r = 0, i = 1;
+	const char *pat = NULL;
+	for (; i < c->argc && c->argv[i][0] == '-' && c->argv[i][1]; i++) {
+		const char *o = c->argv[i];
+		if (!strcmp(o, "-n") && strcmp(cmd, "grep") && i + 1 < c->argc) nlines = atoi(c->argv[++i]);
+		else if (isdigit((unsigned char)o[1])) nlines = atoi(o + 1);
+		else for (const char *q = o + 1; *q; q++) {
+			if (*q == 'i') opt_i = 1; else if (*q == 'v') opt_v = 1; else if (*q == 'c') opt_c = 1;
+			else if (*q == 'n') opt_n = 1; else if (*q == 'r') opt_r = 1;
+		}
+	}
+	if (!strcmp(cmd, "grep")) {
+		if (i >= c->argc) { term_err(c->t, "%s", "usage: grep [-i] [-v] [-c] [-n] text [file...]\n"); return; }
+		pat = c->argv[i++];
+	}
+	if (nlines <= 0) nlines = 10;
+	if (i >= c->argc) {
+		if (!c->t->pin) { term_err(c->t, "usage: %s [options] file, or: command | %s\n", cmd, cmd); return; }
+		text_filter(c, cmd, c->t->pin, c->t->pinlen, nlines, pat, opt_i, opt_v, opt_c, opt_n, opt_r);
+		return;
+	}
+	for (; i < c->argc; i++) {
+		char *buf;
+		int len;
+		if (text_load(c, c->argv[i], &buf, &len)) continue;
+		text_filter(c, cmd, buf, len, nlines, pat, opt_i, opt_v, opt_c, opt_n, opt_r);
+		free(buf);
+	}
+}
+
 /* Runs a command line: commands separated by ; run one after another, && only while they work.
  * (Commands report failures on screen; && stops after a command printed an error line.) */
 static int shell_run(term *t, char *line)
@@ -1015,7 +1175,7 @@ static int shell_run(term *t, char *line)
 		}
 		if (!skip) {
 			t->failed = 0;
-			if (shell_run_one(t, seg)) return 1;
+			if (shell_run_pipe(t, seg)) return 1;
 			if (andand && t->failed) skip = 1;
 		} else if (!andand) skip = 0;                /* this skipped command ended at a ; */
 	}
@@ -1046,7 +1206,10 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "ll")) { argv[argc++] = "-l"; c.argc = argc; cmd_ls(&c); }
 	else if (!strcmp(cmd, "cd")) cmd_cd(&c);
 	else if (!strcmp(cmd, "pwd")) term_printf(t, "%s\n", s->cwd);
+	else if (!strcmp(cmd, "echo")) { for (int i = 1; i < argc; i++) term_printf(t, "%s%s", argv[i], i + 1 < argc ? " " : ""); term_puts(t, "\n"); }
+	else if (!strcmp(cmd, "cat") && argc == 1 && t->pin) term_write(t, t->pin, t->pinlen);
 	else if (!strcmp(cmd, "cat")) { for (int i = 1; i < argc; i++) show_file(&c, argv[i], 0, 0, 0, 0); }
+	else if (!strcmp(cmd, "grep") || !strcmp(cmd, "wc") || !strcmp(cmd, "sort") || ((!strcmp(cmd, "head") || !strcmp(cmd, "tail")) && t->pin)) cmd_text(&c);
 	else if (!strcmp(cmd, "head") || !strcmp(cmd, "tail")) {
 		u32 n = 10;
 		int i = 1;
