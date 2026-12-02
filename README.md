@@ -34,6 +34,8 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 - **Save backups:** before a save is deleted or replaced, a copy goes to
   `.gcremote/backups/memcard-a` (or `memcard-b`) on the card gcremote was started from.
   If that copy cannot be made, nothing is changed. To restore, copy the file back to `/memcard-a` or `/memcard-b`.
+  With `[backup] target = \\\\pc\\share\\folder` in `config.ini` every backup is also copied to a PC or NAS
+  (tried again every 10 minutes while the PC is off; `backup now` tries at once).
 - **Shell** (SSH or telnet): `ls cd cp mv rm mkdir cat head tail hexdump md5sum crc32 vi df cards
   format date hostname passwd config restart run reboot man help` and more, with `;`, `&&`, history and tab completion
 - **Format SD cards** as FAT32 (never the card gcremote was started from)
@@ -77,6 +79,8 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | `[smb]` | `enabled`, `guest` |
 | `[clock]` | `timezone` (`+60 eu`), `sync` |
 | `[memcard]` | `backup` (copy before delete or replace), `replace` (uploads may replace saves) |
+| `[backup]` | `target` (`\\pc\share\folder`), `user`, `password`: copy every save backup to a PC or NAS |
+| `[disc]` | `enabled`: look for the original disc drive |
 | `[cards]` | `sd_sectors`: SD card sectors per read (8 to 128; more is faster, some adapters fail at 64). `bench <file>` measures it |
 | `[update]` | `repo`: the GitHub repository `update` looks in |
 
@@ -110,6 +114,7 @@ These work in the emulated test setup but have not run on a console yet:
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 - `wget`, `unzip`, `git` and `update` on the console (tested against local servers and real sites from the Linux build)
+- Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers), and the real TV picture in `screenshot`
 

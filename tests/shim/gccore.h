@@ -77,6 +77,18 @@ static inline s32 LWP_SemPost(sem_t s)
 	pthread_mutex_unlock(&s->m);
 	return 0;
 }
+static inline s32 LWP_SemTimedWait(sem_t s, const struct timespec *rel)
+{
+	struct timespec abs;
+	clock_gettime(CLOCK_REALTIME, &abs);
+	abs.tv_sec += rel->tv_sec;
+	pthread_mutex_lock(&s->m);
+	int r = 0;
+	while (!s->count && r == 0) r = pthread_cond_timedwait(&s->c, &s->m, &abs);
+	if (s->count) { s->count--; r = 0; }
+	pthread_mutex_unlock(&s->m);
+	return r ? -1 : 0;
+}
 static inline s32 LWP_SemDestroy(sem_t s)
 {
 	pthread_cond_destroy(&s->c);

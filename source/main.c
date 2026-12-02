@@ -31,7 +31,7 @@
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02am"
+#define BUILD         "2026-12-02an"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -63,9 +63,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int ftp, telnet, ssh, smb, smb_guest, netbios, clock_sync;
 	int mc_backup, mc_replace;
 	int sd_sectors;
+	int disc;
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -280,7 +281,6 @@ static void probe_devices(void)
 
 	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_FAT) devices[i].mounted = !probe_block(i) && fat_try_mount(i);
 	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_MEMCARD) devices[i].mounted = mc_try_mount(i);
-	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_DVD) devices[i].mounted = !devices[6].mounted && dvd_hw_present();
 	last_rescan = gettime();
 }
 
@@ -655,6 +655,7 @@ static int v_read(vfile *vf, void *buf, u32 len, u32 off) { ST_LOCK(); int r = x
 static int v_write(vfile *vf, const void *buf, u32 len, u32 off) { ST_LOCK(); int r = x_write(vf, buf, len, off); ST_UNLOCK(); return r; }
 static int v_close(vfile *vf) { ST_LOCK(); int r = x_close(vf); ST_UNLOCK(); return r; }
 
+static void pcb_queue(const char *card_path);
 #include "memcard_impl.h"
 #include "dvd_impl.h"
 #include "config_impl.h"
@@ -1507,6 +1508,7 @@ static void site_format(session *s, char *arg)
 #include "https_impl.h"
 #include "zip_impl.h"
 #include "smb_impl.h"
+#include "pcbackup_impl.h"
 #include "gbp_impl.h"
 #include "screenshot_impl.h"
 
@@ -2055,6 +2057,8 @@ int main(int argc, char **argv)
 
 	conf_init();
 	update_startup();
+	for (int i = 1; i < NDEV; i++)                         /* the drive is looked for only when config.ini allows it */
+		if (devices[i].kind == DEV_DVD) devices[i].mounted = cfg.disc && !devices[6].mounted && dvd_hw_present();
 	if (cfg.sd_sectors != sd_page_sectors) {               /* remount the SD cards with the read size from config.ini */
 		sd_page_sectors = cfg.sd_sectors;
 		ST_LOCK();
@@ -2104,6 +2108,8 @@ int main(int argc, char **argv)
 	if (cfg.telnet) shell_start();
 	if (cfg.ssh) ssh_start();
 	if (cfg.smb) smb_start();
+	LWP_SemInit(&pcb_wake, 0, 64);
+	start_thread(&th, pcb_thread, NULL, 64 * 1024, "the PC backup");
 	netextra_start(gateway);
 	say("Services: FTP %s, telnet %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.telnet ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
 

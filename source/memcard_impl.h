@@ -179,6 +179,7 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 	if (!r && x_filesize(path) != (s64)n) r = -1;
 	if (r) { x_delete(path); say("Backup: could not write %s\n", path); return -1; }
 	say("Backup saved: %s\n", path);
+	pcb_queue(path);
 	return 0;
 }
 
