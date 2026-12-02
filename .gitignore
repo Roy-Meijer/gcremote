@@ -11,3 +11,4 @@ tests/test_format
 *.zip
 tests/libsmb2_host.a
 tests/smbobj/
+tests/libgcssh_host_tsan.a

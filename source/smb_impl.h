@@ -34,6 +34,10 @@ typedef struct {
 	int dl_loaded, dl_pos;
 	char pattern[128];
 	time_t mtime;
+	aio_req ra;               /* read-ahead: the block after the last read, read while that one is sent */
+	u8 *ra_buf;
+	u32 ra_off, ra_len;
+	int ra_pending;
 	int pipe;                 /* the srvsvc pipe: share lists for Explorer */
 	u8 *pout;                 /* its answer, waiting to be read */
 	int poutlen;
@@ -132,9 +136,18 @@ static void smb_file_id(smb_open *h, smb2_file_id id)
 }
 
 /* closes the card file behind a handle; the result of a memory card import shows here */
+static void smb_ra_drop(smb_open *h)
+{
+	if (h->ra_pending) aio_finish(&h->ra);
+	h->ra_pending = 0;
+	free(h->ra_buf);
+	h->ra_buf = NULL;
+}
+
 static int smb_io_close(smb_open *h)
 {
 	int r = 0;
+	smb_ra_drop(h);
 	if (h->mode) r = v_close(&h->vf);
 	h->mode = 0;
 	return r;
@@ -509,9 +522,25 @@ static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct s
 	u32 len = req->length;
 	if (len > SMB_IO_MAX) len = SMB_IO_MAX;
 	if (req->offset + len > h->size) len = h->size - req->offset;
-	u8 *buf = memalign(32, (len + 31) & ~31);
-	if (!buf) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INSUFFICIENT_RESOURCES);
-	if (v_read(&h->vf, buf, len, (u32)req->offset)) { free(buf); return smb_fail(smb2, SMB2_READ, SMB2_STATUS_UNEXPECTED_IO_ERROR); }
+	u8 *buf = NULL;
+	if (h->ra_pending && h->ra_off == req->offset && h->ra_len == len) {        /* read ahead already */
+		h->ra_pending = 0;
+		if (!aio_finish(&h->ra)) buf = h->ra_buf;
+		else free(h->ra_buf);
+		h->ra_buf = NULL;
+	} else smb_ra_drop(h);
+	if (!buf) {
+		buf = memalign(32, (len + 31) & ~31);
+		if (!buf) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INSUFFICIENT_RESOURCES);
+		if (v_read(&h->vf, buf, len, (u32)req->offset)) { free(buf); return smb_fail(smb2, SMB2_READ, SMB2_STATUS_UNEXPECTED_IO_ERROR); }
+	}
+	u64 next = req->offset + len;
+	if (h->mode == 1 && next < h->size && (h->ra_buf = memalign(32, (len + 31) & ~31))) {
+		h->ra_off = (u32)next;
+		h->ra_len = next + len > h->size ? (u32)(h->size - next) : len;
+		aio_start(&h->ra, &h->vf, h->ra_buf, h->ra_len, h->ra_off, 0);
+		h->ra_pending = 1;
+	}
 	rep->data = buf;
 	rep->data_length = len;
 	return 0;

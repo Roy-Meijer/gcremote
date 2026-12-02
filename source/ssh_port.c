@@ -12,10 +12,12 @@ static volatile u32 sink[1024];
 
 static u32 rotl(u32 x, int r) { return (x << r) | (x >> (32 - r)); }
 
+/* called from several threads, so each word is mixed in with an atomic xor */
 void gcremote_entropy_add(u32 v)
 {
-	u32 i = pool_pos++ & 15;
-	pool[i] = rotl(pool[i] ^ v, 7) * 0x9E3779B1u ^ pool[(i + 5) & 15];
+	u32 i = __atomic_fetch_add(&pool_pos, 1, __ATOMIC_RELAXED) & 15;
+	u32 other = __atomic_load_n(&pool[(i + 5) & 15], __ATOMIC_RELAXED);
+	__atomic_fetch_xor(&pool[i], rotl(v, 7) * 0x9E3779B1u ^ other, __ATOMIC_RELAXED);
 }
 
 static u32 jitter_sample(u32 salt)
@@ -34,7 +36,7 @@ static u32 jitter_sample(u32 salt)
 int gcremote_rand_seed(unsigned char *output, unsigned int sz)
 {
 	for (unsigned int i = 0; i < sz; i++) {
-		u32 acc = pool[i & 15] ^ i;
+		u32 acc = __atomic_load_n(&pool[i & 15], __ATOMIC_RELAXED) ^ i;
 		for (int k = 0; k < 48; k++) acc = rotl(acc, 5) ^ jitter_sample(acc + k);
 		gcremote_entropy_add(acc);
 		output[i] = (u8)(acc ^ acc >> 8 ^ acc >> 16 ^ acc >> 24);
