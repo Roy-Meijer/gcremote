@@ -7,3 +7,6 @@
 [submodule "lib/libsmb2"]
 	path = lib/libsmb2
 	url = https://github.com/sahlberg/libsmb2.git
+[submodule "lib/libogc2"]
+	path = lib/libogc2
+	url = https://github.com/extremscorner/libogc2

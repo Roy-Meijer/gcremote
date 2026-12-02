@@ -77,7 +77,7 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 
 | Section | Keys |
 |---------|------|
-| `[network]` | `name`, `dhcp` (on/off), `address`, `netmask`, `gateway`, `dns` |
+| `[network]` | `name`, `dhcp` (on/off), `address`, `netmask`, `gateway`, `dns`, `fast_driver` (a faster driver for the Broadband Adapter, about 6-9% faster) |
 | `[security]` | `password`: one password for FTP, telnet, SSH, SFTP and SMB (also set with `passwd`) |
 | `[ftp]` `[telnet]` `[ssh]` `[netbios]` | `enabled` |
 | `[smb]` | `enabled`, `guest` |
@@ -120,6 +120,7 @@ These work in the emulated test setup but have not run on a console yet:
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 - `unzip`, `git` and `update` on the console (`wget` over https works)
 - Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
+- Network adapters other than the Broadband Adapter (W5500, W6100/W6300, ENC28J60): libogc2 looks for them, so they should work
 - The GBA link cable (`/gba`, tested with an emulated GBA)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers)

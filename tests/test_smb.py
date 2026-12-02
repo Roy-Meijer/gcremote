@@ -145,6 +145,21 @@ if m.returncode == 0:
 else:
     print("(kernel SMB mount not available here, skipped:", m.stderr.decode().strip()[:100], ")")
 
+# clients that vanish without closing: once the 4 places are full, the longest silent one makes room
+import socket
+ghosts = []
+for _ in range(8):                         # until the server turns new clients away
+    try: ghosts.append(socket.create_connection(("127.0.0.1", int(PORT))))
+    except OSError: pass
+    time.sleep(0.3)
+    rc, out = smb("ls")
+    if rc != 0: break
+check("4 silent clients fill all places", rc != 0, out)
+time.sleep(5)
+rc, out = smb("ls")
+check("after a while a silent client makes room", rc == 0 and "flippy" in out, out)
+for g in ghosts: g.close()
+
 print("\nsmb: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
 sys.exit(1 if fails else 0)

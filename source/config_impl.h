@@ -24,6 +24,8 @@ static const char conf_default[] =
 	"gateway = \n"
 	"; empty: the gateway\n"
 	"dns = \n"
+	"; a faster driver for the network adapter (still being tested)\n"
+	"fast_driver = off\n"
 	"\n"
 	"[security]\n"
 	"; one password for FTP, telnet, SSH, SFTP and SMB. Empty: FTP, telnet and SSH need none,\n"
@@ -324,6 +326,7 @@ static void conf_load(const char *text)
 		if (n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;
 	}
 	B("gba", "enabled", gba);
+	B("network", "fast_driver", fast_driver);
 #undef B
 #undef IP
 	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; say("Settings: dhcp is off but there is no address, using DHCP\n"); }
