@@ -142,12 +142,12 @@ static int gb_read(const char *path, u8 *data, u32 n)
 	return r;
 }
 
-/* progress on the card ([gameboy] keep_progress): <key>.part (ROM, then save) and <key>.got (flags);
+/* progress on the card ([backup] cache_roms): <key>.part (ROM, then save) and <key>.got (flags);
  * load = 1 takes them back when a reading starts */
 static void gb_progress(int load)
 {
 	u8 *rom, *save, *got;
-	if (!cfg.gb_keep || gbpl_gb_parts(&rom, &save, &got)) return;
+	if (!cfg.rom_cache || gbpl_gb_parts(&rom, &save, &got)) return;
 	char name[24], key[40], part[PATH_MAX_LEN], gotp[PATH_MAX_LEN], f[48];
 	gb_names(gb_st.hdr, name, sizeof(name), key, sizeof(key));
 	u32 nrom = gb_st.romsize / 2048, nsave = gb_st.need - nrom;
@@ -613,13 +613,13 @@ static int gba_change_save(const gba_info_t *g, const u8 *data)
 	ST_LOCK();
 	char n[64];
 	snprintf(n, sizeof(n), "%s.sav", g->name);
-	if (!r && cfg.mc_backup && backup_save("gba", n, old, g->savesize)) r = MC_RESULT_NO_BACKUP;
+	if (!r && cfg.save_backup && backup_save("gba", n, old, g->savesize)) r = MC_RESULT_NO_BACKUP;
 	free(old);
 	if (r) return r;
 	ST_UNLOCK();
 	r = gba_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
 	ST_LOCK();
-	if (!r) say("GBA: save of %s %s%s\n", g->name, data ? "written" : "cleared", cfg.mc_backup ? " (old one in the backups folder)" : "");
+	if (!r) say("GBA: save of %s %s%s\n", g->name, data ? "written" : "cleared", cfg.save_backup ? " (old one in the backups folder)" : "");
 	return r;
 }
 

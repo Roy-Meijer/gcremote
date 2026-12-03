@@ -52,7 +52,7 @@ static void di_take_back(void);
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-03n"
+#define BUILD         "2026-12-03o"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -82,15 +82,15 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int dhcp;
 	char address[16], netmask[16], gateway[16], dns[16];
 	int ftp, telnet, ssh, smb, smb_guest, netbios, clock_sync;
-	int mc_backup, mc_replace;
+	int save_backup, mc_replace;          /* [backup] autobackup_saves, [memcard] replace */
 	int sd_sectors;
 	int disc;
 	int gba;
 	int fast_driver;
-	int gb_player, gb_keep;               /* [gameboy]: GBPL_OFF / GBPL_GBA / GBPL_GB, keep_progress */
+	int gb_player, rom_cache;             /* [gameboy] player: GBPL_OFF / GBPL_GBA / GBPL_GB; [backup] cache_roms */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 1 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 0 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -1907,7 +1907,8 @@ static const menu_item menu_items[] = {
 	{ "Network name (NetBIOS)", "netbios", "enabled", &cfg.netbios },
 	{ "Clock from the internet", "clock", "sync", &cfg.clock_sync },
 	{ "DHCP (off: address in config.ini)", "network", "dhcp", &cfg.dhcp },
-	{ "Memory card backups", "memcard", "backup", &cfg.mc_backup },
+	{ "Back up saves before a change", "backup", "autobackup_saves", &cfg.save_backup },
+	{ "Keep cartridge ROMs on the card", "backup", "cache_roms", &cfg.rom_cache },
 	{ "Uploads replace saves", "memcard", "replace", &cfg.mc_replace },
 	{ "GBA on the link cable", "gba", "enabled", &cfg.gba },
 	{ "Faster network driver (test)", "network", "fast_driver", &cfg.fast_driver },

@@ -63,7 +63,7 @@ check("config.ini made, old name and timezone kept", "name = cube7" in ini and "
 check("old password moved into config.ini", "password = secret77" in ini, ini)
 gc = os.path.join(s.run, "flippyroot", ".gcremote")
 check("old files removed", not os.path.exists(os.path.join(gc, "config.txt")) and not os.path.exists(os.path.join(gc, "ssh_password")))
-check("config.ini explains itself", "[memcard]" in ini and "; keep a copy" in ini, ini)
+check("config.ini explains itself", "[memcard]" in ini and "autobackup_saves = on" in ini and "; before a save is replaced" in ini, ini)
 try: ftp("a", "wrong"); check("FTP refuses a wrong password", False)
 except ftplib.error_perm as e: check("FTP refuses a wrong password", "530" in str(e), str(e))
 try:
@@ -103,7 +103,7 @@ def gci(game, name, blocks, seed):
     h = bytearray(b"\xff" * 64); h[0:4] = game; h[4:6] = b"01"; h[6] = 0xFF; h[7] = 0x02; h[8:40] = name.ljust(32, b"\0")
     struct.pack_into(">IIHHBBHHHI", h, 0x28, 1, 0x40, 0x5555, 0xAAAA, 0x04, 0, 17, blocks, 0xFFFF, 0x20)
     return bytes(h) + bytes((seed + i) & 0xFF for i in range(blocks * 8192))
-s = Server(ini="[memcard]\nreplace = off\nbackup = off\n")
+s = Server(ini="[memcard]\nreplace = off\n[backup]\nautobackup_saves = off\n")
 open(os.path.join(s.run, "mcb.present"), "w").close(); time.sleep(3.5)
 f = ftp()
 f.nlst("/")
@@ -112,7 +112,7 @@ try:
     f.storbinary("STOR /memcard-b/b.gci", io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 2))); check("replace = off refuses", False)
 except ftplib.error_perm as e: check("replace = off refuses, with the reason", "replacing is off" in str(e), str(e))
 f.delete("/memcard-b/01-GCFG-cfgsave.gci")
-check("backup = off: no backup made", not os.path.exists(os.path.join(s.run, "flippyroot", ".gcremote", "backups")))
+check("autobackup_saves = off: no backup made", not os.path.exists(os.path.join(s.run, "flippyroot", ".gcremote", "backups")))
 f.quit(); s.stop()
 
 # 4. SD read size from config.ini
