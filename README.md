@@ -41,6 +41,8 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   and about 25 over the cable. Uploading a `.sav` of the right size writes it to the cartridge,
   deleting it clears it; the old save is backed up first.
   The Player's GBA is started by gcremote itself, with a small program sent over the Player's serial port.
+  It is switched on only while it is needed (the first look at a cartridge takes about 8 seconds) and off
+  again after 20 seconds, so cartridges can be swapped while gcremote runs.
 - **Save backups:** before a save is deleted or replaced, a copy goes to
   `.gcremote/backups/memcard-a` (or `memcard-b`) on the card gcremote was started from.
   If that copy cannot be made, nothing is changed. To restore, copy the file back to `/memcard-a` or `/memcard-b`.
@@ -128,7 +130,7 @@ These work in the emulated test setup but have not run on a console yet:
 - Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
 - Network adapters other than the Broadband Adapter (W5500, W6100/W6300, ENC28J60): libogc2 looks for them, so they should work
 - The GBA link cable (`/gba-link-2` to `-4`, tested with an emulated GBA)
-- Writing or clearing a save through the Game Boy Player (reading the ROM, the save and the BIOS is tested)
+- Clearing a save through the Game Boy Player (reading the ROM, the save and the BIOS, and writing a save are tested)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers)
 

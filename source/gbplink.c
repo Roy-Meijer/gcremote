@@ -10,6 +10,8 @@
  *   0x1c keys     byte 31, a held key is 1
  * Powered up with START+SELECT held, the BIOS skips the cartridge and waits for a Normal-mode
  * multiboot (GBATEK); then gba/sio.c answers. Results like gbalink.c.
+ * The GBA is powered only for work and switched off after IDLE_MS; the cartridge slot bits can be
+ * read while it is off, and what the last look found is kept until the cartridge goes out.
  */
 #include <gccore.h>
 #include <stdio.h>
@@ -38,12 +40,15 @@ extern const u32 gba_mb_sio_gba_size;
 #define SIO_SI       0x04
 #define KEY_SELECT   0x04
 #define KEY_START    0x08
+#define IDLE_MS      20000
 
 static u8 blk[32] ATTRIBUTE_ALIGN(32);
 static mutex_t lock = LWP_MUTEX_NULL;
 static int ar_ready, booted, boot_failed, powered, restarted;
 static int handshake, lost;                /* our program runs: it holds its line low while it waits for a word */
 static u32 dump_left, dump_sum;
+static u64 last_use;
+static struct { int known; u8 hdr[0xC0]; s32 rom; u32 save; } kept;   /* the last look at the cartridge */
 char gbpl_note[96];
 
 static u32 ms_since(u64 t0) { return (u32)ticks_to_millisecs(diff_ticks(t0, gettime())); }
@@ -76,7 +81,7 @@ static void reg_set(u32 reg, u8 v) { memset(blk, 0, 32); blk[31] = v; gbp_dma(1,
 /* one 32-bit exchange: the GBA's word comes back */
 static u32 xchg(u32 out)
 {
-	u64 t0 = gettime();
+	u64 t0 = last_use = gettime();
 	if (handshake) while (reg_get(REG_SIOCNT) & SIO_SI) if (ms_since(t0) > 50) { lost = 1; return 0; }
 	memset(blk, 0, 32);
 	blk[28] = out >> 24; blk[29] = out >> 16; blk[30] = out >> 8; blk[31] = out;
@@ -90,14 +95,19 @@ static u32 xchg(u32 out)
 	return in;
 }
 
+/* the test register echoes a write inverted; a single check now and then fails, so it is retried */
 static int present(void)
 {
 	static u8 back[32] ATTRIBUTE_ALIGN(32);
-	memset(blk, 0x5A, 32);
-	gbp_dma(1, REG_TEST, blk);
-	gbp_dma(0, REG_TEST, back);
-	for (int i = 1; i < 32; i++) if (back[i] != 0xA5) return 0;
-	return 1;
+	for (int tries = 0; tries < 3; tries++) {
+		memset(blk, 0x5A, 32);
+		gbp_dma(1, REG_TEST, blk);
+		gbp_dma(0, REG_TEST, back);
+		int ok = 1;
+		for (int i = 1; i < 32; i++) if (back[i] != 0xA5) ok = 0;
+		if (ok) return 1;
+	}
+	return 0;
 }
 
 /* waits until the GBA offers SIO_READY */
@@ -209,21 +219,33 @@ void gbpl_stop(void)
 	powered = booted = 0;
 }
 
-int gbpl_find(void)
+/* the GBA on, our program answering */
+static int wake(void)
 {
-	if (!present()) { booted = 0; boot_failed = 0; return -1; }
-	u8 ctl = reg_get(REG_CONTROL);
-	if (!(ctl & CTL_CART)) { booted = 0; boot_failed = 0; snprintf(gbpl_note, sizeof(gbpl_note), "no cartridge"); return -1; }
-	if (ctl & CTL_GB) { snprintf(gbpl_note, sizeof(gbpl_note), "a Game Boy cartridge: not supported yet"); return -1; }
 	if (booted && !gba_sync(200)) return 0;
 	if (boot_failed) return -1;                                     /* tried for this cartridge */
 	if (booted) restarted = 1;
 	booted = 0;
 	for (int i = 0; i < 3 && !booted; i++) if (!boot()) booted = 1;
-	if (!booted) { boot_failed = 1; return -1; }
+	if (!booted) { boot_failed = 1; gbpl_stop(); return -1; }
 	snprintf(gbpl_note, sizeof(gbpl_note), restarted ? "program stopped answering, started again" : "program running");
 	restarted = 0;
 	return 0;
+}
+
+int gbpl_find(void)
+{
+	if (!present()) { booted = 0; boot_failed = 0; kept.known = 0; return -1; }
+	u8 ctl = reg_get(REG_CONTROL);
+	if (!(ctl & CTL_CART) || (ctl & CTL_GB)) {                      /* out, or a Game Boy cartridge: GBA off */
+		gbpl_stop();
+		boot_failed = 0;
+		kept.known = 0;
+		snprintf(gbpl_note, sizeof(gbpl_note), ctl & CTL_CART ? "a Game Boy cartridge: not supported yet" : "no cartridge");
+		return -1;
+	}
+	if (powered && ms_since(last_use) > IDLE_MS) gbpl_stop();
+	return kept.known ? 0 : wake();
 }
 
 static int command(int cmd, u32 ms)
@@ -233,9 +255,10 @@ static int command(int cmd, u32 ms)
 	return gba_sync(ms);
 }
 
-int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize)
+/* asks the cartridge itself (the GBA is switched on for it) and keeps the answer */
+static int live_info(u8 *hdr, s32 *romsize, u32 *savesize)
 {
-	if (command(SIO_INFO, 20000)) return -1;
+	if (wake() || command(SIO_INFO, 20000)) return -1;
 	*romsize = xchg(0);
 	*savesize = xchg(0);
 	for (int i = 0; i < 0xC0; i += 4) {
@@ -243,6 +266,20 @@ int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize)
 		hdr[i] = w; hdr[i + 1] = w >> 8; hdr[i + 2] = w >> 16; hdr[i + 3] = w >> 24;
 	}
 	if (lost) return -1;
+	memcpy(kept.hdr, hdr, 0xC0);
+	kept.rom = *romsize;
+	kept.save = *savesize;
+	kept.known = 1;
+	return *romsize < 0 ? 1 : 0;
+}
+
+/* what the last look found, while the cartridge stayed in */
+int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize)
+{
+	if (!kept.known) return live_info(hdr, romsize, savesize);
+	memcpy(hdr, kept.hdr, 0xC0);
+	*romsize = kept.rom;
+	*savesize = kept.save;
 	return *romsize < 0 ? 1 : 0;
 }
 
@@ -251,7 +288,7 @@ static int same_cart(const u8 *hdr)
 	u8 now[0xC0];
 	s32 rom;
 	u32 save;
-	int r = gbpl_info(now, &rom, &save);
+	int r = live_info(now, &rom, &save);
 	return r ? r : memcmp(now, hdr, 0xC0) ? 1 : 0;
 }
 
@@ -260,7 +297,7 @@ int gbpl_dump_begin(const u8 *hdr)
 	u8 now[0xC0];
 	s32 rom;
 	u32 save;
-	int r = gbpl_info(now, &rom, &save);
+	int r = live_info(now, &rom, &save);
 	if (r) return r;
 	if (memcmp(now, hdr, 0xC0)) return 1;
 	if (command(SIO_DUMP, 2000)) return -1;
@@ -301,7 +338,7 @@ int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size)
 	u8 now[0xC0];
 	s32 rom;
 	u32 save;
-	int r = gbpl_info(now, &rom, &save);
+	int r = live_info(now, &rom, &save);
 	if (r) return r;
 	if (memcmp(now, hdr, 0xC0) || save != size) return 1;
 	if (gba_sync(1000)) return -1;
@@ -313,7 +350,7 @@ int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size)
 
 int gbpl_bios(u8 *buf)
 {
-	if (command(SIO_BIOS, 5000)) return -1;
+	if (wake() || command(SIO_BIOS, 5000)) return -1;
 	u32 sum = 0;
 	for (int i = 0; i < 0x4000; i += 4) {
 		u32 w = xchg(0);
