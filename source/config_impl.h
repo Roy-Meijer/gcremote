@@ -3,7 +3,7 @@
  * included into main.c after memcard_impl.h. Missing keys keep their defaults.
  */
 
-#define CONF_MAX 4096
+#define CONF_MAX 8192
 #define SMB_DEFAULT_PW "gamecube"
 
 static char conf_card[16];               /* card that holds .gcremote/ */
@@ -273,6 +273,106 @@ static int ini_set(const char *text, const char *section, const char *key, const
 	return o < max ? o : -1;
 }
 
+/* where an addition to [section] goes: after its last line that is not blank; -1 when there is no such section */
+static int ini_section_end(const char *text, const char *section)
+{
+	char line[256];
+	int in = 0, end = -1;
+	for (const char *p = text; *p; ) {
+		int n = strcspn(p, "\n");
+		snprintf(line, sizeof(line), "%.*s", n < 255 ? n : 255, p);
+		const char *next = p + n + (p[n] == '\n');
+		char *l = ini_trim(line);
+		if (*l == '[') {
+			char *e = strchr(l, ']');
+			in = e && (int)strlen(section) == e - l - 1 && !strncasecmp(l + 1, section, e - l - 1);
+			if (in) end = (int)(next - text);
+		} else if (in && *l) end = (int)(next - text);
+		p = next;
+	}
+	return end;
+}
+
+/* adds block (whole lines) to [section], creating the section when it is missing; the length, or -1 */
+static int ini_add(const char *text, const char *section, const char *block, char *out, int max)
+{
+	int at = ini_section_end(text, section), len = (int)strlen(text), o;
+	if (at < 0) o = snprintf(out, max, "%s%s\n[%s]\n%s", text, len && text[len - 1] != '\n' ? "\n" : "", section, block);
+	else o = snprintf(out, max, "%.*s%s%s%s", at, text, at && text[at - 1] != '\n' ? "\n" : "", block, text + at);
+	return o < max ? o : -1;
+}
+
+/* Adds every setting of the current default that text does not have yet, with the comment lines above it,
+ * to the section it belongs in. Values and comments of the user stay as they are. A setting that moved
+ * keeps its old value. Returns how many were added, -1 if it does not fit. */
+static int conf_upgrade(const char *text, char *out, int max)
+{
+	char *cur = malloc(max), *tmp = malloc(max), sec[32] = "", block[1024] = "";
+	if (!cur || !tmp) { free(cur); free(tmp); return -1; }
+	snprintf(cur, max, "%s", text);
+	int added = 0, bad = 0;
+	for (const char *p = conf_default; *p && !bad; ) {
+		char line[256], v[96];
+		int n = strcspn(p, "\n");
+		snprintf(line, sizeof(line), "%.*s", n < 255 ? n : 255, p);
+		p += n + (p[n] == '\n');
+		if (line[0] == '[') {
+			char *e = strchr(line, ']');
+			snprintf(sec, sizeof(sec), "%.*s", e ? (int)(e - line - 1) : 0, line + 1);
+			block[0] = 0;
+		} else if (line[0] == ';') {
+			if (strlen(block) + strlen(line) + 2 < sizeof(block)) { strcat(block, line); strcat(block, "\n"); }
+		} else if (strchr(line, '=')) {
+			char key[48];
+			snprintf(key, sizeof(key), "%.*s", (int)strcspn(line, " ="), line);
+			if (ini_get(cur, sec, key, v, sizeof(v))) {
+				char add[1400];
+				if (!strcmp(sec, "backup") && !strcmp(key, "autobackup_saves") && !ini_get(cur, "memcard", "backup", v, sizeof(v)))
+					snprintf(line, sizeof(line), "%s = %s", key, v);                 /* was [memcard] backup */
+				snprintf(add, sizeof(add), "\n%s%s\n", block, line);
+				int r = ini_add(cur, sec, add, tmp, max);
+				if (r < 0) bad = 1;
+				else { snprintf(cur, max, "%s", tmp); added++; }
+			}
+			block[0] = 0;
+		} else block[0] = 0;
+	}
+	if (!bad) snprintf(out, max, "%s", cur);
+	free(cur);
+	free(tmp);
+	return bad ? -1 : added;
+}
+
+/* At start: an untouched copy of an older default is replaced by the new default; a file the user changed
+ * gets the new settings added with their explanation. config.default remembers the default last written;
+ * config-example.ini always shows the current one. text is replaced by what is in use now. */
+static void conf_refresh(char *text)
+{
+	char *old = malloc(CONF_MAX), *out = malloc(CONF_MAX);
+	if (!old || !out) { free(old); free(out); return; }
+	int dl = (int)strlen(conf_default), tl = (int)strlen(text);
+	int on = conf_read("config.default", (u8 *)old, CONF_MAX - 1);
+	if (on == dl && !memcmp(old, conf_default, dl) && tl == dl && !memcmp(text, conf_default, dl)) goto example;   /* all current */
+	if (on > 0 && on == tl && !memcmp(old, text, on)) {                  /* never changed: the new default */
+		if (!conf_write("config.ini", (const u8 *)conf_default, dl)) {
+			snprintf(text, CONF_MAX, "%s", conf_default);
+			say("Settings: config.ini was not changed by anyone, now the new defaults\n");
+		}
+	} else {
+		int n = conf_upgrade(text, out, CONF_MAX);
+		if (n > 0 && !conf_write("config.ini", (const u8 *)out, (int)strlen(out))) {
+			snprintf(text, CONF_MAX, "%s", out);
+			say("Settings: %d new setting%s added to config.ini, with an explanation\n", n, n == 1 ? "" : "s");
+		} else if (n < 0) say("Settings: could not add new settings to config.ini (too big)\n");
+	}
+	conf_write("config.default", (const u8 *)conf_default, dl);
+example:
+	on = conf_read("config-example.ini", (u8 *)old, CONF_MAX - 1);
+	if (on != dl || memcmp(old, conf_default, dl)) conf_write("config-example.ini", (const u8 *)conf_default, dl);
+	free(old);
+	free(out);
+}
+
 static int conf_text(char *buf, int max)
 {
 	int n = conf_read("config.ini", (u8 *)buf, max - 1);
@@ -387,11 +487,14 @@ static void conf_init(void)
 		}
 		free(out);
 		if (!conf_write("config.ini", (const u8 *)text, strlen(text))) {
+			conf_write("config.default", (const u8 *)conf_default, strlen(conf_default));
+			conf_write("config-example.ini", (const u8 *)conf_default, strlen(conf_default));
 			conf_remove("config.txt");
 			conf_remove("ssh_password");
 			say("Settings: made %s/config.ini\n", conf_dir);
 		}
 	}
+	else conf_refresh(text);
 	conf_load(text);
 	free(text);
 }
