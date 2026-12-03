@@ -52,7 +52,7 @@ static void di_take_back(void);
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-02bl"
+#define BUILD         "2026-12-03cq"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -165,7 +165,7 @@ static device devices[] = {
 	{ "mmcb",   "mmce-b",    "MMCE in Slot B",   DEV_FAT,    get_io_mmcb,  0 },
 	{ "mmc2",   "mmce-sp2",  "MMCE (port 2)",    DEV_FAT,    get_io_mmc2,  0 },
 	{ "dvd",    "disc",      "Disc drive",       DEV_DVD,    NULL,         0 },
-	{ "gba",    "gba",       "GBA (link cable)", DEV_GBA,    NULL,         0 },
+	{ "gba",    "gba",       "GBA",              DEV_GBA,    NULL,         0 },
 };
 #define NDEV ((int)(sizeof(devices) / sizeof(devices[0])))
 #define GBA_DEV (NDEV - 1)
@@ -1183,7 +1183,7 @@ static const char *refusal_text(int r)
 	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
 	case GBA_RESULT_BUSY: return "The GBA is busy dumping the game, try again when that is done";
 	case GBA_RESULT_SIZE: return "Wrong size: a save must be exactly as big as the cartridge's save";
-	case GBA_RESULT_LINK: return "The GBA did not answer on the link cable";
+	case GBA_RESULT_LINK: return "The GBA did not answer";
 	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
 	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
 	default: return "Write error on card";
@@ -1887,7 +1887,7 @@ static const menu_item menu_items[] = {
 	{ "DHCP (off: address in config.ini)", "network", "dhcp", &cfg.dhcp },
 	{ "Memory card backups", "memcard", "backup", &cfg.mc_backup },
 	{ "Uploads replace saves", "memcard", "replace", &cfg.mc_replace },
-	{ "GBA on the link cable", "gba", "enabled", &cfg.gba },
+	{ "GBA (Player or link cable)", "gba", "enabled", &cfg.gba },
 	{ "Faster network driver (test)", "network", "fast_driver", &cfg.fast_driver },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
@@ -2052,6 +2052,7 @@ static void stop_cards(void)
 {
 	ST_LOCK();                                   /* never released */
 	di_to_flippy();                              /* the next program finds the FlippyDrive as usual */
+	gbpl_stop();
 	if (devices[0].mounted) flippy_closefrom(1);
 	for (int i = 1; i < NDEV; i++)
 		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else if (devices[i].kind == DEV_FAT) fat_unmount_all(i); }

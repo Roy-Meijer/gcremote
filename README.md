@@ -21,7 +21,8 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/gcloader` | GC Loader SD card |
   | `/mmce-a`, `/mmce-b`, `/mmce-sp2` | the SD card inside an MMCE memory card emulator (such as the MemCard PRO GC); its current virtual card also shows as `/memcard-a` or `/memcard-b` |
   | `/disc` | the disc in the original drive, as `<title> [<ID>].iso` (read only) |
-  | `/gba` | a GBA on the link cable (controller port 2 to 4), see below |
+  | `/gba-player` | the GBA cartridge in a Game Boy Player (no cable, no Player disc), see below |
+  | `/gba-link-2` to `/gba-link-4` | a GBA on the link cable in controller port 2 to 4 |
 
   The short names of older versions (`sda`, `sdb`, `sd2`, `mca`, `mcb`, `gcl`, `dvd`...) still work in paths.
 
@@ -34,9 +35,12 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   Download to back up, upload to restore. `.gcs` (GameShark) and `.sav` (MaxDrive / Action Replay)
   are converted on upload. Uploading a save that is already on the card replaces it.
   `card.raw` is the whole card as one Dolphin image; uploading a `.raw` imports every save in it.
-- **GBA on the link cable:** `/gba` shows the cartridge as `<title> [<ID>].gba`, its save as `.sav` and
-  `gba_bios.bin`. The ROM is dumped once (this takes minutes) and then read from `.gcremote/gba`.
-  Uploading a `.sav` of the right size writes it to the cartridge, deleting it clears it; the old save is backed up first.
+- **GBA cartridges:** in a Game Boy Player (`/gba-player`) or in a GBA on the link cable (`/gba-link-2` to `-4`).
+  The folder shows the cartridge as `<title> [<ID>].gba`, its save as `.sav` and `gba_bios.bin`.
+  The ROM is dumped once and then read from `.gcremote/gba`: 16 MB takes about 4 minutes in the Player
+  and about 25 over the cable. Uploading a `.sav` of the right size writes it to the cartridge,
+  deleting it clears it; the old save is backed up first.
+  The Player's GBA is started by gcremote itself, with a small program sent over the Player's serial port.
 - **Save backups:** before a save is deleted or replaced, a copy goes to
   `.gcremote/backups/memcard-a` (or `memcard-b`) on the card gcremote was started from.
   If that copy cannot be made, nothing is changed. To restore, copy the file back to `/memcard-a` or `/memcard-b`.
@@ -87,7 +91,7 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | `[memcard]` | `backup` (copy before delete or replace), `replace` (uploads may replace saves) |
 | `[backup]` | `target` (`\\pc\share\folder`), `user`, `password`: copy every save backup to a PC or NAS |
 | `[disc]` | `enabled`: look for the original disc drive |
-| `[gba]` | `enabled`: look for a GBA on the link cable |
+| `[gba]` | `enabled`: look for a Game Boy Player and for a GBA on the link cable |
 | `[cards]` | `sd_sectors`: SD card sectors per read (8 to 128; more is faster, some adapters fail at 64). `bench <file>` measures it |
 | `[update]` | `repo`: the GitHub repository `update` looks in |
 
@@ -123,7 +127,8 @@ These work in the emulated test setup but have not run on a console yet:
 - `unzip`, `git` and `update` on the console (`wget` over https works)
 - Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
 - Network adapters other than the Broadband Adapter (W5500, W6100/W6300, ENC28J60): libogc2 looks for them, so they should work
-- The GBA link cable (`/gba`, tested with an emulated GBA)
+- The GBA link cable (`/gba-link-2` to `-4`, tested with an emulated GBA)
+- Writing or clearing a save through the Game Boy Player (reading the ROM, the save and the BIOS is tested)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers)
 
@@ -137,4 +142,4 @@ Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file A
 GBA link cable protocol and save code after [FIX94's GBA Link Cable Dumper](https://github.com/FIX94/gba-link-cable-dumper) (MIT)
 and libSave from SendSave by Chishm.
 Root certificates from the Mozilla CA list (`tools/make_cacerts.py`).
-Game Boy Player register layout from [Dolphin](https://github.com/dolphin-emu/dolphin).
+Game Boy Player register layout from [Dolphin](https://github.com/dolphin-emu/dolphin), the multiboot protocol from [GBATEK](https://problemkaputt.de/gbatek.htm).

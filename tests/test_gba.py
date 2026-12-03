@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A GBA on the link cable as /gba (tests/fakegba.c plays the GBA).
+"""A GBA on the link cable as /gba-link-2 (tests/fakegba.c plays the GBA).
 usage: test_gba.py <host binary> <parent dir>"""
 import ftplib, io, os, subprocess, sys, tempfile, time
 BIN, PARENT = sys.argv[1:3]
@@ -26,8 +26,8 @@ def get(f, path):
     b = io.BytesIO(); f.retrbinary("RETR " + path, b.write); return b.getvalue()
 
 f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=60); f.login("a", "b")
-check("gba folder in the root", "gba" in f.nlst("/"), f.nlst("/"))
-names = sorted(f.nlst("/gba"))
+check("gba-link-2 folder in the root (controller port 2)", "gba-link-2" in f.nlst("/"), f.nlst("/"))
+names = sorted(f.nlst("/gba-link-2"))
 check("cartridge, save and BIOS listed", names == ["TESTGAME [ATSE01].gba", "TESTGAME [ATSE01].sav", "gba_bios.bin"], names)
 check("save read", get(f, "/gba/TESTGAME [ATSE01].sav") == save)
 
@@ -63,7 +63,7 @@ os.remove(os.path.join(run, "gba.rom")); os.remove(os.path.join(run, "gba.sav"))
 open(os.path.join(run, "gba.link"), "w").close(); time.sleep(3.5)
 check("no cartridge: only the BIOS", f.nlst("/gba") == ["gba_bios.bin"], f.nlst("/gba"))
 os.remove(os.path.join(run, "gba.link")); time.sleep(3.5)
-check("GBA unplugged: folder gone", "gba" not in f.nlst("/"), f.nlst("/"))
+check("GBA unplugged: folder gone", not [n for n in f.nlst("/") if n.startswith("gba")], f.nlst("/"))
 f.quit()
 p.send_signal(15)
 try: p.wait(8)

@@ -3,53 +3,14 @@
  * Based on FIX94's GBA Link Cable Dumper (MIT, Copyright (C) 2016 FIX94); BIOS dump by Dark Fader.
  * Changes: no libgba, JOYSTAT flag 0x20 tells the GameCube it runs, sizes are measured once per cartridge.
  */
-#include "gba.h"
-#include "libsave.h"
+#include "cart.h"
 
-#define REG_WAITCNT (*(vu16 *)(REG_BASE + 0x204))
 #define JOY_WRITE 2              /* the GameCube wrote JOYRE */
 #define JOY_READ  4              /* the GameCube read JOYTR */
 #define JOY_RW    6
 
-u8 save_data[0x20000] __attribute__((section(".sbss")));
-
-static s32 game_size(void)
-{
-	if (*(vu32 *)0x08000004 != 0x51AEFF24) return -1;      /* no cartridge (Nintendo logo missing) */
-	s32 i;
-	for (i = 1 << 20; i < 1 << 25; i <<= 1) {
-		vu16 *rom = (vu16 *)(0x08000000 + i);
-		int end = 1;
-		for (int j = 0; j < 0x1000; j++) if (rom[j] != j) { end = 0; break; }
-		if (end) break;                                    /* open bus past the end reads as the address */
-	}
-	return i;
-}
-
 static void wait_write(void) { while (!(REG_HS_CTRL & JOY_WRITE)); REG_HS_CTRL |= JOY_RW; }
 static void wait_read(void) { while (!(REG_HS_CTRL & JOY_READ)); REG_HS_CTRL |= JOY_RW; }
-
-static void get_save(u32 size)
-{
-	switch (size) {
-	case 0x200: GetSave_EEPROM_512B(save_data); break;
-	case 0x2000: GetSave_EEPROM_8KB(save_data); break;
-	case 0x8000: GetSave_SRAM_32KB(save_data); break;
-	case 0x10000: GetSave_FLASH_64KB(save_data); break;
-	case 0x20000: GetSave_FLASH_128KB(save_data); break;
-	}
-}
-
-static void put_save(u32 size)
-{
-	switch (size) {
-	case 0x200: PutSave_EEPROM_512B(save_data); break;
-	case 0x2000: PutSave_EEPROM_8KB(save_data); break;
-	case 0x8000: PutSave_SRAM_32KB(save_data); break;
-	case 0x10000: PutSave_FLASH_64KB(save_data); break;
-	case 0x20000: PutSave_FLASH_128KB(save_data); break;
-	}
-}
 
 int main(void)
 {
@@ -126,12 +87,7 @@ int main(void)
 				u32 ime = REG_IME;
 				REG_IME = 0;
 				for (i = 0; i < 0x4000; i += 4) {
-					/* the lower bits are inaccurate, so each byte is read on its own */
-					u32 a = MidiKey2Freq((const void *)(i - 4), 180 - 12, 0) * 2;
-					u32 b = MidiKey2Freq((const void *)(i - 3), 180 - 12, 0) * 2;
-					u32 c = MidiKey2Freq((const void *)(i - 2), 180 - 12, 0) * 2;
-					u32 d = MidiKey2Freq((const void *)(i - 1), 180 - 12, 0) * 2;
-					REG_JOYTR = (a >> 24 << 24) | (d >> 24 << 16) | (c >> 24 << 8) | (b >> 24);
+					REG_JOYTR = bios_word(i);
 					wait_read();
 				}
 				REG_IME = ime;

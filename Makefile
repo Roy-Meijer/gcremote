@@ -24,7 +24,7 @@ export OUTPUT  := $(CURDIR)/$(TARGET)
 export VPATH   := $(CURDIR)/$(SOURCES)
 export DEPSDIR := $(CURDIR)/$(BUILD)
 export LD      := $(CC)
-export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o gcif_std.o
+export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o gba_mb_sio.o gcif_std.o
 export INCLUDE := -I$(CURDIR)/$(SOURCES) -I$(CURDIR)/$(WOLFSSL) -I$(CURDIR)/$(WOLFSSH) -I$(CURDIR)/$(BUILD) -I$(LIBOGC_INC) $(foreach dir,$(PORTLIBS),-I$(dir)/include)
 export LIBPATHS := -L$(LIBOGC_LIB) $(foreach dir,$(PORTLIBS),-L$(dir)/lib)
 
@@ -42,7 +42,7 @@ WOLF_FLAGS = -O2 -g $(MACHDEP) -ffunction-sections -fdata-sections $(DEFS) -I$(S
 
 .PHONY: all clean dist
 
-all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s
+all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 $(BUILD)/wolf/crypt_%.o: $(WOLFSSL)/wolfcrypt/src/%.c $(SOURCES)/user_settings.h
@@ -66,12 +66,15 @@ $(BUILD)/libgcssh.a: $(WOLF_O)
 
 # the program sent to a GBA on the link cable (devkitARM)
 ARMBIN := $(DEVKITPRO)/devkitARM/bin/arm-none-eabi-
-$(BUILD)/gba_mb.s: $(wildcard gba/*.c gba/*.h)
+# the programs sent to a GBA: over the link cable (main.c) and inside a Game Boy Player (sio.c)
+GBA_SHARED := gba/cart.c gba/libsave.c
+$(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s: $(wildcard gba/*.c gba/*.h) source/gbpsio.h
 	@mkdir -p $(BUILD)
-	@echo gba payload
-	@$(ARMBIN)gcc -mthumb -mthumb-interwork -mcpu=arm7tdmi -O2 -Wall -specs=gba_mb.specs $(filter %.c,$^) -o $(BUILD)/gba_mb.elf
-	@$(ARMBIN)objcopy -O binary $(BUILD)/gba_mb.elf $(BUILD)/gba_mb.gba
-	@bin2s -a 32 $(BUILD)/gba_mb.gba > $@
+	@echo $(notdir $@)
+	@$(ARMBIN)gcc -mthumb -mthumb-interwork -mcpu=arm7tdmi -O2 -Wall -specs=gba_mb.specs \
+		$(if $(findstring sio,$@),gba/sio.c,gba/main.c) $(GBA_SHARED) -o $(@:.s=.elf)
+	@$(ARMBIN)objcopy -O binary $(@:.s=.elf) $(@:.s=.gba)
+	@bin2s -a 32 $(@:.s=.gba) > $@
 
 VERSION := $(shell sed -n 's/^\#define VERSION *"\(.*\)".*/\1/p' $(SOURCES)/main.c)
 
