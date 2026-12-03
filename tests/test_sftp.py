@@ -47,10 +47,10 @@ check("reput (resume upload)", rc == 0 and readf("flippy", "sf/resume.bin") == p
 # rename, across cards, never overwrites
 rc, out, err = sftp(["rename /flippy/sf/small.txt /flippy/sf/renamed.txt"])
 check("rename", rc == 0 and readf("flippy", "sf/renamed.txt") == small and readf("flippy", "sf/small.txt") is None, (rc, err))
-rc, out, err = sftp(["rename /flippy/sf/renamed.txt /sda/moved.txt"])
+rc, out, err = sftp(["rename /flippy/sf/renamed.txt /sd-slot-a/moved.txt"])
 check("rename across cards moves", rc == 0 and readf("sda", "moved.txt") == small, (rc, err))
 open(disk("flippy", "sf/keep.txt"), "wb").write(b"keep me")
-rc, out, err = sftp(["rename /sda/moved.txt /flippy/sf/keep.txt"])
+rc, out, err = sftp(["rename /sd-slot-a/moved.txt /flippy/sf/keep.txt"])
 check("rename onto an existing file fails", rc != 0 and readf("flippy", "sf/keep.txt") == b"keep me" and readf("sda", "moved.txt") == small, (rc, err))
 # remove, rmdir rules
 rc, out, err = sftp(["rmdir /flippy/sf"])
@@ -64,13 +64,13 @@ check("get of a missing file fails", rc != 0 and "not found" in err.lower(), (rc
 rc, out, err = sftp(["put small.txt /flippy/sf"])
 check("put onto a folder name keeps the folder", os.path.isdir(disk("flippy", "sf")), (rc, err))
 os.remove(disk("flippy", "sf/small.txt")) if os.path.exists(disk("flippy", "sf/small.txt")) else None
-rc, out, err = sftp(["rm /sda/moved.txt", "rm /flippy/sf/keep.txt", "rm /flippy/sf/big.bin", "rm /flippy/sf/resume.bin", "rmdir /flippy/sf"])
+rc, out, err = sftp(["rm /sd-slot-a/moved.txt", "rm /flippy/sf/keep.txt", "rm /flippy/sf/big.bin", "rm /flippy/sf/resume.bin", "rmdir /flippy/sf"])
 check("rm + rmdir", rc == 0 and not os.path.exists(disk("flippy", "sf")) and readf("sda", "moved.txt") is None, (rc, err))
 # scp in SFTP mode, recursive
 os.makedirs(os.path.join(LOCAL, "tree/sub"), exist_ok=True)
 open(os.path.join(LOCAL, "tree/a.txt"), "wb").write(b"A")
 open(os.path.join(LOCAL, "tree/sub/b.bin"), "wb").write(os.urandom(70000))
-p = subprocess.run(["scp", "-s", "-r", "-P", PORT] + OPTS + [os.path.join(LOCAL, "tree"), "gc@127.0.0.1:/sd2/"], capture_output=True, timeout=120)
+p = subprocess.run(["scp", "-s", "-r", "-P", PORT] + OPTS + [os.path.join(LOCAL, "tree"), "gc@127.0.0.1:/sd2sp2/"], capture_output=True, timeout=120)
 check("scp -s -r upload", p.returncode == 0 and readf("sd2", "tree/a.txt") == b"A" and readf("sd2", "tree/sub/b.bin") == open(os.path.join(LOCAL, "tree/sub/b.bin"), "rb").read(), p.stderr[-300:])
 shutil.rmtree(disk("sd2", "tree"), ignore_errors=True)
 # unicode and spaces

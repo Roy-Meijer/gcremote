@@ -52,7 +52,7 @@ static void di_take_back(void);
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-03k3"
+#define BUILD         "2026-12-03m"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -359,8 +359,7 @@ static int split_path(const char *path, char *rest)
 	const char *slash = strchr(p, '/');
 	int len = slash ? slash - p : (int)strlen(p);
 	for (int i = 0; i < NDEV; i++) {
-		if (((int)strlen(devices[i].folder) == len && !strncasecmp(p, devices[i].folder, len)) ||
-		    ((int)strlen(devices[i].name) == len && !strncmp(p, devices[i].name, len))) {
+		if ((int)strlen(devices[i].folder) == len && !strncasecmp(p, devices[i].folder, len)) {
 			if (!devices[i].mounted) return -2;
 			strcpy(rest, slash ? slash : "/");
 			return i;
@@ -1555,7 +1554,7 @@ static void site_format(session *s, char *arg)
 	char *a = arg, *b = strchr(arg, ' ');
 	if (b) { *b++ = 0; while (*b == ' ') b++; } else b = "";
 	int dev = -1;
-	for (int i = 0; i < NDEV; i++) if (!strcasecmp(a, devices[i].folder) || !strcmp(a, devices[i].name)) dev = i;
+	for (int i = 0; i < NDEV; i++) if (!strcasecmp(a, devices[i].folder)) dev = i;
 	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. sd-slot-b sd-slot-b"); return; }
 	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive card cannot be formatted from here"); return; }
 	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (sd-slot-a, sd-slot-b, sd2sp2, gcloader, mmce-a, mmce-b, mmce-sp2)"); return; }
