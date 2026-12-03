@@ -131,6 +131,20 @@ static atomic_int ring_opens;              /* GBA ROM files open while cache_rom
 static int gb_rom_keep;                    /* this cartridge's ROM was collected for a copy: kept while RAM allows */
 #define RAM_RESERVE (6u << 20)             /* a ROM kept in RAM for the next copy leaves this much free */
 
+/* memory is short: ROM copies kept in RAM for a next copy go (one being copied right now stays) */
+static void ram_release(void)
+{
+	if (!ring_opens && !gba_dumping && !gba_want_dump) {
+		LWP_MutexLock(gba_state);
+		free(ring);
+		ring = NULL;
+		ring_cap = 0;
+		gba_dumped = 0;
+		LWP_MutexUnlock(gba_state);
+	}
+	if (gb_rom_keep && !gb_rom_opens) { gb_rom_keep = 0; if (!cfg.rom_cache) gbpl_gb_want_rom(0); }
+}
+
 /* free memory for malloc: the heap's unused part plus what is left above it */
 static u32 ram_free(void)
 {
@@ -616,11 +630,11 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	}
 	if (kind == GBA_SAV && write) {                             /* collected here, written on close */
 		if (offset) return FLIPPY_RESULT_DENIED;
-		vf->mem = memalign(32, 0x20000);
-		if (!vf->mem) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
-		vf->mcap = 0x20000;
+		vf->mem = NULL;
+		vf->mlen = 0;
+		vf->mcap = SAVE_MAX;
 		vf->size = 0;
-		return 0;
+		return mem_grow(vf, SAVE_MAX) ? FLIPPY_RESULT_NOT_ENOUGH_CORE : 0;
 	}
 	if (write) return FLIPPY_RESULT_DENIED;                    /* the ROM and BIOS are read only */
 	if (kind == GBA_ROM && g.gb && !cfg.rom_cache) { gb_rom_opens++; vf->size = g.romsize; vf->mcap = GB_LIVE; return 0; }
