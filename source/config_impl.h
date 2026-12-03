@@ -60,6 +60,12 @@ static const char conf_default[] =
 	"sync = on\n"
 	"\n"
 	"[backup]\n"
+	"; before a save is replaced or deleted (memory card, Game Boy, GBA) the old one is copied to\n"
+	";   .gcremote/backups. Off: no copy, an overwritten save is gone for good\n"
+	"autobackup_saves = on\n"
+	"; keep every cartridge ROM that was read on this card, so the next copy is fast.\n"
+	";   Off: every copy of a .gb or .gba reads the cartridge again\n"
+	"cache_roms = off\n"
 	"; also copy every save backup to a share on a PC or NAS, e.g. \\\\mypc\\gamecube-backups\n"
 	"target = \n"
 	"user = \n"
@@ -77,10 +83,7 @@ static const char conf_default[] =
 	"; GitHub repository the update command looks in\n"
 	"repo = Roy-Meijer/gcremote\n"
 	"\n"
-	"[memcard]\n"
-	"; keep a copy in .gcremote/backups before a save is deleted or replaced (also GBA saves)\n"
-	"backup = on\n"
-	"; an upload may replace a save that is already on the card\n"
+	"[memcard]\n"	"; an upload may replace a save that is already on the card\n"
 	"replace = on\n"
 	"\n"
 	"[gba]\n"
@@ -93,9 +96,7 @@ static const char conf_default[] =
 	";         cartridge; one put in is read by itself (a few minutes), then shows as .gb and .sav\n"
 	";   gba - GBA cartridges only, the Player is off while nothing needs it\n"
 	";   off - the Player is left alone\n"
-	"player = gb\n"
-	"; keep a Game Boy reading's progress on the card, so it goes on after a restart\n"
-	"keep_progress = on\n";
+	"player = gb\n";
 
 /* ---------- files in .gcremote ---------- */
 
@@ -329,7 +330,9 @@ static void conf_load(const char *text)
 	B("smb", "guest", smb_guest);
 	B("netbios", "enabled", netbios);
 	B("clock", "sync", clock_sync);
-	B("memcard", "backup", mc_backup);
+	B("memcard", "backup", save_backup);                         /* the old name */
+	B("backup", "autobackup_saves", save_backup);
+	B("backup", "cache_roms", rom_cache);
 	B("memcard", "replace", mc_replace);
 	B("disc", "enabled", disc);
 	if (!ini_get(text, "cards", "sd_sectors", v, sizeof(v))) {
@@ -338,7 +341,6 @@ static void conf_load(const char *text)
 	}
 	B("gba", "enabled", gba);
 	if (!ini_get(text, "gameboy", "player", v, sizeof(v))) cfg.gb_player = !strcasecmp(v, "off") ? 0 : !strcasecmp(v, "gba") ? 1 : 2;
-	B("gameboy", "keep_progress", gb_keep);
 	B("network", "fast_driver", fast_driver);
 #undef B
 #undef IP
