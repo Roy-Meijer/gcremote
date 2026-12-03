@@ -2,8 +2,9 @@
  * gbplink.c - the GBA inside a Game Boy Player, reached over the Player's serial port (no cable).
  * Registers as found in the Player's own disc software: 32-byte ARAM DMA at 0x01000000 + reg << 20.
  *   0x10 test     reads back inverted, once
- *   0x14 control  read: bit 0 Game Boy cartridge, bit 1 cartridge in. Write: 0x04 then 0x08 power-on,
- *                 0x10 interrupts off, 0x80 the GBA's serial port goes to the front link port
+ *   0x14 control  read: bit 0 Game Boy cartridge (only while the GBA has power), bit 1 cartridge in.
+ *                 Write: 0x04 power, 0x08 run, 0x10 interrupts off, 0x80 the GBA's serial port goes
+ *                 to the front link port (always so with a Game Boy cartridge)
  *   0x15 serial   byte 31: 0x80 starts a 32-bit transfer, 0x08 our data line while idle,
  *                 0x04 (read) the GBA's data line
  *   0x19 data     written to bytes 28-31, read from bytes 25/27/29/31
@@ -44,7 +45,8 @@ extern const u32 gba_mb_sio_gba_size;
 
 static u8 blk[32] ATTRIBUTE_ALIGN(32);
 static mutex_t lock = LWP_MUTEX_NULL;
-static int ar_ready, booted, boot_failed, powered, restarted;
+static int ar_ready, booted, boot_failed, powered, restarted, gb_cart;
+static volatile int stopping, booting;    /* gbpl_stop: nothing switches the GBA on any more */
 static int handshake, lost;                /* our program runs: it holds its line low while it waits for a word */
 static u32 dump_left, dump_sum;
 static u64 last_use;
@@ -81,6 +83,7 @@ static void reg_set(u32 reg, u8 v) { memset(blk, 0, 32); blk[31] = v; gbp_dma(1,
 /* one 32-bit exchange: the GBA's word comes back */
 static u32 xchg(u32 out)
 {
+	if (stopping) { lost = 1; return 0; }
 	u64 t0 = last_use = gettime();
 	if (handshake) while (reg_get(REG_SIOCNT) & SIO_SI) if (ms_since(t0) > 50) { lost = 1; return 0; }
 	memset(blk, 0, 32);
@@ -157,6 +160,7 @@ static int multiboot(void)
 		r = xchg(0x6202);
 		if ((r >> 16) == 0x7202) { ok++; continue; }
 		ok = 0;
+		if (stopping) return -1;
 		if (ms_since(t0) > 8000) { snprintf(gbpl_note, sizeof(gbpl_note), "no multiboot answer (last %08x)", (unsigned)r); return -1; }
 		usleep(20000);
 	}
@@ -192,42 +196,62 @@ static int multiboot(void)
 
 static void keys(u8 held) { memset(blk, 0, 32); blk[31] = held; gbp_dma(1, REG_KEYS, blk); }
 
+static void zone_off(void)
+{
+	reg_set(REG_CONTROL, (reg_get(REG_CONTROL) & ~(CTL_POWER | CTL_RUN)) | CTL_NOIRQ);
+	powered = booted = 0;
+}
+
 /* powers the GBA up with START+SELECT held (the two steps as in the Player's own software) and
- * sends our program; the Player's interrupts stay off, its picture and sound are not fetched */
+ * sends our program; the Player's interrupts stay off, its picture and sound are not fetched.
+ * Whether a Game Boy cartridge is in only shows in the control register while the GBA has power:
+ * then it starts that game by itself and never answers. */
 static int boot(void)
 {
+	int r = -1;
+	booting = 1;
 	u8 c = (reg_get(REG_CONTROL) & ~(CTL_POWER | CTL_RUN)) | CTL_NOIRQ;
-	powered = 1;
-	reg_set(REG_CONTROL, c);
-	usleep(300000);
-	keys(KEY_START | KEY_SELECT);
-	reg_set(REG_CONTROL, c | CTL_POWER);
-	usleep(100000);
-	reg_set(REG_CONTROL, c | CTL_POWER | CTL_RUN);
-	usleep(500000);
-	reg_set(REG_CONTROL, reg_get(REG_CONTROL) & ~CTL_FRONT);        /* the Player turns it on again at power-on */
-	int r = multiboot();
-	keys(0);
+	if (!stopping) {
+		powered = 1;
+		reg_set(REG_CONTROL, c);
+		usleep(300000);
+		keys(KEY_START | KEY_SELECT);
+		reg_set(REG_CONTROL, c | CTL_POWER);
+		usleep(100000);
+		reg_set(REG_CONTROL, c | CTL_POWER | CTL_RUN);
+		usleep(500000);
+		u8 now = reg_get(REG_CONTROL);
+		if (now & CTL_GB) gb_cart = 1;
+		else {
+			reg_set(REG_CONTROL, now & ~CTL_FRONT);                 /* the Player turns it on again at power-on */
+			r = multiboot();
+			if (r && (reg_get(REG_CONTROL) & CTL_GB)) gb_cart = 1;
+		}
+		keys(0);
+	}
+	booting = 0;
 	return r;
 }
 
-/* the Player's GBA off again, as the next program expects to find it */
+/* before another program starts: the Player's GBA off, and nothing here switches it on again */
 void gbpl_stop(void)
 {
-	if (!powered) return;
-	reg_set(REG_CONTROL, (reg_get(REG_CONTROL) & ~(CTL_POWER | CTL_RUN)) | CTL_NOIRQ);
-	powered = booted = 0;
+	if (!ar_ready) return;
+	stopping = 1;
+	for (int i = 0; booting && i < 150; i++) usleep(20000);
+	zone_off();
 }
 
 /* the GBA on, our program answering */
 static int wake(void)
 {
+	if (stopping || gb_cart) return -1;
 	if (booted && !gba_sync(200)) return 0;
 	if (boot_failed) return -1;                                     /* tried for this cartridge */
 	if (booted) restarted = 1;
 	booted = 0;
-	for (int i = 0; i < 3 && !booted; i++) if (!boot()) booted = 1;
-	if (!booted) { boot_failed = 1; gbpl_stop(); return -1; }
+	for (int i = 0; i < 3 && !booted && !gb_cart && !stopping; i++) if (!boot()) booted = 1;
+	if (!booted) { boot_failed = 1; zone_off(); return -1; }
 	snprintf(gbpl_note, sizeof(gbpl_note), restarted ? "program stopped answering, started again" : "program running");
 	restarted = 0;
 	return 0;
@@ -235,17 +259,21 @@ static int wake(void)
 
 int gbpl_find(void)
 {
-	if (!present()) { booted = 0; boot_failed = 0; kept.known = 0; return -1; }
+	if (stopping) return -1;
+	if (!present()) { booted = boot_failed = gb_cart = 0; kept.known = 0; return -1; }
 	u8 ctl = reg_get(REG_CONTROL);
-	if (!(ctl & CTL_CART) || (ctl & CTL_GB)) {                      /* out, or a Game Boy cartridge: GBA off */
-		gbpl_stop();
-		boot_failed = 0;
+	if (!powered && (ctl & (CTL_POWER | CTL_RUN))) zone_off();      /* left on by the program before us */
+	if (!(ctl & CTL_CART)) {
+		if (powered) zone_off();
+		boot_failed = gb_cart = 0;
 		kept.known = 0;
-		snprintf(gbpl_note, sizeof(gbpl_note), ctl & CTL_CART ? "a Game Boy cartridge: not supported yet" : "no cartridge");
+		snprintf(gbpl_note, sizeof(gbpl_note), "no cartridge");
 		return -1;
 	}
-	if (powered && ms_since(last_use) > IDLE_MS) gbpl_stop();
-	return kept.known ? 0 : wake();
+	if (powered && ms_since(last_use) > IDLE_MS) zone_off();
+	int r = gb_cart ? -1 : kept.known ? 0 : wake();
+	if (gb_cart) snprintf(gbpl_note, sizeof(gbpl_note), "a Game Boy cartridge: not supported yet");
+	return r;
 }
 
 static int command(int cmd, u32 ms)
