@@ -44,6 +44,7 @@ check("BIOS kept on the card, read once", cable().count("bios") == 1 and os.path
 new = bytes((i * 3) & 0xFF for i in range(0x8000))
 f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
 check("save written to the cartridge", open(os.path.join(run, "gba.sav"), "rb").read() == new)
+check("reading the save afterwards gives the new one", get(f, "/gba-link-2/TESTGAME [ATSE01].sav") == new)
 bk = os.path.join(run, "flippyroot", ".gcremote", "backups", "gba")
 olds = sorted(os.listdir(bk)) if os.path.isdir(bk) else []
 check("old save backed up first", len(olds) == 1 and open(os.path.join(bk, olds[0]), "rb").read() == save, olds)
@@ -58,6 +59,7 @@ except ftplib.error_perm:
     check("rename refused", True)
 f.delete("/gba-link-2/TESTGAME [ATSE01].sav")
 check("delete clears the save, after a backup", open(os.path.join(run, "gba.sav"), "rb").read() == bytes(0x8000) and len(os.listdir(bk)) == 2)
+check("reading a cleared save gives zeros", get(f, "/gba-link-2/TESTGAME [ATSE01].sav") == bytes(0x8000))
 
 os.remove(os.path.join(run, "gba.rom")); os.remove(os.path.join(run, "gba.sav"))
 open(os.path.join(run, "gba.link"), "w").close(); time.sleep(3.5)
