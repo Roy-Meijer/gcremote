@@ -24,7 +24,7 @@ export OUTPUT  := $(CURDIR)/$(TARGET)
 export VPATH   := $(CURDIR)/$(SOURCES)
 export DEPSDIR := $(CURDIR)/$(BUILD)
 export LD      := $(CC)
-export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o gba_mb_sio.o gcif_std.o
+export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o gba_mb_sio.o gbdump.o gcif_std.o
 export INCLUDE := -I$(CURDIR)/$(SOURCES) -I$(CURDIR)/$(WOLFSSL) -I$(CURDIR)/$(WOLFSSH) -I$(CURDIR)/$(BUILD) -I$(LIBOGC_INC) $(foreach dir,$(PORTLIBS),-I$(dir)/include)
 export LIBPATHS := -L$(LIBOGC_LIB) $(foreach dir,$(PORTLIBS),-L$(dir)/lib)
 
@@ -42,7 +42,7 @@ WOLF_FLAGS = -O2 -g $(MACHDEP) -ffunction-sections -fdata-sections $(DEFS) -I$(S
 
 .PHONY: all clean dist
 
-all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s
+all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s $(BUILD)/gbdump.s
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 $(BUILD)/wolf/crypt_%.o: $(WOLFSSL)/wolfcrypt/src/%.c $(SOURCES)/user_settings.h
@@ -75,6 +75,12 @@ $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s: $(wildcard gba/*.c gba/*.h) source/gbps
 		$(if $(findstring sio,$@),gba/sio.c,gba/main.c) $(GBA_SHARED) -o $(@:.s=.elf)
 	@$(ARMBIN)objcopy -O binary $(@:.s=.elf) $(@:.s=.gba)
 	@bin2s -a 32 $(@:.s=.gba) > $@
+
+# the Game Boy program for the Player (gb/gbdump.asm, assembled with RGBDS into gb/gbdump.bin)
+$(BUILD)/gbdump.s: gb/gbdump.bin
+	@mkdir -p $(BUILD)
+	@echo $(notdir $@)
+	@bin2s -a 32 $< > $@
 
 VERSION := $(shell sed -n 's/^\#define VERSION *"\(.*\)".*/\1/p' $(SOURCES)/main.c)
 

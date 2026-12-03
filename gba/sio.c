@@ -24,6 +24,61 @@ static u32 xchg(u32 out)
 	return REG_SIODATA32;
 }
 
+/* Game Boy Color mode by software, after AntonioND's gba-switch-to-gbc (MIT) and GB Cart Doctor.
+ * The registers get the values the BIOS sets before it enters that mode; the Game Boy program goes
+ * into IWRAM, one byte per word: that is the Game Boy's video memory at 0x8000. With the boot ROM
+ * off and the slot empty the Game Boy CPU starts at address 0 and slides to 0x8000. */
+#define R16(o) (*(vu16 *)(REG_BASE + (o)))
+#define R32(o) (*(vu32 *)(REG_BASE + (o)))
+static void to_gbc(const u8 *prog, u32 n)
+{
+	u32 i;
+	REG_IME = 0;
+	R16(0x002) = 0;
+	R16(0x008) = 0; R16(0x00A) = 0; R16(0x00E) = 0;
+	R16(0x020) = 0x0100; R16(0x022) = 0; R16(0x024) = 0; R16(0x026) = 0x0100;
+	R16(0x030) = 0x0100; R16(0x032) = 0; R16(0x034) = 0; R16(0x036) = 0x0100;
+	R32(0x038) = 0; R32(0x03C) = 0;
+	R16(0x040) = 0; R16(0x042) = 0; R16(0x044) = 0; R16(0x046) = 0; R16(0x048) = 0; R16(0x04A) = 0;
+	R16(0x04C) = 0; R16(0x050) = 0; R16(0x052) = 0; R16(0x054) = 0;
+	for (i = 0x010; i < 0x020; i += 2) R16(i) = 0;
+	R16(0x060) = 0; R16(0x062) = 0; R16(0x064) = 0; R16(0x068) = 0; R16(0x06C) = 0;
+	R16(0x070) = 0; R16(0x072) = 0; R16(0x074) = 0; R16(0x078) = 0; R16(0x07C) = 0;
+	R16(0x080) = 0; R16(0x084) = 0;
+	for (i = 0x0B0; i < 0x0E0; i += 4) R32(i) = 0;
+	for (i = 0x100; i < 0x110; i += 4) R32(i) = 0;
+	R16(0x132) = 0;
+	R16(0x128) = 0;                                        /* serial port as after a reset */
+	R16(0x134) = 0x8000;
+	*(vu16 *)0x05000000 = 0x0000;
+	*(vu16 *)0x05000002 = 0x7FFF;
+	R16(0x00C) = 0x4180;
+	R32(0x028) = 0xFFFFD800;
+	R32(0x02C) = 0xFFFFF800;
+	R16(0x082) = 0x88C2;
+	R16(0x088) = 0xC200;
+	volatile u8 *iw = (volatile u8 *)0x03000000;
+	for (i = 0; i < 0x4000; i++) iw[i] = 0;
+	for (i = 0; i < n; i++) iw[i * 4] = prog[i];
+	R16(0x200) = 0;
+	R16(0x202) = 0xFFFF;
+	*(vu16 *)0x06007FFC = 0x0408;                          /* DISPCNT: only BIOS code may set bit 3 */
+	/* the last steps run from VRAM: EWRAM and IWRAM change hands with the switch */
+	extern const u16 gbc_stub[], gbc_stub_end[];
+	for (i = 0; i < (u32)(gbc_stub_end - gbc_stub); i++) *(vu16 *)(0x06007000 + 2 * i) = gbc_stub[i];
+	((void (*)(void))0x06007001)();
+	for (;;);
+}
+
+asm(".pushsection .text.gbcstub,\"ax\",%progbits\n"
+    ".align 2\n.global gbc_stub\n.global gbc_stub_end\n.thumb\n"
+    "gbc_stub:\n"
+    "  ldr r0, 1f\n  ldr r1, 2f\n  mov r2, #1\n  swi 0x0B\n"          /* CpuSet: DISPCNT = 0x0408 */
+    "  ldr r3, 3f\n  ldr r4, 4f\n  str r4, [r3]\n"                       /* Game Boy boot ROM off */
+    "  swi 0x02\n5: b 5b\n"
+    ".align 2\n1: .word 0x06007FFC\n2: .word 0x04000000\n3: .word 0x04000800\n4: .word 0x0D000028\n"
+    "gbc_stub_end:\n.popsection\n");
+
 int main(void)
 {
 	u32 i, known = 0, savesize = 0, sum;
@@ -73,6 +128,15 @@ int main(void)
 			xchg(SIO_READY);
 			xchg(0);
 			break;
+		case SIO_GBC: {
+			xchg(SIO_READY);
+			u32 n = xchg(0);
+			if (n > 0x1000) n = 0x1000;
+			for (i = 0, sum = 0; i < n; i += 4) { u32 w = xchg(0); sum += w; *(vu32 *)(save_data + i) = w; }
+			xchg(sum);
+			if (xchg(0) == (SIO_CMD | SIO_GBC)) to_gbc(save_data, n);
+			break;
+		}
 		case SIO_BIOS:
 			xchg(SIO_READY);
 			for (i = 0, sum = 0; i < 0x4000; i += 4) { u32 w = bios_word(i); sum += w; xchg(w); }

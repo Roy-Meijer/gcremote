@@ -107,3 +107,7 @@ int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size) { return -1; }
 int gbpl_bios(u8 *buf) { return -1; }
 void gbp_dma(int write, u32 reg, u8 *buf) { memset(buf, 0, 32); }
 void gbpl_stop(void) {}
+void gbpl_mode(int mode) { (void)mode; }
+int gbpl_gb_collect(u32 ms, gbpl_gb_t *st) { (void)ms; memset(st, 0, sizeof(*st)); return 0; }
+int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got) { *rom = *save = *got = NULL; return -1; }
+void gbpl_gb_forget(void) {}
