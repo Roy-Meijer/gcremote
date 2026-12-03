@@ -438,7 +438,39 @@ static struct {
 	gbpl_gb_t st;
 	u8 *rom, *save, *got;           /* got: one flag per ROM block, then per save block */
 	u32 nrom, nsave;
+	int want_rom;                   /* ROM blocks are kept only while wanted (rom is NULL otherwise) */
 } gb;
+
+/* drops the ROM blocks collected so far; with want, a fresh set is collected from now on */
+static void gb_rom_reset(int want)
+{
+	for (u32 i = 0; gb.got && i < gb.nrom; i++) if (gb.got[i]) { gb.got[i] = 0; gb.st.have--; }
+	free(gb.rom);
+	gb.rom = want && gb.got ? malloc(gb.nrom * 2048) : NULL;
+}
+
+void gbpl_gb_want_rom(int on)
+{
+	if (lock == LWP_MUTEX_NULL) LWP_MutexInit(&lock, false);
+	LWP_MutexLock(lock);
+	if (on != gb.want_rom) { gb.want_rom = on; gb_rom_reset(on); }
+	LWP_MutexUnlock(lock);
+}
+
+/* 0: [off, off+len) of the ROM is in, copied to dst; 1: not yet; -1: no cartridge or no ROM being collected */
+int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len)
+{
+	int r = -1;
+	if (lock == LWP_MUTEX_NULL) LWP_MutexInit(&lock, false);
+	LWP_MutexLock(lock);
+	if (gb.got && gb.rom && (u64)off + len <= (u64)gb.nrom * 2048) {
+		r = 0;
+		for (u32 b = off / 2048; len && b <= (off + len - 1) / 2048; b++) if (!gb.got[b]) { r = 1; break; }
+		if (!r) memcpy(dst, gb.rom + off, len);
+	}
+	LWP_MutexUnlock(lock);
+	return r;
+}
 
 static u8 gb_byte(u32 i) { return i < gbdump_bin_size ? gbdump_bin[i] : 0; }
 
@@ -521,10 +553,10 @@ static int gb_picture(void)
 		int mbc2 = type == 5 || type == 6;
 		gb.nrom = 16u << romc;
 		gb.nsave = mbc2 ? 1 : save_blocks[ramc];
-		gb.rom = malloc(gb.nrom * 2048);
+		gb.rom = gb.want_rom ? malloc(gb.nrom * 2048) : NULL;
 		gb.save = malloc(gb.nsave * 2048 + 1);
 		gb.got = calloc(gb.nrom + gb.nsave, 1);
-		if (!gb.rom || !gb.save || !gb.got) { gbpl_gb_forget(); return 0; }
+		if ((gb.want_rom && !gb.rom) || !gb.save || !gb.got) { gbpl_gb_forget(); return 0; }
 		memcpy(st->hdr, info + 16, 0x50);
 		st->romsize = gb.nrom * 2048;
 		st->savesize = mbc2 ? 512 : save_bytes[ramc];
@@ -534,7 +566,7 @@ static int gb_picture(void)
 	st->cart = 1;
 	u32 i = gb.dec.seq & 0x7FFF;
 	int save = gb.dec.seq & 0x8000;
-	if (save ? i >= gb.nsave : i >= gb.nrom) return 0;
+	if (save ? i >= gb.nsave : i >= gb.nrom || !gb.rom) return 0;
 	u8 *flag = gb.got + (save ? gb.nrom + i : i);
 	if (*flag) return 0;
 	memcpy((save ? gb.save : gb.rom) + i * 2048, gb.dec.block, 2048);

@@ -112,3 +112,5 @@ int gbpl_gb_collect(u32 ms, gbpl_gb_t *st) { (void)ms; memset(st, 0, sizeof(*st)
 int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got) { *rom = *save = *got = NULL; return -1; }
 void gbpl_gb_forget(void) {}
 u32 gbpl_gb_save_got(u32 *of) { *of = 0; return 0; }
+void gbpl_gb_want_rom(int on) { (void)on; }
+int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len) { (void)off; (void)dst; (void)len; return -1; }

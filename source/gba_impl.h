@@ -121,6 +121,14 @@ static int gba_rom_cached(const gba_info_t *g, char *path)
 /* ---------- Game Boy cartridges ---------- */
 
 static gbpl_gb_t gb_st;                    /* worker only */
+static atomic_int gb_rom_opens;            /* .gb files open while cache_roms is off: their ROM is collected live */
+#define GB_LIVE 0xFFFFFFFFu                /* vf->mcap of such a file */
+/* cache_roms off: a GBA ROM is read for a copy into this ring, gba_dumped bytes so far; under gba_state for
+ * the pointer, the ring keeps the last ring_cap bytes */
+static u8 *ring;
+static u32 ring_cap;
+static atomic_int ring_opens;              /* GBA ROM files open while cache_roms is off */
+#define GBA_LIVE 0xFFFFFFFEu               /* vf->mcap of such a file */
 static int gb_live, gb_done, gb_loaded;    /* the Game Boy program runs; this cartridge is complete; progress loaded */
 static int gb_rom_known;                   /* its ROM was read before: only the save is read */
 static u32 gb_saved_at;
@@ -175,7 +183,7 @@ static int gb_read(const char *path, u8 *data, u32 n)
 static void gb_progress(int load)
 {
 	u8 *rom, *save, *got;
-	if (!cfg.rom_cache || gbpl_gb_parts(&rom, &save, &got)) return;
+	if (!cfg.rom_cache || gbpl_gb_parts(&rom, &save, &got) || !rom) return;
 	char name[24], key[40], part[PATH_MAX_LEN], gotp[PATH_MAX_LEN], f[48];
 	gb_names(gb_st.hdr, name, sizeof(name), key, sizeof(key));
 	u32 nrom = gb_st.romsize / 2048, nsave = gb_st.need - nrom;
@@ -270,6 +278,9 @@ static void gb_work(void)
 {
 	static u8 last_hdr[0x50];
 	static u32 last_pct = 101;
+	static int want = -1;
+	int w = (cfg.rom_cache && !(gb_loaded && gb_rom_known)) || gb_rom_opens > 0;
+	if (w != want) { gbpl_gb_want_rom(w); want = w; }
 	int added = gbpl_gb_collect(800, &gb_st);
 	if (!gb_st.need) {                                              /* out, or not read far enough yet */
 		if (!gb_st.cart) { memset(last_hdr, 0, sizeof(last_hdr)); if (gb_done) cart_save_set(NULL, NULL, 0); }
@@ -294,8 +305,9 @@ static void gb_work(void)
 		ST_LOCK();
 		int have = gba_rom_cached(&g, path);
 		ST_UNLOCK();
-		gb_rom_known = have;
-		if (have) say("Game Boy: %s, read before: only its save now\n", name);
+		gb_rom_known = have || !cfg.rom_cache;
+		if (!cfg.rom_cache) say("Game Boy: %s, reading its save (the ROM is read when it is copied)\n", name);
+		else if (have) say("Game Boy: %s, read before: only its save now\n", name);
 		else { say("Game Boy: reading %s (%u KB, save %u KB)\n", name, (unsigned)(gb_st.romsize >> 10), (unsigned)(gb_st.savesize >> 10)); gb_progress(1); }
 		gb_loaded = 1;
 	}
@@ -359,6 +371,7 @@ static void gba_poll(void)
 	LWP_MutexUnlock(gba_state);
 	if (changed && !g.gb) {                                         /* a GBA cartridge: its save into RAM now */
 		cart_save_set(NULL, NULL, 0);
+		if (!gba_dumping) gba_dumped = 0;                           /* the ring held another cartridge */
 		if (g.cart && g.savesize && g.savesize <= SAVE_MAX) {
 			u8 *buf = memalign(32, g.savesize);
 			if (buf && !link_save_read(chn, g.hdr, buf, g.savesize)) cart_save_set(g.hdr, buf, g.savesize);
@@ -373,6 +386,32 @@ static void gba_poll(void)
 	}
 }
 
+/* cache_roms off: the ROM into the ring, from the start; readers follow gba_dumped */
+static void gba_dump_ram(const gba_info_t *g)
+{
+	u32 want = (g->romsize + GBA_CHUNK - 1) & ~(GBA_CHUNK - 1);
+	if (want > 8u << 20) want = 8u << 20;                      /* the rest of RAM stays free for everything else */
+	LWP_MutexLock(gba_state);
+	if (!ring || ring_cap != want) {
+		free(ring);
+		ring = NULL;
+		for (ring_cap = want; ring_cap >= GBA_CHUNK && !(ring = memalign(32, ring_cap)); ring_cap /= 2);
+	}
+	LWP_MutexUnlock(gba_state);
+	int ok = ring && g->cart && gba_chn >= 0 && !link_dump_begin(gba_chn, g->hdr);
+	if (ok) say("GBA: reading %s for the copy (%u KB, about %u minutes)\n", g->name, g->romsize >> 10, g->romsize / (gba_gbp ? 4800000 : 700000) + 1);
+	for (u32 off = 0; ok && off < g->romsize; off += GBA_CHUNK) {
+		u32 n = g->romsize - off > GBA_CHUNK ? GBA_CHUNK : g->romsize - off;
+		if (link_dump_next(gba_chn, ring + off % ring_cap, n)) ok = 0;
+		else gba_dumped = off + n;
+	}
+	if (!ok) {
+		gba_dump_failed = 1;
+		say("GBA: reading %s failed (the GBA stopped answering)\n", g->name);
+		gba_chn = -1;
+	}
+}
+
 /* Dumps the whole ROM into <cache>.part, then renames it. Readers follow gba_dumped. */
 static void gba_dump(void)
 {
@@ -384,6 +423,7 @@ static void gba_dump(void)
 	int ok = buf && g.cart && gba_chn >= 0;
 	gba_dumped = 0;
 	gba_dump_failed = 0;
+	if (!cfg.rom_cache) { free(buf); gba_dump_ram(&g); return; }
 	ST_LOCK();
 	if (ok && (gba_cache_path(g.cache, final) || snprintf(part, sizeof(part), "%s.part", final) >= (int)sizeof(part))) ok = 0;
 	ST_UNLOCK();
@@ -567,18 +607,25 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 		return 0;
 	}
 	if (write) return FLIPPY_RESULT_DENIED;                    /* the ROM and BIOS are read only */
-	if (kind == GBA_ROM) { vf->size = g.romsize; return 0; }
+	if (kind == GBA_ROM && g.gb && !cfg.rom_cache) { gb_rom_opens++; vf->size = g.romsize; vf->mcap = GB_LIVE; return 0; }
+	if (kind == GBA_ROM && !cfg.rom_cache) {                    /* a new copy reads the cartridge again */
+		if (!ring_opens++ && !gba_dumping && !gba_want_dump) gba_dumped = 0;
+		vf->size = g.romsize;
+		vf->mcap = GBA_LIVE;
+		return 0;
+	}
+	if (kind == GBA_ROM) { vf->size = g.romsize; vf->mcap = 0; return 0; }
 	u32 n = kind == GBA_SAV ? g.savesize : GBA_BIOS_SIZE;
 	u8 *buf = memalign(32, n);
 	if (!buf) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
 	char bios[PATH_MAX_LEN];
-	int have = kind == GBA_BIOS && !gba_cache_path(GBA_BIOS_NAME, bios) && !gba_load_file(bios, buf, n);
+	int have = kind == GBA_BIOS && cfg.rom_cache && !gba_cache_path(GBA_BIOS_NAME, bios) && !gba_load_file(bios, buf, n);
 	if (!have) {
 		ST_UNLOCK();
 		int r = gba_request(kind == GBA_SAV ? GREQ_SAVE_READ : GREQ_BIOS, buf, n);
 		ST_LOCK();
 		if (r) { free(buf); return r; }
-		if (kind == GBA_BIOS && !gba_cache_path(GBA_BIOS_NAME, bios)) {
+		if (kind == GBA_BIOS && cfg.rom_cache && !gba_cache_path(GBA_BIOS_NAME, bios)) {
 			static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
 			vfile cf;
 			if (!x_open(bios, &cf, &fi, 1, 0)) { x_write(&cf, buf, n, 0); x_close(&cf); }
@@ -587,6 +634,54 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	vf->mem = buf;
 	vf->mcap = vf->size = n;
 	return 0;
+}
+
+/* cache_roms off, Game Boy: the blocks as the cartridge shows them; called with st_lock held */
+static int gb_read_live(void *buf, u32 len, u32 off)
+{
+	u32 seen = gb_st.have, still = 0;
+	for (;;) {
+		int r = gbpl_gb_rom_get(off, buf, len);
+		if (r <= 0) return r;
+		ST_UNLOCK();
+		usleep(50000);
+		ST_LOCK();
+		if (gb_st.have != seen) { seen = gb_st.have; still = 0; }
+		else if (++still > 2400) return -1;                      /* 2 minutes without a new block */
+	}
+}
+
+/* cache_roms off, GBA: from the ring; a part already pushed out of it means reading from the start again */
+static int gba_read_ram(void *buf, u32 len, u32 off)
+{
+	u32 seen = gba_dumped, still = 0;
+	int started = 0;
+	for (;;) {
+		u32 end = gba_dumped;
+		LWP_MutexLock(gba_state);
+		int ok = ring && off + len <= end && (end <= ring_cap || off >= end - ring_cap + GBA_CHUNK);
+		if (ok) {
+			u32 a = off % ring_cap, first = ring_cap - a < len ? ring_cap - a : len;
+			memcpy(buf, ring + a, first);
+			memcpy((u8 *)buf + first, ring, len - first);
+			end = gba_dumped;                                   /* still valid after the copy? */
+			ok = end <= ring_cap || off >= end - ring_cap + GBA_CHUNK;
+		}
+		LWP_MutexUnlock(gba_state);
+		if (ok) return 0;
+		if (!gba_dumping && !gba_want_dump) {                        /* not in the ring and nothing running: read again */
+			if (started && gba_dump_failed) return -1;
+			started = 1;
+			gba_dump_failed = 0;
+			gba_dumped = 0;
+			gba_want_dump = 1;
+		}
+		ST_UNLOCK();
+		usleep(20000);
+		ST_LOCK();
+		if (gba_dumped != seen) { seen = gba_dumped; still = 0; }
+		else if (++still > 6000) return -1;                      /* 2 minutes without progress */
+	}
 }
 
 /* ROM reads wait for the dump to get that far; the cache file is opened per read, as the
@@ -599,6 +694,8 @@ static int gba_read(vfile *vf, void *buf, u32 len, u32 off)
 		return 0;
 	}
 	if ((u64)off + len > vf->size) return -1;
+	if (vf->mcap == GB_LIVE) return gb_read_live(buf, len, off);
+	if (vf->mcap == GBA_LIVE) return gba_read_ram(buf, len, off);
 	gba_info_t g;
 	gba_snapshot(&g);
 	char path[PATH_MAX_LEN];
@@ -655,6 +752,8 @@ static int gba_change_save(const gba_info_t *g, const u8 *data)
 static int gba_close(vfile *vf)
 {
 	int r = 0;
+	if (vf->fd == GBA_ROM && vf->mcap == GB_LIVE) { vf->mcap = 0; gb_rom_opens--; return 0; }
+	if (vf->fd == GBA_ROM && vf->mcap == GBA_LIVE) { vf->mcap = 0; ring_opens--; return 0; }
 	if (vf->fd == GBA_SAV && vf->mwrite && vf->mem) {
 		gba_info_t g;
 		gba_snapshot(&g);
