@@ -13,17 +13,25 @@
  * multiboot (GBATEK); then gba/sio.c answers. Results like gbalink.c.
  * The GBA is powered only for work and switched off after IDLE_MS; the cartridge slot bits can be
  * read while it is off, and what the last look found is kept until the cartridge goes out.
+ * Game Boy cartridges (mode GBPL_GB): with the slot empty the GBA gets gb/gbdump.asm and switches to
+ * Game Boy Color mode; a Game Boy cartridge put in then shows its save and ROM block by block in the
+ * picture (register 0x11, 40 pieces of 4 lines per picture), which gbdecode.c reads.
  */
 #include <gccore.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <malloc.h>
 #include <unistd.h>
 #include <ogc/timesupp.h>
 #include "gbplink.h"
 #include "gbpsio.h"
+#include "gbdecode.h"
 
 extern const u8 gba_mb_sio_gba[];
 extern const u32 gba_mb_sio_gba_size;
+extern const u8 gbdump_bin[];
+extern const u32 gbdump_bin_size;
 
 #define REG_TEST     0x10
 #define REG_CONTROL  0x14
@@ -51,29 +59,37 @@ static int handshake, lost;                /* our program runs: it holds its lin
 static u32 dump_left, dump_sum;
 static u64 last_use;
 static struct { int known; u8 hdr[0xC0]; s32 rom; u32 save; } kept;   /* the last look at the cartridge */
+static int mode = GBPL_GB, gb_running, gb_tries;
+static u8 av[4096] ATTRIBUTE_ALIGN(32);
 char gbpl_note[96];
 
 static u32 ms_since(u64 t0) { return (u32)ticks_to_millisecs(diff_ticks(t0, gettime())); }
+
+/* one ARAM DMA; the caller holds the lock with interrupts off. As the Player's own software does:
+ * wait for the ARAM interrupt flag (DSP control bit 0x20), then acknowledge it; the DMA busy bit
+ * clears too early here. */
+static void ar_dma(int write, u32 ar, u8 *buf, u32 len)
+{
+	vu16 *const csr = (vu16 *)0xCC00500A;
+	/* not AR_Init: its expansion-ARAM probe writes into the Player's registers. The Player's own
+	 * software sets the ARAM controller to 16 MB inside and a 16 MB expansion window (0x5B). */
+	if (!ar_ready) { *(vu16 *)0xCC005012 = 0x5B; ar_ready = 1; }
+	if (write) DCFlushRange(buf, len);
+	else DCInvalidateRange(buf, len);
+	AR_StartDMA(write ? AR_MRAMTOARAM : AR_ARAMTOMRAM, (u32)buf, ar, len);
+	u64 t0 = gettime();
+	while (!(*csr & 0x20) && ticks_to_microsecs(diff_ticks(t0, gettime())) < 10000);
+	*csr = *csr & ~0x88;                     /* writing the 0x20 back clears it; 0x80/0x08 are other flags */
+	if (!write) DCInvalidateRange(buf, len);
+}
 
 void gbp_dma(int write, u32 reg, u8 *buf)
 {
 	if (lock == LWP_MUTEX_NULL) LWP_MutexInit(&lock, false);
 	LWP_MutexLock(lock);
-	/* not AR_Init: its expansion-ARAM probe writes into the Player's registers. The Player's own
-	 * software sets the ARAM controller to 16 MB inside and a 16 MB expansion window (0x5B). */
-	if (!ar_ready) { *(vu16 *)0xCC005012 = 0x5B; ar_ready = 1; }
-	if (write) DCFlushRange(buf, 32);
-	else DCInvalidateRange(buf, 32);
-	/* as the Player's own software does: interrupts off, wait for the ARAM interrupt flag
-	 * (DSP control bit 0x20), then acknowledge it; the DMA busy bit clears too early here */
-	vu16 *const csr = (vu16 *)0xCC00500A;
 	u32 level = IRQ_Disable();
-	AR_StartDMA(write ? AR_MRAMTOARAM : AR_ARAMTOMRAM, (u32)buf, reg << 20, 32);
-	u64 t0 = gettime();
-	while (!(*csr & 0x20) && ticks_to_microsecs(diff_ticks(t0, gettime())) < 10000);
-	*csr = *csr & ~0x88;                     /* writing the 0x20 back clears it; 0x80/0x08 are other flags */
+	ar_dma(write, reg << 20, buf, 32);
 	IRQ_Restore(level);
-	if (!write) DCInvalidateRange(buf, 32);
 	LWP_MutexUnlock(lock);
 }
 
@@ -199,7 +215,7 @@ static void keys(u8 held) { memset(blk, 0, 32); blk[31] = held; gbp_dma(1, REG_K
 static void zone_off(void)
 {
 	reg_set(REG_CONTROL, (reg_get(REG_CONTROL) & ~(CTL_POWER | CTL_RUN)) | CTL_NOIRQ);
-	powered = booted = 0;
+	powered = booted = gb_running = 0;
 }
 
 /* powers the GBA up with START+SELECT held (the two steps as in the Player's own software) and
@@ -257,22 +273,49 @@ static int wake(void)
 	return 0;
 }
 
+void gbpl_mode(int m) { mode = m; }
+
+static int gb_begin(void);
+
+/* 0: our GBA program runs, 1: the Game Boy program runs (mode GBPL_GB), -1: neither */
 int gbpl_find(void)
 {
 	if (stopping) return -1;
-	if (!present()) { booted = boot_failed = gb_cart = 0; kept.known = 0; return -1; }
+	if (!present()) { booted = boot_failed = gb_cart = gb_running = 0; kept.known = 0; return -1; }
 	u8 ctl = reg_get(REG_CONTROL);
+	if (mode == GBPL_OFF) {
+		if (powered || (ctl & (CTL_POWER | CTL_RUN))) zone_off();
+		gb_running = 0;
+		snprintf(gbpl_note, sizeof(gbpl_note), "off ([gameboy] player = off)");
+		return -1;
+	}
 	if (!powered && (ctl & (CTL_POWER | CTL_RUN))) zone_off();      /* left on by the program before us */
+	if (gb_running) {
+		if ((ctl & (CTL_CART | CTL_GB)) == CTL_CART) {             /* a GBA cartridge: back to GBA mode */
+			zone_off();
+			gb_running = 0;
+			kept.known = 0;
+		} else {
+			snprintf(gbpl_note, sizeof(gbpl_note), ctl & CTL_CART ? "reading the Game Boy cartridge" : "waiting for a Game Boy cartridge");
+			return 1;
+		}
+	}
 	if (!(ctl & CTL_CART)) {
 		if (powered) zone_off();
 		boot_failed = gb_cart = 0;
 		kept.known = 0;
+		if (mode == GBPL_GB && gb_tries < 3) {
+			gb_tries++;
+			if (!gb_begin()) { gb_tries = 0; return 1; }
+		}
 		snprintf(gbpl_note, sizeof(gbpl_note), "no cartridge");
 		return -1;
 	}
+	gb_tries = 0;
 	if (powered && ms_since(last_use) > IDLE_MS) zone_off();
 	int r = gb_cart ? -1 : kept.known ? 0 : wake();
-	if (gb_cart) snprintf(gbpl_note, sizeof(gbpl_note), "a Game Boy cartridge: not supported yet");
+	if (gb_cart) snprintf(gbpl_note, sizeof(gbpl_note), mode == GBPL_GB ? "a Game Boy cartridge: take it out and put it in again, then it is read"
+	                                                                 : "a Game Boy cartridge: read only with [gameboy] player = gb");
 	return r;
 }
 
@@ -387,3 +430,150 @@ int gbpl_bios(u8 *buf)
 	}
 	return xchg(0) == sum && !lost ? 0 : -1;
 }
+
+/* ---------- Game Boy cartridges ---------- */
+
+static struct {
+	gbd_t dec;
+	gbpl_gb_t st;
+	u8 *rom, *save, *got;           /* got: one flag per ROM block, then per save block */
+	u32 nrom, nsave;
+} gb;
+
+static u8 gb_byte(u32 i) { return i < gbdump_bin_size ? gbdump_bin[i] : 0; }
+
+/* our GBA program (slot empty) takes the Game Boy program and switches to Game Boy Color mode */
+static int gb_begin(void)
+{
+	if (wake() || command(SIO_GBC, 2000)) { zone_off(); return -1; }
+	u32 n = (gbdump_bin_size + 3) & ~3, sum = 0;
+	xchg(n);
+	for (u32 i = 0; i < n; i += 4) {
+		u32 w = gb_byte(i) | gb_byte(i + 1) << 8 | gb_byte(i + 2) << 16 | (u32)gb_byte(i + 3) << 24;
+		sum += w;
+		xchg(w);
+	}
+	if (xchg(0) != sum || lost) { zone_off(); return -1; }
+	xchg(SIO_CMD | SIO_GBC);
+	booted = handshake = 0;
+	kept.known = 0;
+	gb_running = 1;
+	gbd_reset(&gb.dec);
+	snprintf(gbpl_note, sizeof(gbpl_note), "waiting for a Game Boy cartridge");
+	return 0;
+}
+
+void gbpl_gb_forget(void)
+{
+	free(gb.rom); free(gb.save); free(gb.got);
+	gb.rom = gb.save = gb.got = NULL;
+	memset(&gb.st, 0, sizeof(gb.st));
+	gb.nrom = gb.nsave = 0;
+}
+
+int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got)
+{
+	*rom = gb.rom; *save = gb.save; *got = gb.got;
+	return gb.got ? 0 : -1;
+}
+
+static u32 crc32(const u8 *p, u32 n)
+{
+	static u32 table[256];
+	if (!table[1])
+		for (u32 i = 0; i < 256; i++) {
+			u32 c = i;
+			for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+			table[i] = c;
+		}
+	u32 c = 0xFFFFFFFF;
+	while (n--) c = table[(c ^ *p++) & 0xFF] ^ (c >> 8);
+	return ~c;
+}
+
+/* a whole picture came in; a block counts only with the right CRC-32 */
+static int gb_picture(void)
+{
+	static const u8 save_blocks[6] = {0, 1, 4, 16, 64, 32};
+	static const u32 save_bytes[6] = {0, 0x800, 0x2000, 0x8000, 0x20000, 0x10000};
+	const u8 *info = gb.dec.info;
+	gbpl_gb_t *st = &gb.st;
+	st->state = info[2];
+	st->pass = info[3];
+	if (gb.dec.seq == 0xFFFF) { st->cart = info[14]; return 0; }
+	if (crc32(gb.dec.block, 2048) != (info[8] | info[9] << 8 | info[10] << 16 | (u32)info[11] << 24)) { st->bad++; return 0; }
+	if (gb.got && memcmp(st->hdr, info + 16, 0x50)) gbpl_gb_forget();   /* another cartridge */
+	if (!gb.got) {
+		u8 romc = info[12] > 8 ? 8 : info[12], ramc = info[13] > 5 ? 0 : info[13], type = info[16 + 0x47];
+		int mbc2 = type == 5 || type == 6;
+		gb.nrom = 16u << romc;
+		gb.nsave = mbc2 ? 1 : save_blocks[ramc];
+		gb.rom = malloc(gb.nrom * 2048);
+		gb.save = malloc(gb.nsave * 2048 + 1);
+		gb.got = calloc(gb.nrom + gb.nsave, 1);
+		if (!gb.rom || !gb.save || !gb.got) { gbpl_gb_forget(); return 0; }
+		memcpy(st->hdr, info + 16, 0x50);
+		st->romsize = gb.nrom * 2048;
+		st->savesize = mbc2 ? 512 : save_bytes[ramc];
+		st->need = gb.nrom + gb.nsave;
+		st->have = 0;
+	}
+	st->cart = 1;
+	u32 i = gb.dec.seq & 0x7FFF;
+	int save = gb.dec.seq & 0x8000;
+	if (save ? i >= gb.nsave : i >= gb.nrom) return 0;
+	u8 *flag = gb.got + (save ? gb.nrom + i : i);
+	if (*flag) return 0;
+	memcpy((save ? gb.save : gb.rom) + i * 2048, gb.dec.block, 2048);
+	*flag = 1;
+	st->have++;
+	return 1;
+}
+
+/* Watches the picture for about ms. Each picture is read with everything else paused (the lock
+ * held, interrupts off: other threads would cost whole pieces), from its top piece until 40
+ * pieces are in or 25 ms passed; the rest runs in between. Returns how many new blocks came in. */
+int gbpl_gb_collect(u32 ms, gbpl_gb_t *st)
+{
+	static u8 piece[3840] ATTRIBUTE_ALIGN(32), rb[32] ATTRIBUTE_ALIGN(32);
+	static u16 px[960];
+	int added = 0;
+	if (!gb_running) { *st = gb.st; return 0; }
+	if (lock == LWP_MUTEX_NULL) LWP_MutexInit(&lock, false);
+	u8 ctl = reg_get(REG_CONTROL);
+	reg_set(REG_CONTROL, ctl & ~CTL_NOIRQ);
+	u64 t0 = gettime();
+	while (ms_since(t0) < ms && !stopping) {
+		LWP_MutexLock(lock);
+		u32 level = IRQ_Disable();
+		u64 tf = gettime();
+		int inframe = 0, count = 0, last = -2;
+		while (ticks_to_microsecs(diff_ticks(tf, gettime())) < 25000 && count < 40) {
+			memset(rb, 0, 32); rb[30] = 0x80; ar_dma(1, 0x1d << 20, rb, 32);
+			*(vu32 *)0xCC003000 = 0x2000;                           /* acknowledge the Player's interrupt */
+			ar_dma(0, 0x1d << 20, rb, 32);
+			u16 v = rb[29] << 8 | rb[31];
+			if (!(v & 0x0555)) continue;
+			if (v & 0x0100) {                                       /* a picture piece */
+				ar_dma(0, 0x01100000, piece, 3840);
+				if (piece[1] & 0x80) { inframe = 1; count = 0; last = -2; }
+				if (inframe) {
+					for (int i = 0; i < 960; i++) px[i] = piece[4 * i + 1] << 8 | piece[4 * i + 3];
+					gbd_piece(&gb.dec, px, 960, last == count - 1);
+					last = count++;
+					if (gbd_done(&gb.dec)) { added += gb_picture(); gbd_reset(&gb.dec); }
+				}
+			}
+			if (v & 0x0400) ar_dma(0, 0x01800000, av, 4096);       /* sound: not used, but taken */
+			memset(rb, 0, 32); rb[30] = v >> 8; rb[31] = v; ar_dma(1, 0x1d << 20, rb, 32);
+		}
+		IRQ_Restore(level);
+		LWP_MutexUnlock(lock);
+		usleep(1000);
+	}
+	reg_set(REG_CONTROL, ctl | CTL_NOIRQ);
+	memset(blk, 0, 32); blk[30] = 0x8A; blk[31] = 0xAA; gbp_dma(1, 0x1d, blk);
+	*st = gb.st;
+	return added;
+}
+

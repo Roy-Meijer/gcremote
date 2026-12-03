@@ -83,8 +83,18 @@ static const char conf_default[] =
 	"replace = on\n"
 	"\n"
 	"[gba]\n"
-	"; a GBA cartridge as a folder: /gba-player (Game Boy Player) or /gba-link-2 to -4 (link cable)\n"
-	"enabled = on\n";
+	"; a GBA on the link cable as a folder: /gba-link-2 to -4\n"
+	"enabled = on\n"
+	"\n"
+	"[gameboy]\n"
+	"; the Game Boy Player as the folder /gb-player:\n"
+	";   gb  - GBA and Game Boy (Color) cartridges. With the slot empty the Player waits for a Game Boy\n"
+	";         cartridge; one put in is read by itself (a few minutes), then shows as .gb and .sav\n"
+	";   gba - GBA cartridges only, the Player is off while nothing needs it\n"
+	";   off - the Player is left alone\n"
+	"player = gb\n"
+	"; keep a Game Boy reading's progress on the card, so it goes on after a restart\n"
+	"keep_progress = on\n";
 
 /* ---------- files in .gcremote ---------- */
 
@@ -326,6 +336,8 @@ static void conf_load(const char *text)
 		if (n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;
 	}
 	B("gba", "enabled", gba);
+	if (!ini_get(text, "gameboy", "player", v, sizeof(v))) cfg.gb_player = !strcasecmp(v, "off") ? 0 : !strcasecmp(v, "gba") ? 1 : 2;
+	B("gameboy", "keep_progress", gb_keep);
 	B("network", "fast_driver", fast_driver);
 #undef B
 #undef IP

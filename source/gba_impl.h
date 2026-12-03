@@ -1,9 +1,11 @@
 /*
- * gba_impl.h - a GBA as a folder: /gba-player (inside a Game Boy Player) or /gba-link-<port> (link cable),
+ * gba_impl.h - a GBA as a folder: /gb-player (inside a Game Boy Player) or /gba-link-<port> (link cable),
  * included into main.c after config_impl.h.
  *   <title> [<ID><maker>].gba   the cartridge's ROM: dumped once into .gcremote/gba, then read from there
  *   <title> [<ID><maker>].sav   its save: read, written (old one backed up first) or deleted (cleared)
  *   gba_bios.bin                the GBA's BIOS
+ * A Game Boy cartridge in the Player ([gameboy] player = gb) is read through the picture as a whole
+ * (a few minutes) into .gcremote/gb, then shows as <title>.gb and <title>.sav (read only).
  * All link work happens in one low-priority worker thread (the protocol busy-waits); others ask it.
  */
 
@@ -27,7 +29,8 @@ static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c
 #define GBA_BIOS_NAME   "gba_bios.bin"
 
 typedef struct {
-	int cart;                    /* a cartridge is in */
+	int cart;                    /* a cartridge is in (a Game Boy one: once it is read completely) */
+	int gb;                      /* a Game Boy cartridge; hdr holds $0100-$014F */
 	u8 hdr[0xC0];
 	u32 romsize, savesize;
 	char name[40];               /* "<title> [<ID><maker>]" */
@@ -66,22 +69,195 @@ static void gba_make_names(gba_info_t *g)
 	for (char *p = g->cache; *p; p++) if (!isalnum((u8)*p) && *p != '-' && *p != '.') *p = '_';
 }
 
-/* "/<card>/.gcremote/gba/<file>"; -1 without a card. Caller holds st_lock. */
-static int gba_cache_path(const char *file, char *out)
+/* "/<card>/.gcremote/<sub>/<file>"; -1 without a card. Caller holds st_lock. */
+static int cache_path(const char *sub, const char *file, char *out)
 {
 	int h = home_dev();
 	if (h < 0) return -1;
 	char dir[96];
 	snprintf(dir, sizeof(dir), "/%s/%s", devices[h].folder, conf_dir);
 	if (!x_isdir(dir) && x_mkdir(dir)) return -1;
-	snprintf(dir, sizeof(dir), "/%s/%s/gba", devices[h].folder, conf_dir);
+	snprintf(dir, sizeof(dir), "/%s/%s/%s", devices[h].folder, conf_dir, sub);
 	if (!x_isdir(dir) && x_mkdir(dir)) return -1;
 	return snprintf(out, PATH_MAX_LEN, "%s/%s", dir, file) < PATH_MAX_LEN ? 0 : -1;
 }
 
+static int gba_cache_path(const char *file, char *out) { return cache_path("gba", file, out); }
+
+/* where this cartridge's ROM is kept: .gcremote/gba, or .gcremote/gb for a Game Boy one */
 static int gba_rom_cached(const gba_info_t *g, char *path)
 {
-	return !gba_cache_path(g->cache, path) && x_filesize(path) == (s64)g->romsize;
+	return !cache_path(g->gb ? "gb" : "gba", g->cache, path) && x_filesize(path) == (s64)g->romsize;
+}
+
+/* ---------- Game Boy cartridges ---------- */
+
+static gbpl_gb_t gb_st;                    /* worker only */
+static int gb_live, gb_done, gb_loaded;    /* the Game Boy program runs; this cartridge is complete; progress loaded */
+static u32 gb_saved_at;
+
+/* "<title>" and the cache name "<title>-<global checksum>-<header checksum>" */
+static void gb_names(const u8 *hdr, char *name, int nmax, char *key, int kmax)
+{
+	char t[17];
+	int n = 0;
+	for (int i = 0x34; i < 0x44 && hdr[i] >= 0x20 && hdr[i] < 0x7F; i++) t[n++] = strchr("\\/:*?\"<>|", hdr[i]) ? '_' : hdr[i];
+	while (n && t[n - 1] == ' ') n--;
+	t[n] = 0;
+	snprintf(name, nmax, "%s", n ? t : "Game Boy");
+	snprintf(key, kmax, "%s-%02x%02x-%02x", n ? t : "GB", hdr[0x4E], hdr[0x4F], hdr[0x4D]);
+	for (char *p = key; *p; p++) if (!isalnum((u8)*p) && *p != '-') *p = '_';
+}
+
+static int gb_write(const char *path, const u8 *data, u32 n, u32 off)
+{
+	static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
+	static u8 bounce[IO_SIZE] ATTRIBUTE_ALIGN(32);
+	vfile vf;
+	if (x_open(path, &vf, &fi, 1, off)) return -1;
+	int r = 0;
+	for (u32 o = 0; !r && o < n; o += IO_SIZE) {
+		u32 m = n - o > IO_SIZE ? IO_SIZE : n - o;
+		memcpy(bounce, data + o, m);
+		r = x_write(&vf, bounce, m, off + o);
+	}
+	if (x_close(&vf)) r = -1;
+	return r;
+}
+
+static int gb_read(const char *path, u8 *data, u32 n)
+{
+	static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
+	static u8 bounce[IO_SIZE] ATTRIBUTE_ALIGN(32);
+	vfile vf;
+	if (x_filesize(path) != (s64)n || x_open(path, &vf, &fi, 0, 0)) return -1;
+	int r = 0;
+	for (u32 o = 0; !r && o < n; o += IO_SIZE) {
+		u32 m = n - o > IO_SIZE ? IO_SIZE : n - o;
+		r = x_read(&vf, bounce, m, o);
+		memcpy(data + o, bounce, m);
+	}
+	x_close(&vf);
+	return r;
+}
+
+/* progress on the card ([gameboy] keep_progress): <key>.part (ROM, then save) and <key>.got (flags);
+ * load = 1 takes them back when a reading starts */
+static void gb_progress(int load)
+{
+	u8 *rom, *save, *got;
+	if (!cfg.gb_keep || gbpl_gb_parts(&rom, &save, &got)) return;
+	char name[24], key[40], part[PATH_MAX_LEN], gotp[PATH_MAX_LEN], f[48];
+	gb_names(gb_st.hdr, name, sizeof(name), key, sizeof(key));
+	u32 nrom = gb_st.romsize / 2048, nsave = gb_st.need - nrom;
+	ST_LOCK();
+	snprintf(f, sizeof(f), "%s.part", key);
+	int ok = !cache_path("gb", f, part);
+	snprintf(f, sizeof(f), "%s.got", key);
+	ok = ok && !cache_path("gb", f, gotp);
+	if (ok && load) {
+		u8 *g2 = malloc(nrom + nsave);
+		if (g2 && !gb_read(gotp, g2, nrom + nsave)) {
+			u8 *all = malloc((nrom + nsave) * 2048);
+			if (all && !gb_read(part, all, (nrom + nsave) * 2048)) {
+				u32 n = 0;
+				for (u32 i = 0; i < nrom + nsave; i++) {
+					if (!g2[i] || got[i]) continue;
+					memcpy(i < nrom ? rom + i * 2048 : save + (i - nrom) * 2048, all + i * 2048, 2048);
+					got[i] = 1;
+					n++;
+				}
+				gb_st.have += n;
+				if (n) say("Game Boy: %u of %u blocks of %s from the last time\n", (unsigned)n, (unsigned)(nrom + nsave), name);
+			}
+			free(all);
+		}
+		free(g2);
+	} else if (ok) {                                                /* only blocks not on the card yet */
+		static u8 *saved;
+		static u32 nsaved;
+		if (!saved || nsaved != nrom + nsave || x_filesize(part) != (s64)(nrom + nsave) * 2048) {
+			int h = home_dev();
+			struct statvfs sv;
+			char root[16];
+			if (h >= 0 && devices[h].kind == DEV_FAT) {             /* not without room (the FlippyDrive does not tell) */
+				snprintf(root, sizeof(root), "%s:/", devices[h].name);
+				if (!statvfs(root, &sv) && (u64)sv.f_bavail * sv.f_frsize < (u64)(nrom + nsave) * 2048 * 2) ok = 0;
+			}
+			free(saved);
+			saved = calloc(nrom + nsave, 1);
+			nsaved = saved ? nrom + nsave : 0;
+			if (!saved || (ok && (gb_write(part, rom, nrom * 2048, 0) || (nsave && gb_write(part, save, nsave * 2048, nrom * 2048))))) ok = 0;
+			if (ok) memcpy(saved, got, nrom + nsave);
+		}
+		for (u32 i = 0; ok && i < nrom + nsave; i++) {
+			if (!got[i] || saved[i]) continue;
+			if (gb_write(part, i < nrom ? rom + i * 2048 : save + (i - nrom) * 2048, 2048, i * 2048)) ok = 0;
+			else saved[i] = 1;
+		}
+		if (ok) gb_write(gotp, got, nrom + nsave, 0);
+	}
+	ST_UNLOCK();
+}
+
+/* the whole cartridge is in: <key>.gb and <key>.sav into .gcremote/gb, progress files away */
+static int gb_finish(void)
+{
+	u8 *rom, *save, *got;
+	if (gbpl_gb_parts(&rom, &save, &got)) return -1;
+	char name[24], key[40], path[PATH_MAX_LEN], f[48];
+	gb_names(gb_st.hdr, name, sizeof(name), key, sizeof(key));
+	ST_LOCK();
+	snprintf(f, sizeof(f), "%s.gb", key);
+	int r = cache_path("gb", f, path) || gb_write(path, rom, gb_st.romsize, 0);
+	if (!r && gb_st.savesize) {
+		snprintf(f, sizeof(f), "%s.sav", key);
+		r = cache_path("gb", f, path) || gb_write(path, save, gb_st.savesize, 0);
+	}
+	snprintf(f, sizeof(f), "%s.part", key);
+	if (!r && !cache_path("gb", f, path)) x_delete(path);
+	snprintf(f, sizeof(f), "%s.got", key);
+	if (!r && !cache_path("gb", f, path)) x_delete(path);
+	ST_UNLOCK();
+	if (r) say("Game Boy: could not write %s to the card\n", name);
+	else say("Game Boy: %s read completely (%u KB, save %u KB), kept in %s/gb\n", name, (unsigned)(gb_st.romsize >> 10), (unsigned)(gb_st.savesize >> 10), conf_dir);
+	return r;
+}
+
+/* the worker while the Game Boy program runs: watch the picture, keep and finish the reading */
+static void gb_work(void)
+{
+	static u8 last_hdr[0x50];
+	static u32 last_pct = 101;
+	int added = gbpl_gb_collect(800, &gb_st);
+	if (!gb_st.need) return;
+	if (memcmp(last_hdr, gb_st.hdr, 0x50)) {                       /* a new cartridge */
+		memcpy(last_hdr, gb_st.hdr, 0x50);
+		gb_done = gb_loaded = 0;
+		last_pct = 101;
+		gb_saved_at = now_ms();
+	}
+	char name[24], key[40];
+	gb_names(gb_st.hdr, name, sizeof(name), key, sizeof(key));
+	if (!gb_loaded) {
+		gba_info_t g;
+		memset(&g, 0, sizeof(g));
+		g.gb = 1;
+		g.romsize = gb_st.romsize;
+		snprintf(g.cache, sizeof(g.cache), "%s.gb", key);
+		char path[PATH_MAX_LEN];
+		ST_LOCK();
+		int have = gba_rom_cached(&g, path);
+		ST_UNLOCK();
+		if (have) { gb_done = 1; say("Game Boy: %s, already read before\n", name); }
+		else { say("Game Boy: reading %s (%u KB, save %u KB)\n", name, (unsigned)(gb_st.romsize >> 10), (unsigned)(gb_st.savesize >> 10)); gb_progress(1); }
+		gb_loaded = 1;
+	}
+	if (gb_done) return;
+	u32 pct = gb_st.have * 100 / gb_st.need;
+	if (added && pct / 10 != last_pct / 10) { say("Game Boy: %s %u%%\n", name, (unsigned)pct); last_pct = pct; }
+	if (gb_st.have == gb_st.need) gb_done = !gb_finish();
+	else if (added && now_ms() - gb_saved_at > 30000) { gb_progress(0); gb_saved_at = now_ms(); }
 }
 
 /* ---------- the worker ---------- */
@@ -90,22 +266,36 @@ static void gba_poll(void)
 {
 	gba_info_t g;
 	memset(&g, 0, sizeof(g));
-	int chn = gbal_find();
-	gba_gbp = 0;
+	int chn = cfg.gba ? gbal_find() : -1;
+	gba_gbp = gb_live = 0;
 	gbpl_note[0] = 0;
-	if (chn < 0 && !gbpl_find()) { chn = 0; gba_gbp = 1; }
-	if (chn >= 0) {
+	if (chn < 0 && cfg.gb_player) {
+		gbpl_mode(cfg.gb_player);
+		int f = gbpl_find();
+		if (f >= 0) { chn = 0; gba_gbp = 1; gb_live = f == 1; }
+	}
+	if (gb_live) {
+		if (gb_done && gb_st.cart) {
+			char key[40];
+			g.cart = g.gb = 1;
+			memcpy(g.hdr, gb_st.hdr, 0x50);
+			g.romsize = gb_st.romsize;
+			g.savesize = gb_st.savesize;
+			gb_names(gb_st.hdr, g.name, sizeof(g.name), key, sizeof(key));
+			snprintf(g.cache, sizeof(g.cache), "%s.gb", key);
+		}
+	} else if (chn >= 0) {
 		s32 rom;
 		int r = link_info(chn, g.hdr, &rom, &g.savesize);
 		if (r < 0) chn = -1;
 		else if (r == 0 && rom > 0) { g.cart = 1; g.romsize = rom; gba_make_names(&g); }
 	}
 	static char shown[96];
-	if (gbpl_note[0] && strcmp(shown, gbpl_note)) say("GBA: Game Boy Player: %s\n", gbpl_note);
+	if (gbpl_note[0] && strcmp(shown, gbpl_note)) say("Game Boy Player: %s\n", gbpl_note);
 	snprintf(shown, sizeof(shown), "%s", gbpl_note);
-	static char folder[16] = "gba";                           /* gba-player, or gba-link-2..4 by controller port */
+	static char folder[16] = "gba";                           /* gb-player, or gba-link-2..4 by controller port */
 	char want[16];
-	if (gba_gbp) snprintf(want, sizeof(want), "gba-player");
+	if (gba_gbp) snprintf(want, sizeof(want), "gb-player");
 	else if (chn >= 0) snprintf(want, sizeof(want), "gba-link-%d", chn + 1);
 	else snprintf(want, sizeof(want), "%s", folder);
 	LWP_MutexLock(gba_state);
@@ -118,8 +308,9 @@ static void gba_poll(void)
 	LWP_MutexUnlock(gba_state);
 	if (changed) {
 		if (chn < 0) say("GBA: not found\n");
+		else if (g.cart && g.gb) say("Game Boy Player: %s.gb, %u KB, save %u KB\n", g.name, g.romsize >> 10, g.savesize >> 10);
 		else if (g.cart) say("GBA%s: %s, %u KB, save %u KB\n", gba_gbp ? " (Game Boy Player)" : "", g.name, g.romsize >> 10, g.savesize >> 10);
-		else say("GBA: no cartridge\n");
+		else if (!gb_live) say("GBA: no cartridge\n");
 	}
 }
 
@@ -209,7 +400,8 @@ static void *gba_thread(void *arg)
 		} else if (!last || now_ms() - last > 3000) {
 			gba_poll();
 			last = now_ms() ? now_ms() : 1;
-		} else usleep(20000);
+		} else if (gb_live) gb_work();
+		else usleep(20000);
 	}
 	return NULL;
 }
@@ -245,9 +437,9 @@ enum { GBA_ROM = 1, GBA_SAV, GBA_BIOS };
 static int gba_which(const char *name, const gba_info_t *g)
 {
 	char n[64];
-	if (!strcasecmp(name, GBA_BIOS_NAME)) return GBA_BIOS;
+	if (!gb_live && !strcasecmp(name, GBA_BIOS_NAME)) return GBA_BIOS;
 	if (!g->cart) return 0;
-	snprintf(n, sizeof(n), "%s.gba", g->name);
+	snprintf(n, sizeof(n), "%s.%s", g->name, g->gb ? "gb" : "gba");
 	if (!strcasecmp(name, n)) return GBA_ROM;
 	snprintf(n, sizeof(n), "%s.sav", g->name);
 	if (g->savesize && !strcasecmp(name, n)) return GBA_SAV;
@@ -260,11 +452,12 @@ static int gba_listdir(dirlist *dl)
 	gba_snapshot(&g);
 	char n[64];
 	if (g.cart) {
-		snprintf(n, sizeof(n), "%s.gba", g.name);
+		snprintf(n, sizeof(n), "%s.%s", g.name, g.gb ? "gb" : "gba");
 		if (dirlist_add(dl, n, 0, g.romsize, 2026, 1, 1) < 0) return -1;
 		snprintf(n, sizeof(n), "%s.sav", g.name);
 		if (g.savesize && dirlist_add(dl, n, 0, g.savesize, 2026, 1, 1) < 0) return -1;
 	}
+	if (gb_live) return 0;
 	return dirlist_add(dl, GBA_BIOS_NAME, 0, GBA_BIOS_SIZE, 2026, 1, 1) < 0 ? -1 : 0;
 }
 
@@ -300,6 +493,18 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	vf->fd = kind;
 	vf->mem = NULL;
 	if (!kind) return write ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
+	if (g.gb && write) return FLIPPY_RESULT_DENIED;            /* Game Boy cartridges are only read */
+	if (g.gb && kind == GBA_SAV) {                              /* as read with the ROM */
+		char key[40], f[48], path[PATH_MAX_LEN];
+		gb_names(g.hdr, g.name, sizeof(g.name), key, sizeof(key));
+		snprintf(f, sizeof(f), "%s.sav", key);
+		u8 *buf = memalign(32, g.savesize);
+		if (!buf) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
+		if (cache_path("gb", f, path) || gb_read(path, buf, g.savesize)) { free(buf); return FLIPPY_RESULT_NO_FILE; }
+		vf->mem = buf;
+		vf->mcap = vf->size = g.savesize;
+		return 0;
+	}
 	if (kind == GBA_SAV && write) {                             /* collected here, written on close */
 		if (offset) return FLIPPY_RESULT_DENIED;
 		vf->mem = memalign(32, 0x20000);
@@ -408,6 +613,7 @@ static int gba_delete(const char *name)
 {
 	gba_info_t g;
 	gba_snapshot(&g);
+	if (g.gb) return gba_which(name, &g) ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
 	if (gba_which(name, &g) != GBA_SAV) return gba_which(name, &g) ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
 	return gba_change_save(&g, NULL);
 }

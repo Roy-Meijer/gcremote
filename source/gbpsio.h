@@ -10,4 +10,5 @@
 #define SIO_SAVE_WRITE 4                /* <- the save; -> 0 when written */
 #define SIO_SAVE_CLEAR 5                /* -> 0 when cleared */
 #define SIO_BIOS       6                /* -> 16 KB BIOS, the sum of its words */
+#define SIO_GBC        7                /* <- size, a Game Boy program; -> sum; <- the command again: switch to Game Boy Color mode */
 #endif

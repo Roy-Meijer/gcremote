@@ -1,0 +1,745 @@
+; gbdump: Game Boy side of the Game Boy Player cartridge backup (version 2).
+; The GBA switches to Game Boy Color mode with the slot empty and starts this at $8000.
+; Work RAM does not work after that switch on the Player, so everything lives in video RAM
+; (code runs there only while the screen is off) and high RAM (the key loop, while it is on).
+; The keys do not reach the Game Boy in this mode either, so there are no commands: once a cartridge
+; is in, it shows the save RAM and then the whole ROM block by block, over and over, until it is
+; taken out. The GameCube collects blocks until it has all of them (protocol in gbdump.txt).
+
+DEF rP1   EQU $FF00
+DEF rLCDC EQU $FF40
+DEF rSCY  EQU $FF42
+DEF rSCX  EQU $FF43
+DEF rLY   EQU $FF44
+DEF rVBK  EQU $FF4F
+DEF rBCPS EQU $FF68
+DEF rBCPD EQU $FF69
+
+DEF LCDC_ON EQU $81             ; on, tiles $8800 mode, map $9800, BG on
+
+DEF TILES  EQU $8800            ; slot 0 ruler, slots 1-171 lines, 172 blank
+DEF BLANK  EQU 172
+DEF INFO   EQU $9C00            ; 256 bytes, picture lines 64-71
+DEF v_seq   EQU $9D00           ; 2
+DEF v_state EQU $9D04
+DEF v_kind  EQU $9D05           ; 0 ROM, 1 save RAM, 2 nothing
+DEF v_type  EQU $9D06
+DEF v_romc  EQU $9D07
+DEF v_ramc  EQU $9D08
+DEF v_y     EQU $9D09
+DEF v_ok    EQU $9D0A           ; cartridge seen in a row
+DEF v_pass  EQU $9D0B
+DEF v_n     EQU $9D0C           ; 2, blocks in this part
+DEF v_crc   EQU $9D0E           ; 4, CRC-32 of the block shown
+DEF CRC_T   EQU $9300           ; CRC-32 table, 4 pages: bits 0-7, 8-15, 16-23, 24-31 of each entry
+DEF h_c2    EQU $FFE8           ; CRC bytes 2 and 3 while one is worked out
+DEF h_c3    EQU $FFE9
+DEF IDLE_STEPS  EQU 50          ; picture time in steps of ~16 ms
+DEF BLOCK_STEPS EQU 8 
+
+
+MACRO NEXT_TILE                 ; de += 15: from the high byte of a tile row to the next tile
+    ld a, e
+    add 15
+    ld e, a
+    ld a, d
+    adc 0
+    ld d, a
+ENDM
+
+MACRO PUT_SUM                   ; a = byte just written: sum1 (b) += a, sum2 (c) += sum1
+    add b
+    ld b, a
+    add c
+    ld c, a
+ENDM
+
+; Real start: the GBA starts the CPU here, copied to $8000.
+SECTION "entry", ROM0[$0]
+    xor a
+    ldh [rLCDC], a
+    jp vstart
+
+; Emulator start only: copy the first 2 KB to $8000 and run from there, like the GBA does.
+SECTION "header", ROM0[$100]
+    nop
+    jp launch
+    ds $4C, 0
+
+SECTION "launch", ROM0[$150]
+launch:
+    ldh a, [rLY]
+    cp 144
+    jr c, launch
+    xor a
+    ldh [rLCDC], a
+    ld hl, $8000
+    ld de, 0
+.copy
+    ld a, [de]
+    inc de
+    ld [hl+], a
+    ld a, h
+    cp $88
+    jr nz, .copy
+    jp $8000
+
+SECTION "prog", ROM0[$200]
+LOAD "vprog", VRAM[$8200]
+vstart:
+    di
+    ld sp, $FFFE
+    xor a
+    ldh [rSCX], a
+    ldh [rSCY], a
+
+    ld a, $80                   ; all 8 palettes: blue, red, green, white
+    ldh [rBCPS], a
+    ld c, 8
+.pals
+    ld hl, palette
+    ld b, 8
+.pal
+    ld a, [hl+]
+    ldh [rBCPD], a
+    dec b
+    jr nz, .pal
+    dec c
+    jr nz, .pals
+
+    ld hl, attr_zero            ; map attributes all 0, from high RAM: bank 1 hides this code
+    ld c, $80
+.az
+    ld a, [hl+]
+    ldh [c], a
+    inc c
+    ld a, c
+    cp $80 + attr_zero_end - attr_zero
+    jr nz, .az
+    call $FF80
+    ld hl, $8000 + hram_src     ; then the key loop over it
+    ld c, LOW(hwait)
+.hram2
+    ld a, [hl+]
+    ldh [c], a
+    inc c
+    ld a, c
+    cp LOW(hwait_end)
+    jr nz, .hram2
+    ld hl, $9C00                ; info staging and variables
+    ld bc, $0200
+    call zero
+    ld hl, TILES + BLANK * 16
+    ld bc, 16
+    call zero
+
+    call crc_table
+    ld hl, TILES                ; ruler tile: every row $0F $33 = colours 0 0 2 2 1 1 3 3
+    ld b, 8
+.ruler
+    ld a, $0F
+    ld [hl+], a
+    ld a, $33
+    ld [hl+], a
+    dec b
+    jr nz, .ruler
+
+    ld hl, $9800                ; map rows 0-8: ruler, then slots r*19+1.. (index = 128 + slot)
+    ld d, 129
+    ld b, 9
+.mrow
+    ld a, 128
+    ld [hl+], a
+    ld c, 19
+.mcol
+    ld a, d
+    ld [hl+], a
+    inc d
+    dec c
+    jr nz, .mcol
+    ld a, l
+    add 12
+    ld l, a
+    ld a, h
+    adc 0
+    ld h, a
+    dec b
+    jr nz, .mrow
+    ld bc, 9 * 32               ; rows 9-17 blank
+.mblank
+    ld a, LOW(128 + BLANK)
+    ld [hl+], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, .mblank
+
+    ld b, 4                     ; the first ~half second after the switch drops video RAM writes
+.settle
+    ld hl, 60000
+.settle2
+    dec hl
+    ld a, h
+    or l
+    jr nz, .settle2
+    dec b
+    jr nz, .settle
+
+idle:
+    xor a
+    ld [v_ok], a
+    ld [v_pass], a
+.look
+    call cart_check
+    ld [v_state], a
+    or a
+    jr z, .out
+    ld a, [v_ok]
+    inc a
+.out
+    ld [v_ok], a
+    cp 3                        ; seen three times in a row: start
+    jr nc, pass
+    ld a, $FF
+    ld [v_seq], a
+    ld [v_seq+1], a
+    ld a, 2
+    ld [v_kind], a
+    call show
+    ld b, IDLE_STEPS
+    call hshow
+    jr .look
+
+; One pass: the save RAM (seq $8000 + block), then the ROM (seq = block), 2 KB per block.
+pass:
+    ld a, [$0147]
+    ld [v_type], a
+    ld a, [$0148]
+    cp 9
+    jr c, .romc
+    ld a, 8
+.romc
+    ld [v_romc], a
+    ld a, [$0149]
+    cp 6
+    jr c, .ramc
+    xor a
+.ramc
+    ld [v_ramc], a
+    ld hl, ram_blocks
+    add l
+    ld l, a
+    ld a, h
+    adc 0
+    ld h, a
+    ld a, [hl]
+    ld b, a
+    ld a, [v_type]              ; MBC2: 512 bytes inside the chip
+    cp 5
+    jr z, .mbc2
+    cp 6
+    jr nz, .have
+.mbc2
+    ld b, 1
+.have
+    ld a, b
+    or a
+    jr z, .rom
+    ld [v_n], a
+    xor a
+    ld [v_n+1], a
+    ld [v_seq], a
+    ld a, $80
+    ld [v_seq+1], a
+    ld a, 1
+    ld [v_kind], a
+    ld a, 3
+    ld [v_state], a
+    call part
+    jp c, idle
+.rom
+    ld a, [v_romc]
+    ld hl, 16                   ; 2 KB blocks = 16 << code
+    or a
+    jr z, .total
+.shift
+    add hl, hl
+    dec a
+    jr nz, .shift
+.total
+    ld a, l
+    ld [v_n], a
+    ld a, h
+    ld [v_n+1], a
+    xor a
+    ld [v_seq], a
+    ld [v_seq+1], a
+    ld [v_kind], a
+    ld a, 2
+    ld [v_state], a
+    call part
+    jp c, idle
+    ld hl, v_pass
+    inc [hl]
+    jp pass
+
+; Show v_n blocks from v_seq on; carry set if the cartridge went away.
+part:
+    call cart_check
+    or a
+    scf
+    ret z
+    call show
+    ld b, BLOCK_STEPS
+    call hshow
+    ld hl, v_seq
+    inc [hl]
+    jr nz, .inc
+    inc hl
+    inc [hl]
+.inc
+    ld hl, v_n
+    ld a, [hl]
+    sub 1
+    ld [hl+], a
+    ld a, [hl]
+    sbc 0
+    ld [hl-], a
+    or [hl]
+    jr nz, part
+    ret                         ; carry clear
+
+; Draw the picture (screen is off): 64 lines of block data, 8 lines of info.
+show:
+    xor a
+    ld hl, v_crc
+    ld [hl+], a
+    ld [hl+], a
+    ld [hl+], a
+    ld [hl], a
+    ld a, [v_kind]              ; a block: its CRC-32, from a read of its own
+    cp 2
+    jr nc, .info
+    call src_begin
+    call crc_block
+    call src_end
+.info
+    call fill_info
+    call src_begin
+    xor a
+    ld [v_y], a
+.data
+    call line
+    ld a, [v_y]
+    inc a
+    ld [v_y], a
+    cp 64
+    jr nz, .data
+    call src_end
+    ld hl, INFO
+.infolines
+    call line
+    ld a, [v_y]
+    inc a
+    ld [v_y], a
+    cp 72
+    jr nz, .infolines
+    ret
+
+; One picture line from 32 bytes at hl (hl += 32), line number v_y.
+; Bytes: [ruler tile] y, seq lo, seq hi, 32 data, sum1, sum2, ~y = tile columns 1-19.
+line:
+    ld a, [v_y]
+    ld b, a
+    and 7
+    add a
+    ld e, a
+    ld d, HIGH(TILES)           ; de = TILES + (y & 7) * 2
+    push hl
+    ld hl, 16                   ; column 1
+    add hl, de
+    ld a, b
+    rrca
+    rrca
+    rrca
+    and $1F                     ; tile row
+    jr z, .rowdone
+    ld de, 19 * 16
+.rowadd
+    add hl, de
+    dec a
+    jr nz, .rowadd
+.rowdone
+    ld d, h
+    ld e, l
+    pop hl
+    ld a, [v_y]
+    ld b, a
+    ld c, a
+    ld [de], a
+    inc de
+    ld a, [v_seq]
+    ld [de], a
+    PUT_SUM
+    NEXT_TILE
+    ld a, [v_seq+1]
+    ld [de], a
+    inc de
+    PUT_SUM
+    ld a, [hl+]
+    ld [de], a
+    PUT_SUM
+    NEXT_TILE
+REPT 15
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    PUT_SUM
+    ld a, [hl+]
+    ld [de], a
+    PUT_SUM
+    NEXT_TILE
+ENDR
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    PUT_SUM
+    ld a, b
+    ld [de], a
+    NEXT_TILE
+    ld a, c
+    ld [de], a
+    inc de
+    ld a, [v_y]
+    cpl
+    ld [de], a
+    ret
+
+; Point hl at block v_seq of the ROM or save RAM (mapper set up), or at $0000 when idle.
+src_begin:
+    ld hl, 0
+    ld a, [v_kind]
+    cp 1
+    jr z, ram_begin
+    ret nc
+    ld a, [v_seq+1]
+    ld d, a
+    ld a, [v_seq]
+    ld e, a
+    and 7
+    add a
+    add a
+    add a
+    ld h, a                     ; offset inside the bank: (seq & 7) * $800
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e                        ; de = bank
+    ld a, d
+    or e
+    ret z
+    ld a, [v_type]
+    dec a
+    cp 3
+    jr c, .mbc1
+    ld a, d                     ; MBC3, MBC5 and the rest
+    ld [$3000], a
+    ld a, e
+    ld [$2100], a
+    ld a, h
+    add $40
+    ld h, a
+    ret
+.mbc1
+    ld a, e
+    rlca
+    rlca
+    rlca
+    and 3
+    ld b, a                     ; upper two bank bits
+    ld a, e
+    and $1F
+    jr z, .mbc1_low
+    ld a, e
+    ld [$2100], a
+    ld a, b
+    ld [$4000], a
+    ld a, h
+    add $40
+    ld h, a
+    ret
+.mbc1_low                       ; banks $20/$40/$60 only show at $0000 in mode 1
+    ld a, 1
+    ld [$6000], a
+    ld a, b
+    ld [$4000], a
+    ret
+
+ram_begin:
+    ld a, [v_seq]
+    ld e, a
+    and 3
+    add a
+    add a
+    add a
+    add $A0
+    ld h, a                     ; $A000 + (seq & 3) * $800
+    srl e
+    srl e                       ; RAM bank
+    ld a, [v_type]
+    cp $1C                      ; rumble carts: bit 3 is the motor
+    jr c, .norumble
+    cp $1F
+    jr nc, .norumble
+    ld a, e
+    and 7
+    ld e, a
+.norumble
+    ld a, $0A
+    ld [$0000], a               ; RAM on
+    ld a, [v_type]
+    dec a
+    cp 3
+    jr nc, .bank
+    ld a, 1
+    ld [$6000], a
+.bank
+    ld a, e
+    ld [$4000], a
+    ret
+
+src_end:
+    ld a, [v_kind]
+    cp 1
+    jr nz, .rom
+    xor a
+    ld [$0000], a               ; RAM off
+.rom
+    ld a, [v_type]
+    dec a
+    cp 3
+    ret nc
+    xor a
+    ld [$6000], a
+    ld [$4000], a
+    ret
+
+fill_info:
+    ld hl, INFO
+    ld a, 'G'
+    ld [hl+], a
+    ld a, 4                     ; version
+    ld [hl+], a
+    ld a, [v_state]
+    ld [hl+], a
+    ld a, [v_pass]
+    ld [hl+], a
+    ld a, [v_seq]
+    ld [hl+], a
+    ld a, [v_seq+1]
+    ld [hl+], a
+    ld a, [v_n]                 ; blocks left in this part
+    ld [hl+], a
+    ld a, [v_n+1]
+    ld [hl+], a
+    ld de, v_crc
+    ld b, 4
+.crc
+    ld a, [de]
+    inc de
+    ld [hl+], a
+    dec b
+    jr nz, .crc
+    ld a, [v_romc]
+    ld [hl+], a
+    ld a, [v_ramc]
+    ld [hl+], a
+    push hl
+    call cart_check
+    pop hl
+    ld [hl+], a
+    ld hl, INFO + 16            ; cartridge header $0100-$014F
+    ld de, $0100
+    ld b, $50
+.hdr
+    ld a, [de]
+    inc de
+    ld [hl+], a
+    dec b
+    jr nz, .hdr
+    ret
+
+; CRC-32 (as zlib) of the 2 KB block at hl into v_crc. crc: c, b, h_c2, h_c3 (lowest byte first).
+crc_block:
+    ld bc, $FFFF
+    ld a, $FF
+    ldh [h_c2], a
+    ldh [h_c3], a
+.byte
+    ld a, [hl+]
+    xor c
+    ld e, a
+    ld d, HIGH(CRC_T)
+    ld a, [de]
+    xor b
+    ld c, a
+    inc d
+    ldh a, [h_c2]
+    ld b, a
+    ld a, [de]
+    xor b
+    ld b, a
+    push bc
+    inc d
+    ld a, [de]
+    ld b, a
+    ldh a, [h_c3]
+    xor b
+    ldh [h_c2], a
+    inc d
+    ld a, [de]
+    ldh [h_c3], a
+    pop bc
+    ld a, l
+    or a
+    jr nz, .byte
+    ld a, h
+    and 7
+    jr nz, .byte
+    ld hl, v_crc
+    ld a, c
+    cpl
+    ld [hl+], a
+    ld a, b
+    cpl
+    ld [hl+], a
+    ldh a, [h_c2]
+    cpl
+    ld [hl+], a
+    ldh a, [h_c3]
+    cpl
+    ld [hl], a
+    ret
+
+; the table for crc_block (polynomial $EDB88320)
+crc_table:
+    ld hl, CRC_T
+.entry
+    ld e, l
+    ld d, 0
+    ld bc, 0
+    ld a, 8
+.bit
+    push af
+    srl b
+    rr c
+    rr d
+    rr e
+    jr nc, .next
+    ld a, b
+    xor $ED
+    ld b, a
+    ld a, c
+    xor $B8
+    ld c, a
+    ld a, d
+    xor $83
+    ld d, a
+    ld a, e
+    xor $20
+    ld e, a
+.next
+    pop af
+    dec a
+    jr nz, .bit
+    ld [hl], e
+    inc h
+    ld [hl], d
+    inc h
+    ld [hl], c
+    inc h
+    ld [hl], b
+    dec h
+    dec h
+    dec h
+    inc l
+    jr nz, .entry
+    ret
+
+; a = 1 if a cartridge with the Nintendo logo is in the slot
+cart_check:
+    ld hl, $0104
+    ld de, logo
+    ld b, 48
+.loop
+    ld a, [de]
+    inc de
+    cp [hl]
+    inc hl
+    jr nz, .no
+    dec b
+    jr nz, .loop
+    ld a, 1
+    ret
+.no
+    xor a
+    ret
+
+zero:                           ; bc bytes at hl
+    xor a
+    ld [hl+], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, zero
+    ret
+
+attr_zero:                      ; runs at $FF80: VBK 1, $9800-$9BFF = 0, VBK 0
+    db $3E, $01, $E0, $4F, $21, $00, $98, $01, $00, $04
+    db $AF, $22, $0B, $78, $B1, $20, $F9, $AF, $E0, $4F, $C9
+attr_zero_end:
+palette:
+    dw $7C00, $001F, $03E0, $7FFF
+ram_blocks:
+    db 0, 1, 4, 16, 64, 32
+logo:
+    db $CE, $ED, $66, $66, $CC, $0D, $00, $0B, $03, $73, $00, $83, $00, $0C, $00, $0D
+    db $00, $08, $11, $1F, $88, $89, $00, $0E, $DC, $CC, $6E, $E6, $DD, $DD, $D9, $99
+    db $BB, $BB, $67, $63, $6E, $0E, $EC, $CC, $DD, $DC, $99, $9F, $BB, $B9, $33, $3E
+ENDL
+prog_end:
+    ASSERT prog_end <= $7E0, "program part must end before the high RAM part"
+
+; Picture loop, copied to high RAM: screen on for b steps of ~16 ms, then off again.
+SECTION "hram", ROM0[$7E0]
+hram_src:
+LOAD "hram_code", HRAM[$FF80]
+hwait:
+hshow:
+    ld a, LCDC_ON
+    ldh [rLCDC], a
+.step
+    ldh a, [rSCY]               ; picture 0 or 2 lines lower, so no line always sits across two capture pieces
+    xor $FE
+    ldh [rSCY], a
+    ld hl, 2400
+.wait
+    dec hl
+    ld a, h
+    or l
+    jr nz, .wait
+    dec b
+    jr nz, .step
+.vblank
+    ldh a, [rLY]
+    cp 144
+    jr c, .vblank
+    xor a
+    ldh [rLCDC], a
+    ret
+hwait_end:
+ENDL
+    ASSERT hwait_end <= $FFE8, "picture loop must end below the CRC bytes"
+    ASSERT hram_src + hwait_end - hwait <= $800, "everything must fit in the 2 KB the launcher copies"

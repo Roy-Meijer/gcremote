@@ -52,7 +52,7 @@ static void di_take_back(void);
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-03cw"
+#define BUILD         "2026-12-03h"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -87,9 +87,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int disc;
 	int gba;
 	int fast_driver;
+	int gb_player, gb_keep;               /* [gameboy]: GBPL_OFF / GBPL_GBA / GBPL_GB, keep_progress */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 1 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -1887,7 +1888,7 @@ static const menu_item menu_items[] = {
 	{ "DHCP (off: address in config.ini)", "network", "dhcp", &cfg.dhcp },
 	{ "Memory card backups", "memcard", "backup", &cfg.mc_backup },
 	{ "Uploads replace saves", "memcard", "replace", &cfg.mc_replace },
-	{ "GBA (Player or link cable)", "gba", "enabled", &cfg.gba },
+	{ "GBA on the link cable", "gba", "enabled", &cfg.gba },
 	{ "Faster network driver (test)", "network", "fast_driver", &cfg.fast_driver },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
@@ -2213,7 +2214,7 @@ int main(int argc, char **argv)
 	if (cfg.ssh) ssh_start();
 	if (cfg.smb) smb_start();
 	start_thread(&th, background_thread, NULL, 64 * 1024, "the background work");
-	if (cfg.gba) gba_start();
+	if (cfg.gba || cfg.gb_player) gba_start();
 	netextra_start(gateway);
 	say("Services: FTP %s, telnet %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.telnet ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
 
