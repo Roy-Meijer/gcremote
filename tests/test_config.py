@@ -126,6 +126,27 @@ s = Server(ini="[network]\ndhcp = off\n")
 check("dhcp off without address: DHCP anyway, with a note", "no address, using DHCP" in s.text() and port_open(PORT), s.text()[-300:])
 s.stop()
 
+
+# an older config.ini that someone edited: the new settings come in with their explanation, old values stay
+old = "[network]\nname = cube7\n\n[memcard]\nbackup = off\nreplace = off\n\n[ftp]\nenabled = off ; mine\n"
+s = Server(ini=old); ini = s.ini()
+check("upgrade: the user's values and comments are kept", "name = cube7" in ini and "enabled = off ; mine" in ini and "replace = off" in ini, ini)
+check("upgrade: a new setting comes with its explanation", "; keep every cartridge ROM that was read" in ini and "cache_roms = off" in ini, ini)
+check("upgrade: [memcard] backup = off carries over to autobackup_saves", "autobackup_saves = off" in ini, ini)
+check("upgrade: said in the log", "new settings added to config.ini" in s.text(), s.text()[-500:])
+ex = open(os.path.join(s.run, "flippyroot", ".gcremote", "config-example.ini")).read()
+check("config-example.ini shows the current defaults", "autobackup_saves = on" in ex and "[gameboy]" in ex, ex[:200])
+s.stop()
+s = Server(ini=ini)                                  # started again: nothing more to add
+check("upgrade: a second start changes nothing", s.ini() == ini and "new settings added" not in s.text(), s.text()[-300:])
+s.stop()
+# an untouched older default is replaced by the new default
+older = "[ftp]\nenabled = on\n\n[smb]\nenabled = on\n"
+s = Server(ini=older, files={"config.default": older}); ini = s.ini()
+check("an unchanged older default becomes the new default", "cache_roms = off" in ini and "autobackup_saves = on" in ini and ini == open(os.path.join(s.run, "flippyroot", ".gcremote", "config.default")).read(), ini[:200])
+check("said in the log that it was replaced", "was not changed by anyone" in s.text(), s.text()[-300:])
+s.stop()
+
 print("\nconfig: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
 sys.exit(1 if fails else 0)
