@@ -68,6 +68,15 @@ oldest = [n for n in os.listdir(bk) if open(os.path.join(bk, n), "rb").read() ==
 f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(save))
 left = sorted(os.listdir(bk))
 check("save_backups_kept = 2: a third backup pushes the oldest out", len(left) == 2 and oldest not in left, left)
+other = bytes((i * 11 + 5) & 0xFF for i in range(0x8000))
+f.storbinary("STOR /gba-link-2/Some other name (emulator).sav", io.BytesIO(other))
+check("a .sav under any name is the save of this cartridge", open(os.path.join(run, "gba.sav"), "rb").read() == other)
+check("the folder still shows the cartridge's own names", sorted(f.nlst("/gba-link-2")) == ["TESTGAME [ATSE01].gba", "TESTGAME [ATSE01].sav", "gba_bios.bin"], f.nlst("/gba-link-2"))
+try:
+    f.storbinary("STOR /gba-link-2/notes.txt", io.BytesIO(b"hello")); check("a file that is not a .sav is refused", False)
+except ftplib.error_perm:
+    check("a file that is not a .sav is refused", True)
+f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
 
 os.remove(os.path.join(run, "gba.rom")); os.remove(os.path.join(run, "gba.sav"))
 open(os.path.join(run, "gba.link"), "w").close(); time.sleep(3.5)

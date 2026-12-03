@@ -620,6 +620,9 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	gba_info_t g;
 	gba_snapshot(&g);
 	int kind = gba_which(name, &g);
+	size_t nl = strlen(name);
+	if (!kind && write && g.cart && g.savesize && nl > 4 && !strcasecmp(name + nl - 4, ".sav"))
+		kind = GBA_SAV;                                            /* any name: it is the save for this cartridge */
 	vf->fd = kind;
 	vf->mem = NULL;
 	if (!kind) return write ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
