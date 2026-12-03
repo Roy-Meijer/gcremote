@@ -29,4 +29,5 @@ typedef struct {
 int gbpl_gb_collect(u32 ms, gbpl_gb_t *st);                        /* -> new blocks */
 int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got);                  /* the buffers, one got flag per block (ROM, then save) */
 void gbpl_gb_forget(void);
+u32 gbpl_gb_save_got(u32 *of);                                    /* save blocks in so far */
 #endif
