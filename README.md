@@ -24,8 +24,6 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/gba-player` | the GBA cartridge in a Game Boy Player (no cable, no Player disc), see below |
   | `/gba-link-2` to `/gba-link-4` | a GBA on the link cable in controller port 2 to 4 |
 
-  The short names of older versions (`sda`, `sdb`, `sd2`, `mca`, `mcb`, `gcl`, `dvd`...) still work in paths.
-
 - Copy and move between cards, rename, delete, resume interrupted transfers
 - **Rip discs:** download `/disc/<title> [<ID>].iso`, or copy it to an SD card on the console (`cp /disc/*.iso /sd-slot-b/`).
   Also with a FlippyDrive: the real drive is woken and read the way the FlippyDrive's own menu does it (`[disc] enabled`).

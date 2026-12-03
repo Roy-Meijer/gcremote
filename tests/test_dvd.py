@@ -60,32 +60,32 @@ f.quit(); off.stop()
 
 d = disc()
 s = Server(data=d); f = ftp()
-names = ls(f, "/dvd")
+names = ls(f, "/disc")
 check("disc listed by title and ID", names == {"Ikaruga [GIKP70].iso": len(d)}, names)
-b = io.BytesIO(); f.retrbinary("RETR /dvd/Ikaruga [GIKP70].iso", b.write)
+b = io.BytesIO(); f.retrbinary("RETR /disc/Ikaruga [GIKP70].iso", b.write)
 check("whole image reads back", b.getvalue() == d)
-b = io.BytesIO(); f.retrbinary("RETR /dvd/Ikaruga [GIKP70].iso", b.write, rest=1000003)
+b = io.BytesIO(); f.retrbinary("RETR /disc/Ikaruga [GIKP70].iso", b.write, rest=1000003)
 check("reading from an odd offset (resume)", b.getvalue() == d[1000003:])
-for label, fn in (("write", lambda: f.storbinary("STOR /dvd/x.iso", io.BytesIO(b"x"))),
-                  ("delete", lambda: f.delete("/dvd/Ikaruga [GIKP70].iso")),
-                  ("mkdir", lambda: f.mkd("/dvd/x"))):
+for label, fn in (("write", lambda: f.storbinary("STOR /disc/x.iso", io.BytesIO(b"x"))),
+                  ("delete", lambda: f.delete("/disc/Ikaruga [GIKP70].iso")),
+                  ("mkdir", lambda: f.mkd("/disc/x"))):
     try: fn(); check("refused on the disc: " + label, False)
     except ftplib.error_perm: check("refused on the disc: " + label, True)
-out = ssh('cp "/dvd/Ikaruga [GIKP70].iso" /sda/ && cp "/dvd/Ikaruga [GIKP70].iso" /flippy/')
+out = ssh('cp "/disc/Ikaruga [GIKP70].iso" /sd-slot-a/ && cp "/disc/Ikaruga [GIKP70].iso" /flippy/')
 check("rip to an SD card", open(os.path.join(s.run, "sda:", "Ikaruga [GIKP70].iso"), "rb").read() == d, out)
 check("rip to the FlippyDrive card (in steps)", open(os.path.join(s.run, "flippyroot", "Ikaruga [GIKP70].iso"), "rb").read() == d, out)
 # while a FlippyDrive file is open the drive cannot be reached
 g = ftp(); g.voidcmd("TYPE I"); conn = g.transfercmd("STOR /flippy/open.bin"); conn.sendall(b"x" * 1000); time.sleep(0.5)
 try:
-    f.retrbinary("RETR /dvd/Ikaruga [GIKP70].iso", lambda x: None); check("busy while a FlippyDrive file is open", False)
+    f.retrbinary("RETR /disc/Ikaruga [GIKP70].iso", lambda x: None); check("busy while a FlippyDrive file is open", False)
 except ftplib.error_temp: check("busy while a FlippyDrive file is open", True)
 except ftplib.error_perm: check("busy while a FlippyDrive file is open", True)
 conn.close(); g.voidresp(); g.quit()
-b = io.BytesIO(); f.retrbinary("RETR /dvd/Ikaruga [GIKP70].iso", b.write)
+b = io.BytesIO(); f.retrbinary("RETR /disc/Ikaruga [GIKP70].iso", b.write)
 check("readable again once the file is closed", b.getvalue() == d)
 os.remove(os.path.join(s.run, "disc.iso"))
 open(os.path.join(s.run, "disc.iso"), "wb").write(disc(b"GKBEAF", b"Baten Kaitos", 1, 1 << 20))
-check("a new disc is noticed, with its disc number", list(ls(f, "/dvd")) == ["Baten Kaitos (Disc 2) [GKBEAF].iso"], ls(f, "/dvd"))
+check("a new disc is noticed, with its disc number", list(ls(f, "/disc")) == ["Baten Kaitos (Disc 2) [GKBEAF].iso"], ls(f, "/disc"))
 f.quit(); s.stop()
 
 print("\ndvd: %d passed, %d failed" % (passes, len(fails)))

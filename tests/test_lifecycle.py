@@ -104,9 +104,9 @@ bad = {
     "badentry.dol": good[:0xE0] + b"\x80\x00\x00\x00" + good[0xE4:],    # entry point outside the program
 }
 for name, data in bad.items():
-    a.storbinary("STOR /sda/" + name, io.BytesIO(data))
+    a.storbinary("STOR /sd-slot-a/" + name, io.BytesIO(data))
     try:
-        a.sendcmd("SITE RUN /sda/" + name)
+        a.sendcmd("SITE RUN /sd-slot-a/" + name)
         check("run: %s refused" % name, False, "was accepted")
     except ftplib.error_perm as e:
         check("run: %s refused" % name, "cannot start it" in str(e).lower() or "not a dol" in str(e).lower(), str(e))
@@ -123,8 +123,8 @@ s.clean("run")
 # --- SITE RUN from a FAT card too ---------------------------------------------------
 s = Server()
 a = connect()
-a.storbinary("STOR /sda/copy.dol", io.BytesIO(good))
-check("run from sd card: accepted", a.sendcmd("SITE RUN /sda/copy.dol").startswith("200"))
+a.storbinary("STOR /sd-slot-a/copy.dol", io.BytesIO(good))
+check("run from sd card: accepted", a.sendcmd("SITE RUN /sd-slot-a/copy.dol").startswith("200"))
 check("run from sd card: boots", s.wait() == 77)
 s.clean("run from sd card")
 
@@ -229,7 +229,7 @@ check("devices: GC Loader is not probed while a FlippyDrive is there", "gcloader
 check("devices: SD Gecko wins over MMCE in the same slot", "sd-slot-a" in r and "mmce-a" not in r, r)
 check("devices: an MMCE shows its SD card and its current memory card", "mmce-b" in r and "memcard-b" in r, r)
 check("devices: MMCE in port 2", "mmce-sp2" in r, r)
-a.storbinary("STOR /mmcb/x.bin", io.BytesIO(b"mmce"))
+a.storbinary("STOR /mmce-b/x.bin", io.BytesIO(b"mmce"))
 check("devices: MMCE card is writable", open(os.path.join(s.run, "mmcb:", "x.bin"), "rb").read() == b"mmce")
 cards = a.sendcmd("SITE CARDS")
 a.sendcmd("SITE EXIT"); s.wait()
@@ -239,10 +239,10 @@ s = Server("gcldr:/apps/gcremote/default.dol", cards=("gcl:",))
 a = connect()
 r = root(a)
 check("devices: GC Loader found when there is no FlippyDrive", r == {"gcloader"}, r)
-a.storbinary("STOR /gcl/y.bin", io.BytesIO(b"loader"))
+a.storbinary("STOR /gcloader/y.bin", io.BytesIO(b"loader"))
 check("devices: GC Loader card is writable", open(os.path.join(s.run, "gcl:", "y.bin"), "rb").read() == b"loader")
 check("devices: started from the GC Loader, format refused", a.sendcmd("SITE INFO").find("gcldr:") > 0 and
-      "started from" in str(ftp_error(lambda: a.sendcmd("SITE FORMAT gcl gcl"))))
+      "started from" in str(ftp_error(lambda: a.sendcmd("SITE FORMAT gcloader gcloader"))))
 a.sendcmd("SITE EXIT"); s.wait()
 check("devices: settings on the GC Loader card", os.path.exists(os.path.join(s.run, "gcl:", ".gcremote", "ssh_host_ed25519_key.der")))
 s.clean("GC Loader")
