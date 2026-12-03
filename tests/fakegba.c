@@ -94,3 +94,16 @@ int gbal_bios(int chn, u8 *buf)
 	note("bios");
 	return 0;
 }
+
+/* no Game Boy Player in the Linux build */
+#include "../source/gbplink.h"
+char gbpl_note[96];
+int gbpl_find(void) { return -1; }
+int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize) { return -1; }
+int gbpl_dump_begin(const u8 *hdr) { return -1; }
+int gbpl_dump_next(u8 *buf, u32 n) { return -1; }
+int gbpl_save_read(const u8 *hdr, u8 *buf, u32 size) { return -1; }
+int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size) { return -1; }
+int gbpl_bios(u8 *buf) { return -1; }
+void gbp_dma(int write, u32 reg, u8 *buf) { memset(buf, 0, 32); }
+void gbpl_stop(void) {}

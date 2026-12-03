@@ -63,11 +63,14 @@ int run_dol(unsigned char *dol, unsigned int len, const char *path)
 	}
 	if (m > MAX_BLOCKS) return 0;
 
-	AR_Init(NULL, 0);
+	/* not AR_Init: its probe for expansion ARAM writes into a Game Boy Player's registers.
+	 * Only the internal 16 MB is used, set up the way the Player's own software does. */
+	while (!(*(vu16 *)0xCC005016 & 1));
+	*(vu16 *)0xCC005012 = 0x43;
 	u32 aram = ARAM_FIRST;
 	for (int b = 0; b < m; b++) {
 		u32 blen = s[b].end - s[b].start;
-		if (aram + blen > AR_GetSize()) return 0;
+		if (aram + blen > 0x1000000) return 0;
 		u8 *buf = memalign(32, blen);
 		if (!buf) return 0;
 		memset(buf, 0, blen);

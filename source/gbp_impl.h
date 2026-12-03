@@ -8,23 +8,6 @@
 #define GBP_REG_TEST    0x10
 #define GBP_REG_CONTROL 0x14
 
-#ifndef GCREMOTE_HOST
-static int gbp_ar_ready;
-
-static void gbp_dma(int write, u32 reg, u8 *buf)
-{
-	if (!gbp_ar_ready) {
-		AR_Init(NULL, 0);
-		gbp_ar_ready = 1;
-	}
-	if (write) DCFlushRange(buf, 32);
-	else DCInvalidateRange(buf, 32);
-	AR_StartDMA(write ? AR_MRAMTOARAM : AR_ARAMTOMRAM, (u32)buf, reg << 20, 32);
-	while (AR_GetDMAStatus());
-	if (!write) DCInvalidateRange(buf, 32);
-}
-#endif
-
 /* On real hardware the inverted echo only shows on the first read after a write and byte 0
  * is unreliable, so: a constant pattern, read once, bytes 1..31 checked, two patterns. */
 static int gbp_detect(u8 *control_out)
@@ -42,7 +25,7 @@ static int gbp_detect(u8 *control_out)
 		gbp_dma(0, GBP_REG_TEST, back);
 		for (int i = 1; i < 32; i++) if (back[i] != (u8)~tries[k]) ok = 0;
 	}
-	if (ok && control_out) { gbp_dma(0, GBP_REG_CONTROL, ctl); *control_out = ctl[0]; }
+	if (ok && control_out) { gbp_dma(0, GBP_REG_CONTROL, ctl); *control_out = ctl[31]; }
 	ST_UNLOCK();
 	return ok;
 #endif

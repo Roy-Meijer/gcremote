@@ -1,12 +1,23 @@
 /*
- * gba_impl.h - a GBA on the link cable as the folder /gba, included into main.c after config_impl.h.
+ * gba_impl.h - a GBA as a folder: /gba-player (inside a Game Boy Player) or /gba-link-<port> (link cable),
+ * included into main.c after config_impl.h.
  *   <title> [<ID><maker>].gba   the cartridge's ROM: dumped once into .gcremote/gba, then read from there
  *   <title> [<ID><maker>].sav   its save: read, written (old one backed up first) or deleted (cleared)
  *   gba_bios.bin                the GBA's BIOS
- * All cable work happens in one low-priority worker thread (the protocol busy-waits); others ask it.
+ * All link work happens in one low-priority worker thread (the protocol busy-waits); others ask it.
  */
 
 #include "gbalink.h"
+#include "gbplink.h"
+
+/* the GBA is on the link cable, or inside a Game Boy Player (gbplink.c, no cable) */
+static int gba_gbp;
+static int link_info(int c, u8 *h, s32 *rom, u32 *save) { return gba_gbp ? gbpl_info(h, rom, save) : gbal_info(c, h, rom, save); }
+static int link_dump_begin(int c, const u8 *h) { return gba_gbp ? gbpl_dump_begin(h) : gbal_dump_begin(c, h); }
+static int link_dump_next(int c, u8 *b, u32 n) { return gba_gbp ? gbpl_dump_next(b, n) : gbal_dump_next(c, b, n); }
+static int link_save_read(int c, const u8 *h, u8 *b, u32 n) { return gba_gbp ? gbpl_save_read(h, b, n) : gbal_save_read(c, h, b, n); }
+static int link_save_write(int c, const u8 *h, const u8 *b, u32 n) { return gba_gbp ? gbpl_save_write(h, b, n) : gbal_save_write(c, h, b, n); }
+static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c, b); }
 
 #define GBA_RESULT_BUSY 91       /* refused: the ROM is being dumped */
 #define GBA_RESULT_SIZE 92       /* refused: not the size of this cartridge's save */
@@ -80,22 +91,35 @@ static void gba_poll(void)
 	gba_info_t g;
 	memset(&g, 0, sizeof(g));
 	int chn = gbal_find();
+	gba_gbp = 0;
+	gbpl_note[0] = 0;
+	if (chn < 0 && !gbpl_find()) { chn = 0; gba_gbp = 1; }
 	if (chn >= 0) {
 		s32 rom;
-		int r = gbal_info(chn, g.hdr, &rom, &g.savesize);
+		int r = link_info(chn, g.hdr, &rom, &g.savesize);
 		if (r < 0) chn = -1;
 		else if (r == 0 && rom > 0) { g.cart = 1; g.romsize = rom; gba_make_names(&g); }
 	}
+	static char shown[96];
+	if (gbpl_note[0] && strcmp(shown, gbpl_note)) say("GBA: Game Boy Player: %s\n", gbpl_note);
+	snprintf(shown, sizeof(shown), "%s", gbpl_note);
+	static char folder[16] = "gba";                           /* gba-player, or gba-link-2..4 by controller port */
+	char want[16];
+	if (gba_gbp) snprintf(want, sizeof(want), "gba-player");
+	else if (chn >= 0) snprintf(want, sizeof(want), "gba-link-%d", chn + 1);
+	else snprintf(want, sizeof(want), "%s", folder);
 	LWP_MutexLock(gba_state);
-	int changed = (chn >= 0) != devices[GBA_DEV].mounted || g.cart != gba_cur.cart || memcmp(g.hdr, gba_cur.hdr, sizeof(g.hdr));
+	int changed = (chn >= 0) != devices[GBA_DEV].mounted || g.cart != gba_cur.cart || memcmp(g.hdr, gba_cur.hdr, sizeof(g.hdr)) || strcmp(want, folder);
+	snprintf(folder, sizeof(folder), "%s", want);
+	devices[GBA_DEV].folder = folder;
 	gba_cur = g;
 	gba_chn = chn;
 	devices[GBA_DEV].mounted = chn >= 0;
 	LWP_MutexUnlock(gba_state);
 	if (changed) {
-		if (chn < 0) say("GBA: not on the link cable\n");
-		else if (g.cart) say("GBA: %s, %u KB, save %u KB\n", g.name, g.romsize >> 10, g.savesize >> 10);
-		else say("GBA: on the link cable, no cartridge\n");
+		if (chn < 0) say("GBA: not found\n");
+		else if (g.cart) say("GBA%s: %s, %u KB, save %u KB\n", gba_gbp ? " (Game Boy Player)" : "", g.name, g.romsize >> 10, g.savesize >> 10);
+		else say("GBA: no cartridge\n");
 	}
 }
 
@@ -113,13 +137,13 @@ static void gba_dump(void)
 	ST_LOCK();
 	if (ok && (gba_cache_path(g.cache, final) || snprintf(part, sizeof(part), "%s.part", final) >= (int)sizeof(part))) ok = 0;
 	ST_UNLOCK();
-	if (ok && gbal_dump_begin(gba_chn, g.hdr)) ok = 0;
-	if (ok) say("GBA: dumping %s (%u KB, about %u minutes)\n", g.name, g.romsize >> 10, g.romsize / 700000 + 1);
+	if (ok && link_dump_begin(gba_chn, g.hdr)) ok = 0;
+	if (ok) say("GBA: dumping %s (%u KB, about %u minutes)\n", g.name, g.romsize >> 10, g.romsize / (gba_gbp ? 4800000 : 700000) + 1);
 	/* once started, the GBA sends everything: keep reading even if writing the card fails */
 	int write_ok = ok;
 	for (u32 off = 0; ok && off < g.romsize; off += GBA_CHUNK) {
 		u32 n = g.romsize - off > GBA_CHUNK ? GBA_CHUNK : g.romsize - off;
-		if (gbal_dump_next(gba_chn, buf, n)) { ok = 0; break; }
+		if (link_dump_next(gba_chn, buf, n)) { ok = 0; break; }
 		if (!write_ok) continue;
 		vfile vf;
 		ST_LOCK();
@@ -162,10 +186,10 @@ static void gba_serve_request(void)
 	int r = -1;
 	if (gba_chn >= 0) {
 		switch (gba_req.op) {
-		case GREQ_SAVE_READ: r = g.cart ? gbal_save_read(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1; break;
-		case GREQ_SAVE_WRITE: r = g.cart ? gbal_save_write(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1; break;
-		case GREQ_SAVE_CLEAR: r = g.cart ? gbal_save_write(gba_chn, g.hdr, NULL, gba_req.size) : 1; break;
-		case GREQ_BIOS: r = gbal_bios(gba_chn, gba_req.buf); break;
+		case GREQ_SAVE_READ: r = g.cart ? link_save_read(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1; break;
+		case GREQ_SAVE_WRITE: r = g.cart ? link_save_write(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1; break;
+		case GREQ_SAVE_CLEAR: r = g.cart ? link_save_write(gba_chn, g.hdr, NULL, gba_req.size) : 1; break;
+		case GREQ_BIOS: r = link_bios(gba_chn, gba_req.buf); break;
 		}
 	}
 	gba_req.result = r == 0 ? 0 : r > 0 ? FLIPPY_RESULT_NO_FILE : GBA_RESULT_LINK;

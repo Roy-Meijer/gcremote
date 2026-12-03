@@ -83,7 +83,7 @@ static const char conf_default[] =
 	"replace = on\n"
 	"\n"
 	"[gba]\n"
-	"; a GBA on the link cable (controller port 2 to 4) as the folder /gba\n"
+	"; a GBA cartridge as a folder: /gba-player (Game Boy Player) or /gba-link-2 to -4 (link cable)\n"
 	"enabled = on\n";
 
 /* ---------- files in .gcremote ---------- */
