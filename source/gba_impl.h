@@ -94,6 +94,7 @@ static int gba_rom_cached(const gba_info_t *g, char *path)
 
 static gbpl_gb_t gb_st;                    /* worker only */
 static int gb_live, gb_done, gb_loaded;    /* the Game Boy program runs; this cartridge is complete; progress loaded */
+static int gb_rom_known;                   /* its ROM was read before: only the save is read */
 static u32 gb_saved_at;
 
 /* "<title>" and the cache name "<title>-<global checksum>-<header checksum>" */
@@ -162,7 +163,7 @@ static void gb_progress(int load)
 			if (all && !gb_read(part, all, (nrom + nsave) * 2048)) {
 				u32 n = 0;
 				for (u32 i = 0; i < nrom + nsave; i++) {
-					if (!g2[i] || got[i]) continue;
+					if (!g2[i] || got[i] || i >= nrom) continue;        /* the save is always read fresh */
 					memcpy(i < nrom ? rom + i * 2048 : save + (i - nrom) * 2048, all + i * 2048, 2048);
 					got[i] = 1;
 					n++;
@@ -200,6 +201,24 @@ static void gb_progress(int load)
 	ST_UNLOCK();
 }
 
+/* a cartridge read before: only its save, as it is now */
+static int gb_save_only(const char *name, const char *key)
+{
+	u8 *rom, *save, *got;
+	if (gbpl_gb_parts(&rom, &save, &got)) return -1;
+	char f[48], path[PATH_MAX_LEN];
+	int r = 0;
+	ST_LOCK();
+	if (gb_st.savesize) {
+		snprintf(f, sizeof(f), "%s.sav", key);
+		r = cache_path("gb", f, path) || gb_write(path, save, gb_st.savesize, 0);
+	}
+	ST_UNLOCK();
+	if (r) say("Game Boy: could not write the save of %s to the card\n", name);
+	else if (gb_st.savesize) say("Game Boy: %s, save read (%u KB)\n", name, (unsigned)(gb_st.savesize >> 10));
+	return r;
+}
+
 /* the whole cartridge is in: <key>.gb and <key>.sav into .gcremote/gb, progress files away */
 static int gb_finish(void)
 {
@@ -230,7 +249,11 @@ static void gb_work(void)
 	static u8 last_hdr[0x50];
 	static u32 last_pct = 101;
 	int added = gbpl_gb_collect(800, &gb_st);
-	if (!gb_st.need) return;
+	if (!gb_st.need) {                                              /* out, or not read far enough yet */
+		if (!gb_st.cart) memset(last_hdr, 0, sizeof(last_hdr));
+		gb_done = gb_loaded = 0;
+		return;
+	}
 	if (memcmp(last_hdr, gb_st.hdr, 0x50)) {                       /* a new cartridge */
 		memcpy(last_hdr, gb_st.hdr, 0x50);
 		gb_done = gb_loaded = 0;
@@ -249,11 +272,17 @@ static void gb_work(void)
 		ST_LOCK();
 		int have = gba_rom_cached(&g, path);
 		ST_UNLOCK();
-		if (have) { gb_done = 1; say("Game Boy: %s, already read before\n", name); }
+		gb_rom_known = have;
+		if (have) say("Game Boy: %s, read before: only its save now\n", name);
 		else { say("Game Boy: reading %s (%u KB, save %u KB)\n", name, (unsigned)(gb_st.romsize >> 10), (unsigned)(gb_st.savesize >> 10)); gb_progress(1); }
 		gb_loaded = 1;
 	}
 	if (gb_done) return;
+	if (gb_rom_known) {                                             /* the ROM is on the card already: the save, fresh */
+		u32 of, n = gbpl_gb_save_got(&of);
+		if (n == of) gb_done = !gb_save_only(name, key);
+		return;
+	}
 	u32 pct = gb_st.have * 100 / gb_st.need;
 	if (added && pct / 10 != last_pct / 10) { say("Game Boy: %s %u%%\n", name, (unsigned)pct); last_pct = pct; }
 	if (gb_st.have == gb_st.need) gb_done = !gb_finish();

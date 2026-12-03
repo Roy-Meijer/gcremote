@@ -471,6 +471,15 @@ void gbpl_gb_forget(void)
 	gb.nrom = gb.nsave = 0;
 }
 
+/* how many of the save blocks came in since this cartridge went in (*of: all of them) */
+u32 gbpl_gb_save_got(u32 *of)
+{
+	u32 n = 0;
+	for (u32 i = 0; gb.got && i < gb.nsave; i++) n += gb.got[gb.nrom + i];
+	*of = gb.got ? gb.nsave : 0;
+	return n;
+}
+
 int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got)
 {
 	*rom = gb.rom; *save = gb.save; *got = gb.got;
@@ -500,7 +509,11 @@ static int gb_picture(void)
 	gbpl_gb_t *st = &gb.st;
 	st->state = info[2];
 	st->pass = info[3];
-	if (gb.dec.seq == 0xFFFF) { st->cart = info[14]; return 0; }
+	if (gb.dec.seq == 0xFFFF) {
+		if (!info[14] && gb.got) gbpl_gb_forget();                   /* taken out: in again means read again */
+		st->cart = info[14];
+		return 0;
+	}
 	if (crc32(gb.dec.block, 2048) != (info[8] | info[9] << 8 | info[10] << 16 | (u32)info[11] << 24)) { st->bad++; return 0; }
 	if (gb.got && memcmp(st->hdr, info + 16, 0x50)) gbpl_gb_forget();   /* another cartridge */
 	if (!gb.got) {

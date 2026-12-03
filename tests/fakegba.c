@@ -111,3 +111,4 @@ void gbpl_mode(int mode) { (void)mode; }
 int gbpl_gb_collect(u32 ms, gbpl_gb_t *st) { (void)ms; memset(st, 0, sizeof(*st)); return 0; }
 int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got) { *rom = *save = *got = NULL; return -1; }
 void gbpl_gb_forget(void) {}
+u32 gbpl_gb_save_got(u32 *of) { *of = 0; return 0; }
