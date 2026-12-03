@@ -12,7 +12,7 @@ def check(n, c, d=""):
 
 run = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
 os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
-open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[backup]\ncache_roms = on\n")
+open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[backup]\ncache_roms = on\nsave_backups_kept = 2\n")
 hdr = bytearray(0xC0); hdr[0xA0:0xAC] = b"TESTGAME    "; hdr[0xAC:0xB0] = b"ATSE"; hdr[0xB0:0xB2] = b"01"
 rom = bytes(hdr) + bytes((i * 13) & 0xFF for i in range((1 << 20) - 0xC0))
 save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
@@ -49,6 +49,9 @@ check("reading the save afterwards gives the new one", get(f, "/gba-link-2/TESTG
 bk = os.path.join(run, "flippyroot", ".gcremote", "backups", "gba")
 olds = sorted(os.listdir(bk)) if os.path.isdir(bk) else []
 check("old save backed up first", len(olds) == 1 and open(os.path.join(bk, olds[0]), "rb").read() == save, olds)
+writes = cable().count("save write")
+f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
+check("the same save again: nothing written, no new backup", len(os.listdir(bk)) == 1 and cable().count("save write") == writes, cable())
 try:
     f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(b"x" * 100)); check("wrong size refused", False)
 except ftplib.error_perm as e:
@@ -61,6 +64,10 @@ except ftplib.error_perm:
 f.delete("/gba-link-2/TESTGAME [ATSE01].sav")
 check("delete clears the save, after a backup", open(os.path.join(run, "gba.sav"), "rb").read() == bytes(0x8000) and len(os.listdir(bk)) == 2)
 check("reading a cleared save gives zeros", get(f, "/gba-link-2/TESTGAME [ATSE01].sav") == bytes(0x8000))
+oldest = [n for n in os.listdir(bk) if open(os.path.join(bk, n), "rb").read() == save][0]     # the first backup holds the original save
+f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(save))
+left = sorted(os.listdir(bk))
+check("save_backups_kept = 2: a third backup pushes the oldest out", len(left) == 2 and oldest not in left, left)
 
 os.remove(os.path.join(run, "gba.rom")); os.remove(os.path.join(run, "gba.sav"))
 open(os.path.join(run, "gba.link"), "w").close(); time.sleep(3.5)

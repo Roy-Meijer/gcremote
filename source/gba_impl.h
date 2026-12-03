@@ -24,6 +24,7 @@ static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c
 #define GBA_RESULT_BUSY 91       /* refused: the ROM is being dumped */
 #define GBA_RESULT_SIZE 92       /* refused: not the size of this cartridge's save */
 #define GBA_RESULT_LINK 93       /* the GBA did not answer */
+#define GBA_RESULT_VERIFY 94     /* the save did not read back right; the old one was put back */
 #define GBA_CHUNK       65536
 #define GBA_BIOS_SIZE   0x4000
 #define GBA_BIOS_NAME   "gba_bios.bin"
@@ -765,18 +766,36 @@ static int gba_change_save(const gba_info_t *g, const u8 *data)
 	ST_LOCK();
 	char n[64];
 	snprintf(n, sizeof(n), "%s.sav", g->name);
+	if (!r && data && !memcmp(old, data, g->savesize)) {               /* the same save: nothing to do */
+		say("GBA: save of %s is already on the cartridge, unchanged\n", g->name);
+		free(old);
+		return 0;
+	}
 	if (!r && cfg.save_backup && backup_save("gba", n, old, g->savesize)) r = MC_RESULT_NO_BACKUP;
-	free(old);
-	if (r) return r;
+	if (r) { free(old); return r; }
+	u8 *back = memalign(32, g->savesize);
+	if (!back) { free(old); return FLIPPY_RESULT_NOT_ENOUGH_CORE; }
 	ST_UNLOCK();
-	r = gba_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
+	int ok = 0;                                                  /* written, then read back and compared */
+	for (int t = 0; t < 2 && !ok && !r; t++) {
+		r = gba_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
+		if (!r) r = gba_request(GREQ_SAVE_READ, back, g->savesize);
+		if (!r) ok = !data || !memcmp(back, data, g->savesize);
+	}
+	if (!r && !ok) {                                             /* still wrong: the old save back */
+		int r2 = gba_request(GREQ_SAVE_WRITE, old, g->savesize);
+		if (!r2) r2 = gba_request(GREQ_SAVE_READ, back, g->savesize);
+		say("GBA: the save of %s did not read back right, the old one %s\n", g->name,
+		    !r2 && !memcmp(back, old, g->savesize) ? "was put back" : "could NOT be put back (it is in the backups folder)");
+		r = GBA_RESULT_VERIFY;
+	}
 	ST_LOCK();
 	if (!r) {
-		u8 *now = data ? NULL : calloc(1, g->savesize);
-		cart_save_set(g->hdr, data ? data : now, g->savesize);
-		free(now);
+		cart_save_set(g->hdr, back, g->savesize);                  /* what the cartridge holds now */
 		say("GBA: save of %s %s%s\n", g->name, data ? "written" : "cleared", cfg.save_backup ? " (old one in the backups folder)" : "");
 	} else cart_save_set(NULL, NULL, 0);                            /* unknown now: read again on the next open */
+	free(back);
+	free(old);
 	return r;
 }
 
