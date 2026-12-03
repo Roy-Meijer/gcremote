@@ -384,6 +384,37 @@ static int json_str(const char *from, const char *to, const char *key, char *out
 	return -1;
 }
 
+/* [clock] timezone = auto: the zone of the console's internet address (ip-api.com), summer time included */
+static int tz_lookup(void)
+{
+	static u8 buf[512];
+	mem_sink m = { buf, 0, sizeof(buf) - 1 };
+	const char *url = "http://ip-api.com/json/?fields=status,offset,timezone";
+#ifdef GCREMOTE_HOST
+	url = getenv("GCREMOTE_TEST_TZ");
+	if (!url) return -1;
+#endif
+	if (http_get(url, "application/json", mem_sink_fn, &m)) { say("Timezone: online lookup failed, using UTC%+d\n", tz_minutes / 60); return -1; }
+	buf[m.len] = 0;
+	const char *end = (const char *)buf + m.len, *off = strstr((const char *)buf, "\"offset\"");
+	char status[16], zone[40];
+	if (json_str((const char *)buf, end, "status", status, sizeof(status)) || strcmp(status, "success") || !off) return -1;
+	off = strchr(off, ':');
+	if (!off) return -1;
+	int mins = atoi(off + 1) / 60;
+	if (abs(mins) > 14 * 60) return -1;
+	if (json_str((const char *)buf, end, "timezone", zone, sizeof(zone))) zone[0] = 0;
+	if (mins != tz_minutes || tz_eu || strcmp(zone, tz_name)) {
+		char v[16];
+		tz_text(mins, 0, v, sizeof(v));
+		say("Timezone: %s, UTC%s (looked up online)\n", zone[0] ? zone : "?", v);
+	}
+	tz_minutes = mins;
+	tz_eu = 0;                                   /* the offset already includes summer time */
+	snprintf(tz_name, sizeof(tz_name), "%s", zone);
+	return 0;
+}
+
 static int version_cmp(const char *a, const char *b)
 {
 	while (*a && !isdigit((unsigned char)*a)) a++;
