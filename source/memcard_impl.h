@@ -311,12 +311,11 @@ static int mc_open_read(int dev, const char *name, vfile *vf)
 /* an upload collects the .gci (or .raw) in memory; it reaches the card on close */
 static int mc_open_write(int dev, const char *name, vfile *vf)
 {
-	u32 cap = strcasecmp(vf->mext, ".raw") ? MC_MAX_SIZE : MC_RAW_MAX;
-	vf->mem = memalign(32, cap);
-	if (!vf->mem) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
-	vf->mcap = cap;
+	vf->mem = NULL;                                  /* grows as the upload comes in */
+	vf->mlen = 0;
+	vf->mcap = strcasecmp(vf->mext, ".raw") ? MC_MAX_SIZE : MC_RAW_MAX;
 	vf->size = 0;
-	return 0;
+	return mem_grow(vf, 65536) ? FLIPPY_RESULT_NOT_ENOUGH_CORE : 0;
 }
 
 /* .gcs and .sav are a .gci behind an extra header; .sav also has some fields byte-swapped

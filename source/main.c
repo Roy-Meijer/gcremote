@@ -382,10 +382,36 @@ typedef struct {
 	flippyfileinfo *fi;      /* FlippyDrive only: the session's own handle structure */
 	u64 size;
 	u8 *mem;                 /* memory card only: the whole .gci */
-	u32 mcap;
+	u32 mcap;                /* the most it may hold */
+	u32 mlen;                /* allocated so far (uploads grow) */
 	int mwrite;
 	char mext[8];            /* memory card upload: the file's extension (.gci .gcs .sav) */
 } vfile;
+
+static void ram_release(void);           /* gba_impl.h: drops ROM copies kept in RAM */
+
+/* memalign that first gives up RAM caches when memory is short: a save always wins over a cache */
+static void *big_alloc(u32 n)
+{
+	void *p = memalign(32, n);
+	if (!p) { ram_release(); p = memalign(32, n); }
+	return p;
+}
+
+/* makes room for [0, need) in an upload buffer, doubling, at most vf->mcap */
+static int mem_grow(vfile *vf, u64 need)
+{
+	if (need <= vf->mlen) return 0;
+	if (need > vf->mcap) return -1;
+	u32 n = vf->mlen ? vf->mlen : 65536;
+	while (n < need) n = n > vf->mcap / 2 ? vf->mcap : n * 2;
+	u8 *p = big_alloc(n);
+	if (!p) return -1;
+	if (vf->mem) { memcpy(p, vf->mem, vf->size); free(vf->mem); }
+	vf->mem = p;
+	vf->mlen = n;
+	return 0;
+}
 
 static s64 mc_filesize(int dev, const char *name);
 static s64 gba_filesize(const char *name);
@@ -524,7 +550,7 @@ static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 {
 	if (devices[vf->dev].kind == DEV_MEMCARD || devices[vf->dev].kind == DEV_GBA) {
-		if (!vf->mem || (u64)off + len > vf->mcap) return -1;   /* bigger than any memory card */
+		if (mem_grow(vf, (u64)off + len)) return -1;            /* bigger than any memory card, or no memory */
 		memcpy(vf->mem + off, buf, len);
 		if (off + len > vf->size) vf->size = off + len;
 		return 0;
