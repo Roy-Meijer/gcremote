@@ -73,7 +73,8 @@ No extra software needed: point the emulator at the share.
 Copy `apps/gcremote/` from the release zip to your SD card and start `default.dol` from Swiss,
 the FlippyDrive menu or any other loader. The screen shows the console's IP address.
 
-Press START on the controller to leave, Y for the settings menu.
+Press START on the controller to quit gcremote and go back to the loader (`stop` in a shell, `SITE EXIT` in FTP do the same), Y for the settings menu.
+`exit` in a shell only closes that session; gcremote keeps running.
 
 ## Settings
 

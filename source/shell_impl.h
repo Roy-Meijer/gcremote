@@ -741,7 +741,7 @@ static const helpentry helptab[] = {
 	{ "uptime",  "uptime",                      "time since gcremote started",   NULL },
 	{ "run",     "run file.dol",                "start a program",               "Stops gcremote and starts the .dol from a card." },
 	{ "reboot",  "reboot",                      "reset the console",             NULL },
-	{ "stop",    "stop",                        "leave gcremote",                "Same as START on the controller." },
+	{ "stop",    "stop",                        "quit gcremote, back to the loader", "Same as START on the controller. gcremote stops answering." },
 	{ "passwd",  "passwd",                      "set or remove the password",    "One password for FTP, telnet, SSH, SFTP and SMB. Enter twice. Empty (just Enter twice) removes it." },
 	{ "config",  "config [section.key [value]]", "show or change a setting",     "Without arguments: the whole config.ini. With section.key: one setting. With a value: saves it; "
 	                                                                             "restart to use it. Example: config smb.enabled off. Also the settings menu on the TV (Y)." },
@@ -749,7 +749,7 @@ static const helpentry helptab[] = {
 	{ "clear",   "clear",                       "clear the screen",              NULL },
 	{ "help",    "help [command]",              "this list, or help for one",    "Also: command --help." },
 	{ "man",     "man command",                 "manual page of a command",      "Opens the full manual page. Space or f: next page, b: back, arrows or j k: one line, g G: start, end, /text: search, n: next match, q: quit." },
-	{ "exit",    "exit",                        "close this session",            "Also Ctrl-D on an empty line." },
+	{ "exit",    "exit",                        "close this session only",       "gcremote keeps running. Also Ctrl-D on an empty line. To quit gcremote itself: stop." },
 };
 #define NHELP ((int)(sizeof(helptab) / sizeof(helptab[0])))
 
