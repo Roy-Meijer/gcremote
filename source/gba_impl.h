@@ -48,6 +48,34 @@ enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS };
 static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_req;   /* state: 0 free, 1 asked, 2 done */
 static mutex_t gba_req_lock;
 
+/* the cartridge's save, read when it went in (Game Boy and GBA alike); under gba_state */
+#define SAVE_MAX 0x20000
+static struct { int valid; u8 hdr[0xC0]; u32 size; u8 data[SAVE_MAX] ATTRIBUTE_ALIGN(32); } cart_save;
+
+static void cart_save_set(const u8 *hdr, const u8 *data, u32 size)
+{
+	LWP_MutexLock(gba_state);
+	cart_save.valid = 0;
+	if (data && size <= SAVE_MAX) {
+		memcpy(cart_save.hdr, hdr, sizeof(cart_save.hdr));
+		memcpy(cart_save.data, data, size);
+		cart_save.size = size;
+		cart_save.valid = 1;
+	}
+	LWP_MutexUnlock(gba_state);
+}
+
+/* a copy of the save of the cartridge with this header, if it is in RAM */
+static u8 *cart_save_copy(const u8 *hdr, u32 size)
+{
+	u8 *out = NULL;
+	LWP_MutexLock(gba_state);
+	if (cart_save.valid && cart_save.size == size && !memcmp(cart_save.hdr, hdr, sizeof(cart_save.hdr)) && (out = memalign(32, size)))
+		memcpy(out, cart_save.data, size);
+	LWP_MutexUnlock(gba_state);
+	return out;
+}
+
 static void gba_snapshot(gba_info_t *out)
 {
 	LWP_MutexLock(gba_state);
@@ -206,17 +234,12 @@ static int gb_save_only(const char *name, const char *key)
 {
 	u8 *rom, *save, *got;
 	if (gbpl_gb_parts(&rom, &save, &got)) return -1;
-	char f[48], path[PATH_MAX_LEN];
-	int r = 0;
-	ST_LOCK();
-	if (gb_st.savesize) {
-		snprintf(f, sizeof(f), "%s.sav", key);
-		r = cache_path("gb", f, path) || gb_write(path, save, gb_st.savesize, 0);
-	}
-	ST_UNLOCK();
-	if (r) say("Game Boy: could not write the save of %s to the card\n", name);
-	else if (gb_st.savesize) say("Game Boy: %s, save read (%u KB)\n", name, (unsigned)(gb_st.savesize >> 10));
-	return r;
+	u8 hdr[0xC0] = {0};
+	memcpy(hdr, gb_st.hdr, 0x50);
+	cart_save_set(hdr, gb_st.savesize ? save : NULL, gb_st.savesize);
+	if (gb_st.savesize) say("Game Boy: %s, save read (%u KB)\n", name, (unsigned)(gb_st.savesize >> 10));
+	(void)key;
+	return 0;
 }
 
 /* the whole cartridge is in: <key>.gb and <key>.sav into .gcremote/gb, progress files away */
@@ -229,10 +252,9 @@ static int gb_finish(void)
 	ST_LOCK();
 	snprintf(f, sizeof(f), "%s.gb", key);
 	int r = cache_path("gb", f, path) || gb_write(path, rom, gb_st.romsize, 0);
-	if (!r && gb_st.savesize) {
-		snprintf(f, sizeof(f), "%s.sav", key);
-		r = cache_path("gb", f, path) || gb_write(path, save, gb_st.savesize, 0);
-	}
+	u8 hdr[0xC0] = {0};
+	memcpy(hdr, gb_st.hdr, 0x50);
+	if (!r) cart_save_set(hdr, gb_st.savesize ? save : NULL, gb_st.savesize);
 	snprintf(f, sizeof(f), "%s.part", key);
 	if (!r && !cache_path("gb", f, path)) x_delete(path);
 	snprintf(f, sizeof(f), "%s.got", key);
@@ -250,7 +272,7 @@ static void gb_work(void)
 	static u32 last_pct = 101;
 	int added = gbpl_gb_collect(800, &gb_st);
 	if (!gb_st.need) {                                              /* out, or not read far enough yet */
-		if (!gb_st.cart) memset(last_hdr, 0, sizeof(last_hdr));
+		if (!gb_st.cart) { memset(last_hdr, 0, sizeof(last_hdr)); if (gb_done) cart_save_set(NULL, NULL, 0); }
 		gb_done = gb_loaded = 0;
 		return;
 	}
@@ -335,6 +357,14 @@ static void gba_poll(void)
 	gba_chn = chn;
 	devices[GBA_DEV].mounted = chn >= 0;
 	LWP_MutexUnlock(gba_state);
+	if (changed && !g.gb) {                                         /* a GBA cartridge: its save into RAM now */
+		cart_save_set(NULL, NULL, 0);
+		if (g.cart && g.savesize && g.savesize <= SAVE_MAX) {
+			u8 *buf = memalign(32, g.savesize);
+			if (buf && !link_save_read(chn, g.hdr, buf, g.savesize)) cart_save_set(g.hdr, buf, g.savesize);
+			free(buf);
+		}
+	}
 	if (changed) {
 		if (chn < 0) say("GBA: not found\n");
 		else if (g.cart && g.gb) say("Game Boy Player: %s.gb, %u KB, save %u KB\n", g.name, g.romsize >> 10, g.savesize >> 10);
@@ -523,16 +553,10 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	vf->mem = NULL;
 	if (!kind) return write ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
 	if (g.gb && write) return FLIPPY_RESULT_DENIED;            /* Game Boy cartridges are only read */
-	if (g.gb && kind == GBA_SAV) {                              /* as read with the ROM */
-		char key[40], f[48], path[PATH_MAX_LEN];
-		gb_names(g.hdr, g.name, sizeof(g.name), key, sizeof(key));
-		snprintf(f, sizeof(f), "%s.sav", key);
-		u8 *buf = memalign(32, g.savesize);
-		if (!buf) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
-		if (cache_path("gb", f, path) || gb_read(path, buf, g.savesize)) { free(buf); return FLIPPY_RESULT_NO_FILE; }
-		vf->mem = buf;
-		vf->mcap = vf->size = g.savesize;
-		return 0;
+	if (kind == GBA_SAV && !write) {                            /* the save read when the cartridge went in */
+		u8 *buf = cart_save_copy(g.hdr, g.savesize);
+		if (buf) { vf->mem = buf; vf->mcap = vf->size = g.savesize; return 0; }
+		if (g.gb) return FLIPPY_RESULT_NO_FILE;
 	}
 	if (kind == GBA_SAV && write) {                             /* collected here, written on close */
 		if (offset) return FLIPPY_RESULT_DENIED;
@@ -619,7 +643,12 @@ static int gba_change_save(const gba_info_t *g, const u8 *data)
 	ST_UNLOCK();
 	r = gba_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
 	ST_LOCK();
-	if (!r) say("GBA: save of %s %s%s\n", g->name, data ? "written" : "cleared", cfg.save_backup ? " (old one in the backups folder)" : "");
+	if (!r) {
+		u8 *now = data ? NULL : calloc(1, g->savesize);
+		cart_save_set(g->hdr, data ? data : now, g->savesize);
+		free(now);
+		say("GBA: save of %s %s%s\n", g->name, data ? "written" : "cleared", cfg.save_backup ? " (old one in the backups folder)" : "");
+	} else cart_save_set(NULL, NULL, 0);                            /* unknown now: read again on the next open */
 	return r;
 }
 
