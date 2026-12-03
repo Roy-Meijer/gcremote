@@ -52,7 +52,7 @@ static void di_take_back(void);
 #include "dolrun.h"
 #include "format.h"
 
-#define BUILD         "2026-12-03h"
+#define BUILD         "2026-12-03k3"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
@@ -208,6 +208,7 @@ static flippydirinfo  g_dir   ATTRIBUTE_ALIGN(32);
 static flippyfilestat g_ent   ATTRIBUTE_ALIGN(32);
 static flippyfileinfo g_probe ATTRIBUTE_ALIGN(32);
 static u64 last_rescan;
+static u8 fat_sick[NDEV];                  /* an SD card gave an I/O error: started again at the next look */
 
 static void fat_unmount_all(int dev)
 {
@@ -333,7 +334,15 @@ static void x_rescan(int force)
 				fat_unmount_all(i);
 				devices[i].mounted = 0;
 				say("%s: card removed\n", devices[i].label);
+			} else if (fat_sick[i] || (force && !root_opens(i))) {   /* stuck after an error: start the card again */
+				fat_unmount_all(i);
+#ifndef GCREMOTE_HOST
+				if (io) io->shutdown(io);
+#endif
+				devices[i].mounted = fat_try_mount(i);
+				say("%s: card gave an error, started again: %s\n", devices[i].label, devices[i].mounted ? "works" : "still not readable");
 			}
+			fat_sick[i] = 0;
 		} else if (!probe_block(i) && fat_try_mount(i)) {
 			devices[i].mounted = 1;
 			say("%s: card found\n", devices[i].label);
@@ -479,14 +488,17 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 		flippy_open_files++;
 		return 0;
 	}
+	if (fat_sick[dev]) { x_rescan(1); if (!devices[dev].mounted) return FLIPPY_RESULT_NO_FILE; }
 	fat_path(dev, rest, fp, sizeof(fp));
 	int flags = write ? (O_WRONLY | O_CREAT | (offset ? 0 : O_TRUNC)) : O_RDONLY;
 	vf->fd = open(fp, flags, 0666);
-	if (vf->fd < 0) return 100 + errno;
+	if (vf->fd < 0) { if (errno == EIO) fat_sick[dev] = 1; return 100 + errno; }
 	struct stat st;
 	vf->size = fstat(vf->fd, &st) == 0 ? (u64)st.st_size : 0;
 	return 0;
 }
+
+static int x_last;                         /* the last FlippyDrive result or errno behind a failed read/write */
 
 static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 {
@@ -498,12 +510,12 @@ static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 	}
 	if (devices[vf->dev].kind == DEV_DVD) return dvd_read(buf, len, off) ? -1 : 0;
 	if (devices[vf->dev].kind == DEV_FLIPPY)
-		return flippy_pread(vf->fi, buf, len, off) == FLIPPY_RESULT_OK ? 0 : -1;
-	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) return -1;
+		return (x_last = flippy_pread(vf->fi, buf, len, off)) == FLIPPY_RESULT_OK ? 0 : -1;
+	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) { x_last = 100 + errno; return -1; }
 	u8 *p = buf;
 	while (len) {
 		int n = read(vf->fd, p, len);
-		if (n <= 0) return -1;
+		if (n <= 0) { x_last = n ? 100 + errno : 0; if (errno == EIO) fat_sick[vf->dev] = 1; return -1; }
 		p += n;
 		len -= n;
 	}
@@ -520,12 +532,12 @@ static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 	}
 	if (devices[vf->dev].kind == DEV_DVD) return -1;
 	if (devices[vf->dev].kind == DEV_FLIPPY)
-		return flippy_pwrite(vf->fi, buf, len, off) == FLIPPY_RESULT_OK ? 0 : -1;
-	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) return -1;
+		return (x_last = flippy_pwrite(vf->fi, buf, len, off)) == FLIPPY_RESULT_OK ? 0 : -1;
+	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) { x_last = 100 + errno; return -1; }
 	const u8 *p = buf;
 	while (len) {
 		int n = write(vf->fd, p, len);
-		if (n <= 0) return -1;
+		if (n <= 0) { x_last = n ? 100 + errno : 0; if (errno == EIO) fat_sick[vf->dev] = 1; return -1; }
 		p += n;
 		len -= n;
 	}
@@ -556,8 +568,11 @@ static int x_mkdir(const char *path)
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
 	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD || devices[dev].kind == DEV_GBA) return FLIPPY_RESULT_DENIED;
 	if (devices[dev].kind == DEV_FLIPPY) return flippy_mkdir(rest);
+	if (fat_sick[dev]) { x_rescan(1); if (!devices[dev].mounted) return FLIPPY_RESULT_NO_PATH; }
 	fat_path(dev, rest, fp, sizeof(fp));
-	return mkdir(fp, 0777) == 0 ? 0 : 100 + errno;
+	if (mkdir(fp, 0777) == 0) return 0;
+	if (errno == EIO) fat_sick[dev] = 1;
+	return 100 + errno;
 }
 
 static int x_delete(const char *path)
@@ -882,8 +897,13 @@ static int copy_file(session *s, const char *from, const char *to)
 	u64 off = 0;
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
-		if (v_read(&in, s->buf, n, (u32)off) || v_write(&out, s->buf, n, (u32)off))
+		if (v_read(&in, s->buf, n, (u32)off)) {
+			say("[%d] copy: reading %s at %llu failed (%d)\n", s->id, from, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
+		} else if (v_write(&out, s->buf, n, (u32)off)) {
+			say("[%d] copy: writing %s at %llu failed (%d)\n", s->id, to, (unsigned long long)off, x_last);
+			r = FLIPPY_RESULT_DISK_ERR;
+		}
 		off += n;
 	}
 	v_close(&in);
@@ -1194,6 +1214,8 @@ static const char *refusal_text(int r)
 static void transfer_done(session *s, int fail, const char *what, u64 bytes, u64 t0, u32 card_ms)
 {
 	u32 ms = diff_msec(t0, gettime());
+	if (fail == 2) say("[%d] %s error on card after %llu bytes (%d)\n", s->id, what, (unsigned long long)bytes, x_last);
+	else if (fail) say("[%d] transfer aborted after %llu bytes\n", s->id, (unsigned long long)bytes);
 	if (fail == 2) reply(s, "451 %s error on card", what);
 	else if (fail) reply(s, "426 Transfer aborted");
 	else reply(s, "226 Transfer complete: %llu bytes in %u ms (card %u ms), %u KB/s",
