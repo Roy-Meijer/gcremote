@@ -1997,7 +1997,7 @@ static void draw_screen(void)
 	char buf[160];
 	int n = 0;
 
-	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 1 - (int)strlen(" gcremote " BUILD), "Y: settings  START: exit ");
+	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 1 - (int)strlen(" gcremote " BUILD), "Y: settings  START: back to the loader ");
 
 	if (server_ready) scr_row(2, C_LABEL, " Address   " C_VALUE "%s" C_DIM " (%s)   name " C_VALUE "%s", localip, cfg.dhcp ? "DHCP" : "fixed", host_name);
 	else scr_row(2, C_LABEL, " Status    " C_WARN "%s", status_text);
