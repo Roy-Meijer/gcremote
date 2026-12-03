@@ -128,6 +128,20 @@ static atomic_int gb_rom_opens;            /* .gb files open while cache_roms is
 static u8 *ring;
 static u32 ring_cap;
 static atomic_int ring_opens;              /* GBA ROM files open while cache_roms is off */
+static int gb_rom_keep;                    /* this cartridge's ROM was collected for a copy: kept while RAM allows */
+#define RAM_RESERVE (6u << 20)             /* a ROM kept in RAM for the next copy leaves this much free */
+
+/* free memory for malloc: the heap's unused part plus what is left above it */
+static u32 ram_free(void)
+{
+#ifdef GCREMOTE_HOST
+	return 64u << 20;
+#else
+	struct mallinfo mi = mallinfo();
+	u32 top = (u32)SYS_GetArena1Hi(), brk = (u32)sbrk(0);
+	return (top > brk ? top - brk : 0) + mi.fordblks;
+#endif
+}
 #define GBA_LIVE 0xFFFFFFFEu               /* vf->mcap of such a file */
 static int gb_live, gb_done, gb_loaded;    /* the Game Boy program runs; this cartridge is complete; progress loaded */
 static int gb_rom_known;                   /* its ROM was read before: only the save is read */
@@ -279,11 +293,13 @@ static void gb_work(void)
 	static u8 last_hdr[0x50];
 	static u32 last_pct = 101;
 	static int want = -1;
-	int w = (cfg.rom_cache && !(gb_loaded && gb_rom_known)) || gb_rom_opens > 0;
+	if (gb_rom_opens > 0) gb_rom_keep = 1;
+	else if (gb_rom_keep && ram_free() < RAM_RESERVE) gb_rom_keep = 0;
+	int w = (cfg.rom_cache && !(gb_loaded && gb_rom_known)) || gb_rom_opens > 0 || gb_rom_keep;
 	if (w != want) { gbpl_gb_want_rom(w); want = w; }
 	int added = gbpl_gb_collect(800, &gb_st);
 	if (!gb_st.need) {                                              /* out, or not read far enough yet */
-		if (!gb_st.cart) { memset(last_hdr, 0, sizeof(last_hdr)); if (gb_done) cart_save_set(NULL, NULL, 0); }
+		if (!gb_st.cart) { memset(last_hdr, 0, sizeof(last_hdr)); if (gb_done) cart_save_set(NULL, NULL, 0); gb_rom_keep = 0; }
 		gb_done = gb_loaded = 0;
 		return;
 	}
@@ -609,7 +625,8 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	if (write) return FLIPPY_RESULT_DENIED;                    /* the ROM and BIOS are read only */
 	if (kind == GBA_ROM && g.gb && !cfg.rom_cache) { gb_rom_opens++; vf->size = g.romsize; vf->mcap = GB_LIVE; return 0; }
 	if (kind == GBA_ROM && !cfg.rom_cache) {                    /* a new copy reads the cartridge again */
-		if (!ring_opens++ && !gba_dumping && !gba_want_dump) gba_dumped = 0;
+		if (!ring_opens++ && !gba_dumping && !gba_want_dump && !(gba_dumped >= g.romsize && g.romsize <= ring_cap))
+			gba_dumped = 0;                                     /* not all in RAM from an earlier copy */
 		vf->size = g.romsize;
 		vf->mcap = GBA_LIVE;
 		return 0;
@@ -753,7 +770,18 @@ static int gba_close(vfile *vf)
 {
 	int r = 0;
 	if (vf->fd == GBA_ROM && vf->mcap == GB_LIVE) { vf->mcap = 0; gb_rom_opens--; return 0; }
-	if (vf->fd == GBA_ROM && vf->mcap == GBA_LIVE) { vf->mcap = 0; ring_opens--; return 0; }
+	if (vf->fd == GBA_ROM && vf->mcap == GBA_LIVE) {
+		vf->mcap = 0;
+		if (!--ring_opens && !gba_dumping && !gba_want_dump && ram_free() < RAM_RESERVE) {
+			LWP_MutexLock(gba_state);
+			free(ring);
+			ring = NULL;
+			ring_cap = 0;
+			gba_dumped = 0;
+			LWP_MutexUnlock(gba_state);
+		}
+		return 0;
+	}
 	if (vf->fd == GBA_SAV && vf->mwrite && vf->mem) {
 		gba_info_t g;
 		gba_snapshot(&g);
