@@ -63,6 +63,8 @@ static const char conf_default[] =
 	"; before a save is replaced or deleted (memory card, Game Boy, GBA) the old one is copied to\n"
 	";   .gcremote/backups. Off: no copy, an overwritten save is gone for good\n"
 	"autobackup_saves = on\n"
+	"; how many backups of each save are kept, the oldest go first; 0 keeps all\n"
+	"save_backups_kept = 20\n"
 	"; keep every cartridge ROM that was read on this card, so the next copy is fast.\n"
 	";   Off: every copy of a .gb or .gba reads the cartridge again\n"
 	"cache_roms = off\n"
@@ -333,6 +335,7 @@ static void conf_load(const char *text)
 	B("memcard", "backup", save_backup);                         /* the old name */
 	B("backup", "autobackup_saves", save_backup);
 	B("backup", "cache_roms", rom_cache);
+	if (!ini_get(text, "backup", "save_backups_kept", v, sizeof(v)) && isdigit((unsigned char)v[0])) cfg.save_keep = atoi(v);
 	B("memcard", "replace", mc_replace);
 	B("disc", "enabled", disc);
 	if (!ini_get(text, "cards", "sd_sectors", v, sizeof(v))) {

@@ -130,7 +130,7 @@ check("too big replacement: backup made first", len(backups()) == 2, backups())
 # restore = copy a backup back onto the card
 out = ssh("cp /flippy/.gcremote/backups/memcard-b/%s /memcard-b/" % backups()[0])
 check("restore a backup with cp", get(f, "/memcard-b/01-GALE-SuperSmashBros0110290334.gci")[64:] == save[64:], out)
-check("restore: the save it replaced was backed up too", len(backups()) == 3, backups())
+check("restore: the save it replaced equals its newest backup, so no second copy", len(backups()) == 2, backups())
 # no backup possible -> no delete
 os.rename(BK, BK + ".moved"); open(BK, "w").close()      # a file where the folder should be
 try:
@@ -199,7 +199,7 @@ except ftplib.error_perm:
     check("card.raw cannot be deleted", True)
 b1 = set(backups())
 put(f, "/memcard-b/MemoryCardB.USA.raw", raw)
-check("raw upload of the same card: saves replaced, each backed up first", saves(f, "/memcard-b") == {n: len(mine[n]) for n in mine} and len(set(backups()) - b1) == len(mine), sorted(set(backups()) - b1))
+check("raw upload of the same card: every save unchanged, nothing written or backed up", saves(f, "/memcard-b") == {n: len(mine[n]) for n in mine} and not (set(backups()) - b1), sorted(set(backups()) - b1))
 check("raw upload of the same card: contents unchanged", all(get(f, "/memcard-b/" + n) == mine[n] for n in mine))
 for n in mine: f.delete("/memcard-b/" + n)
 put(f, "/memcard-b/back.raw", raw)
@@ -223,7 +223,7 @@ f.delete("/memcard-b/8P-GFZE-f-zero.gci")
 b0 = set(backups())
 f.delete("/memcard-b/01-GALE-SuperSmashBros0110290334.gci")
 added = sorted(set(backups()) - b0)
-check("delete makes a backup of the save first", len(added) == 1 and open(os.path.join(BK, added[0]), "rb").read() == back, added)
+check("delete of a save equal to its newest backup: no second copy, the backup is that save", not added and any(open(os.path.join(BK, n), "rb").read()[64:] == back[64:] for n in backups() if "SuperSmashBros" in n), added)
 f.delete("/memcard-b/01-GZLE-gczelda.gci")
 check("delete saves", saves(f, "/memcard-b") == {})
 # card full

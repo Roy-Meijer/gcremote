@@ -88,9 +88,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int gba;
 	int fast_driver;
 	int gb_player, rom_cache;             /* [gameboy] player: GBPL_OFF / GBPL_GBA / GBPL_GB; [backup] cache_roms */
+	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 0 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 0, 20 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -1230,6 +1231,7 @@ static const char *refusal_text(int r)
 	case GBA_RESULT_BUSY: return "The GBA is busy dumping the game, try again when that is done";
 	case GBA_RESULT_SIZE: return "Wrong size: a save must be exactly as big as the cartridge's save";
 	case GBA_RESULT_LINK: return "The GBA did not answer";
+	case GBA_RESULT_VERIFY: return "The save did not read back right, so the old one was put back";
 	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
 	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
 	default: return "Write error on card";

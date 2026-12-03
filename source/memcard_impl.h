@@ -146,6 +146,58 @@ static int bk_mkdir(const char *path)
 
 /* Saves data as /<card>/.gcremote/backups/<sub>/<date>-<time>-<name>. 0 when the copy is on
  * the card with the right size. Caller holds st_lock. */
+/* a backup's name is "YYYYMMDD-HHMMSS-<name>", or "YYYYMMDD-HHMMSS-<k>-<name>" for the k-th in one second.
+ * Returns k (1 for the plain form), or 0 when e is not a backup of the save called name. */
+static int bk_number(const char *e, const char *name)
+{
+	for (int i = 0; i < 15; i++)
+		if (i == 8 ? e[i] != '-' : !isdigit((u8)e[i])) return 0;
+	if (e[15] != '-') return 0;
+	const char *rest = e + 16;
+	if (!strcmp(rest, name)) return 1;
+	int k = 0, n = 0;
+	while (isdigit((u8)rest[n])) k = k * 10 + rest[n++] - '0';
+	return n && k > 1 && rest[n] == '-' && !strcmp(rest + n + 1, name) ? k : 0;
+}
+
+/* < 0 when a is older than b */
+static int bk_order(const char *a, const char *b, const char *name)
+{
+	int c = strncmp(a, b, 15);
+	return c ? c : bk_number(a, name) - bk_number(b, name);
+}
+
+/* the backups of one save in dir ("<date>-<time>[-k]-<name>"), oldest first; the caller frees the list */
+static int bk_list(const char *dir, const char *name, dirlist *out)
+{
+	dirlist dl = { 0 };
+	memset(out, 0, sizeof(*out));
+	if (x_listdir(dir, &dl) < 0) return -1;
+	for (int i = 0; i < dl.n; i++)
+		if (!dl.e[i].isdir && bk_number(dl.e[i].name, name)) dirlist_add(out, dl.e[i].name, 0, dl.e[i].size, 0, 0, 0);
+	free(dl.e);
+	for (int i = 1; i < out->n; i++)                           /* oldest first */
+		for (int k = i; k > 0 && bk_order(out->e[k - 1].name, out->e[k].name, name) > 0; k--) {
+			fentry t = out->e[k]; out->e[k] = out->e[k - 1]; out->e[k - 1] = t;
+		}
+	return 0;
+}
+
+/* 1 when the file holds exactly these n bytes */
+static int bk_same(const char *path, const u8 *data, u32 n)
+{
+	vfile vf;
+	static u8 chunk[4096] ATTRIBUTE_ALIGN(32);
+	if (x_filesize(path) != (s64)n || x_open(path, &vf, &bk_fi, 0, 0)) return 0;
+	int same = 1;
+	for (u32 off = 0; off < n && same; off += sizeof(chunk)) {
+		u32 k = n - off > sizeof(chunk) ? sizeof(chunk) : n - off;
+		same = !x_read(&vf, chunk, k, off) && !memcmp(chunk, data + off, k);
+	}
+	x_close(&vf);
+	return same;
+}
+
 static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 {
 	int b = home_dev();
@@ -159,6 +211,12 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 	if (bk_mkdir(dir)) return -1;
 	snprintf(dir, sizeof(dir), "/%s/%s/backups/%s", devices[b].folder, conf_dir, sub);
 	if (bk_mkdir(dir)) return -1;
+	dirlist old;
+	bk_list(dir, name, &old);
+	if (old.n) {                                  /* the same as the newest backup: no new copy */
+		snprintf(path, sizeof(path), "%s/%s", dir, old.e[old.n - 1].name);
+		if (bk_same(path, data, n)) { say("Backup: %s unchanged since %s, no new copy\n", name, old.e[old.n - 1].name); free(old.e); return 0; }
+	}
 	time_t now = time(NULL);                     /* the console's clock runs on local time */
 	struct tm tmv;
 	gmtime_r(&now, &tmv);
@@ -168,17 +226,23 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 		if (snprintf(path, sizeof(path), "%s/%04d%02d%02d-%02d%02d%02d%s-%s", dir, tmv.tm_year + 1900, tmv.tm_mon + 1,
 		             tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, extra, name) >= (int)sizeof(path)) return -1;
 		if (!x_exists(path)) break;
-		if (k == 50) return -1;
+		if (k == 50) { free(old.e); return -1; }
 	}
 	vfile vf;
-	if (x_open(path, &vf, &bk_fi, 1, 0)) return -1;
+	if (x_open(path, &vf, &bk_fi, 1, 0)) { free(old.e); return -1; }
 	int r = 0;
 	for (u32 off = 0; off < n && !r; off += 65536)
 		r = x_write(&vf, data + off, n - off > 65536 ? 65536 : n - off, off);
 	if (x_close(&vf)) r = -1;
 	if (!r && x_filesize(path) != (s64)n) r = -1;
-	if (r) { x_delete(path); say("Backup: could not write %s\n", path); return -1; }
+	if (r) { x_delete(path); free(old.e); say("Backup: could not write %s\n", path); return -1; }
 	say("Backup saved: %s\n", path);
+	for (int i = 0; cfg.save_keep > 0 && i < old.n + 1 - cfg.save_keep; i++) {   /* only the newest ones are kept */
+		char p2[PATH_MAX_LEN];
+		snprintf(p2, sizeof(p2), "%s/%s", dir, old.e[i].name);
+		if (!x_delete(p2)) say("Backup: removed the old %s\n", old.e[i].name);
+	}
+	free(old.e);
 	pcb_queue(path);
 	return 0;
 }
@@ -369,6 +433,33 @@ static int mc_write_gci(int chn, const u8 *h, u32 n, const char *nm)
 	return 0;
 }
 
+/* 1 when the save called nm on the card holds exactly the data of this .gci */
+static int mc_verify(int dev, const char *nm, const u8 *h, u32 n)
+{
+	card_dir d;
+	u8 *got;
+	u32 len;
+	if (mc_find(dev, nm, &d) || mc_read_save(mc_chan(dev), &d, &got, &len)) return 0;
+	int ok = len == n && !memcmp(got + 64, h + 64, n - 64);
+	free(got);
+	return ok;
+}
+
+/* writes a .gci as a new save and reads it back; once more if it does not match. 0 or an error */
+static int mc_write_checked(int dev, const u8 *h, u32 n, const char *nm)
+{
+	int chn = mc_chan(dev);
+	for (int t = 0; t < 2; t++) {
+		int r = mc_write_gci(chn, h, n, nm);
+		if (r) return r;
+		if (mc_verify(dev, nm, h, n)) return 0;
+		say("Memory card %c: %s did not read back right%s\n", chn ? 'B' : 'A', nm, t ? "" : ", writing it again");
+		card_dir d;
+		if (!mc_find(dev, nm, &d)) CARD_DeleteEntry(chn, &d);
+	}
+	return FLIPPY_RESULT_DISK_ERR;
+}
+
 /* a copy of the save in the backups folder; 0 when it is safely there */
 static int mc_backup(int dev, const char *nm, const vfile *cur)
 {
@@ -392,7 +483,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	memcpy(d.company, h + 4, 2);
 	mc_name(&d, nm, sizeof(nm));
 	if (mc_find(dev, nm, &existing)) {
-		int r = mc_write_gci(chn, h, n, nm);
+		int r = mc_write_checked(dev, h, n, nm);
 		if (!r) say("Memory card %c: imported %s\n", chn ? 'B' : 'A', nm);
 		return r;
 	}
@@ -401,12 +492,17 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	vfile old = { 0 };
 	int r = mc_open_read(dev, nm, &old);
 	if (r) return r;
+	if (old.size == n && !memcmp(old.mem + 64, h + 64, n - 64)) {      /* the same save: nothing to do */
+		say("Memory card %c: %s is already on the card, unchanged\n", chn ? 'B' : 'A', nm);
+		free(old.mem);
+		return 0;
+	}
 	if (mc_backup(dev, nm, &old)) { free(old.mem); return MC_RESULT_NO_BACKUP; }
 	r = CARD_DeleteEntry(chn, &existing);
 	if (r != CARD_ERROR_READY) { free(old.mem); return r == CARD_ERROR_NOPERM ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_DISK_ERR; }
-	r = mc_write_gci(chn, h, n, nm);
+	r = mc_write_checked(dev, h, n, nm);
 	if (r) {
-		int r2 = mc_write_gci(chn, old.mem, (u32)old.size, nm);
+		int r2 = mc_write_checked(dev, old.mem, (u32)old.size, nm);
 		say("Memory card %c: replacing %s failed, old save %s\n", chn ? 'B' : 'A', nm, r2 ? "NOT put back (it is in the backups folder)" : "put back");
 	} else say("Memory card %c: replaced %s%s\n", chn ? 'B' : 'A', nm, cfg.save_backup ? " (old one in the backups folder)" : "");
 	free(old.mem);

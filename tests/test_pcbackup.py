@@ -52,7 +52,8 @@ check("backup shows where they go and the last result", "pc-backups" in out and 
 
 # PC away: the copy waits, and goes once the PC is back
 open(cfg, "w").write("[backup]\ntarget = \\\\127.0.0.1:1\\gc\\sd-slot-a\\pc-backups\n")
-f.storbinary("STOR /memcard-b/s.gci", io.BytesIO(save)); f.delete("/memcard-b/01-GPCB-pcsave.gci")
+save2 = gci(b"GPCB", b"pcsave", 2, 4)                       # not the same as the newest backup: a new one is made
+f.storbinary("STOR /memcard-b/s.gci", io.BytesIO(save2)); f.delete("/memcard-b/01-GPCB-pcsave.gci")
 time.sleep(2)
 pending = os.path.join(run, "flippyroot", ".gcremote", "backups", "pc-pending")
 check("an unreachable PC: the copy waits in pc-pending", os.path.exists(pending) and "pcsave" in open(pending).read())
