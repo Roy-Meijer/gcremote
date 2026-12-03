@@ -12,7 +12,10 @@ u32 __SYS_GetRTC(u32 *rtc);
 void __SYS_SetPosixTime(s64 time);
 
 static char host_name[16] = "gamecube";
-static int tz_minutes = 60, tz_eu = 1;
+static int tz_minutes = 60, tz_eu = 1;   /* used when the online lookup fails: Central Europe */
+static int tz_auto = 1;                  /* [clock] timezone = auto: looked up online at every clock sync */
+static char tz_name[40];                 /* the zone the lookup found */
+static int tz_lookup(void);              /* https_impl.h */
 static u32 clock_synced;            /* now_ms() when the clock was last set from the internet, 0 = never */
 static char clock_source[48] = "the console's own clock";
 static u32 dns_server;               /* network order; the DHCP gateway usually answers DNS */
@@ -28,10 +31,34 @@ static void conf_apply_name(const char *v)
 	if (k) snprintf(host_name, sizeof(host_name), "%s", n);
 }
 
+/* "+1", "-5", "+5:30" (hours) or the old "+60" (minutes), "eu" anywhere = European summer time */
+static int tz_parse(const char *v, int *mins, int *eu, int old_minutes)
+{
+	while (*v == ' ') v++;
+	if (*v != '+' && *v != '-' && !isdigit((unsigned char)*v)) return -1;
+	int m = atoi(v);
+	const char *colon = strchr(v, ':');
+	if (colon) m = m * 60 + (*v == '-' ? -1 : 1) * atoi(colon + 1);
+	else if (abs(m) <= 14) m *= 60;
+	else if (!old_minutes) return -1;
+	if (abs(m) > 14 * 60 || m % 15) return -1;
+	*mins = m;
+	*eu = strstr(v, "eu") != NULL;
+	return 0;
+}
+
+static void tz_text(int mins, int eu, char *out, int max)
+{
+	int a = abs(mins);
+	if (a % 60) snprintf(out, max, "%c%d:%02d%s", mins < 0 ? '-' : '+', a / 60, a % 60, eu ? " eu" : "");
+	else snprintf(out, max, "%c%d%s", mins < 0 ? '-' : '+', a / 60, eu ? " eu" : "");
+}
+
 static void conf_apply_timezone(const char *v)
 {
-	tz_minutes = atoi(v);
-	tz_eu = strstr(v, "eu") != NULL;
+	while (*v == ' ') v++;
+	tz_auto = !strncasecmp(v, "auto", 4);
+	if (!tz_auto) tz_parse(v, &tz_minutes, &tz_eu, 1);
 }
 
 /* ---------- local time ---------- */
@@ -196,6 +223,7 @@ static int clock_sync(void)
 		if (!ntp_query(inet_addr(fixed[i]), NTP_PORT, &utc)) used = fixed[i];
 #endif
 	if (!used) { say("Clock: no time server answered\n"); return -1; }
+	if (tz_auto) tz_lookup();
 	char src[48];
 	snprintf(src, sizeof(src), "internet, %s", used);
 	clock_set_local(to_local(utc), src);
@@ -274,20 +302,26 @@ static void cmd_date(term *t, int argc, char **argv)
 		if (local < (time_t)DIFF_1970_2000) { term_err(t, "%s", "That date is before 2000.\n"); return; }
 		clock_set_local((u32)local, "set by hand");
 	} else if (argc >= 2 && !strcmp(argv[1], "zone")) {
-		if (argc < 3) { term_printf(t, "timezone: %+d minutes from UTC, %s\n", tz_minutes, tz_eu ? "EU summer time" : "no summer time"); return; }
-		int mins = atoi(argv[2]);
-		if (strchr(argv[2], ':')) mins = mins * 60 + (mins < 0 ? -1 : 1) * atoi(strchr(argv[2], ':') + 1);
-		else if (abs(mins) <= 14) mins *= 60;                         /* "+1" means hours */
-		int eu = argc >= 4 ? !strcmp(argv[3], "eu") : tz_eu;
 		char v[32];
-		snprintf(v, sizeof(v), "%+d %s", mins, eu ? "eu" : "none");
+		tz_text(tz_minutes, tz_eu, v, sizeof(v));
+		if (argc < 3) {
+			if (tz_auto) term_printf(t, "timezone: automatic, %s (UTC%s)\n", tz_name[0] ? tz_name : "not looked up yet", v);
+			else term_printf(t, "timezone: UTC%s%s\n", v, tz_eu ? " (with European summer time)" : "");
+			return;
+		}
+		int mins = tz_minutes, eu = 0;
+		if (!strcasecmp(argv[2], "auto")) snprintf(v, sizeof(v), "auto");
+		else if (tz_parse(argv[2], &mins, &eu, 0)) { term_err(t, "%s", "usage: date zone auto | +1 | -5 | +5:30 [eu]\n"); return; }
+		else {
+			if (argc >= 4) eu = !strcasecmp(argv[3], "eu");
+			tz_text(mins, eu, v, sizeof(v));
+		}
 		if (conf_set("clock", "timezone", v)) { term_err(t, "%s", "Could not save the setting.\n"); return; }
-		tz_minutes = mins;
-		tz_eu = eu;
-		term_printf(t, "timezone: %+d minutes from UTC, %s. Run date sync to apply.\n", tz_minutes, tz_eu ? "EU summer time" : "no summer time");
+		conf_apply_timezone(v);
+		term_printf(t, "timezone: %s. Run date sync to apply.\n", v);
 		return;
 	} else if (argc >= 2) {
-		term_err(t, "%s", "usage: date | date sync | date set YYYY-MM-DD HH:MM[:SS] | date zone [+1 [eu|none]]\n");
+		term_err(t, "%s", "usage: date | date sync | date set YYYY-MM-DD HH:MM[:SS] | date zone [auto | +1 [eu]]\n");
 		return;
 	}
 	time_t now = time(NULL);

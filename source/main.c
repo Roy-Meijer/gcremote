@@ -96,7 +96,7 @@ static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 
 static atomic_int smb_conns;
 static int sockets_in_use(void);
 static char ssh_fingerprint[64] = "(no key yet)";
-static int ssh_ready;
+static int ssh_ready;                     /* 0 not (yet) started, 1 running, -1 failed */
 static char launch_path[128] = "unknown";
 
 static const char *months[] = {"Jan","Feb","Mar","Apr","May","Jun",
@@ -1373,7 +1373,7 @@ static void site_info(session *s)
 	reply(s, " uptime %u s", now_ms() / 1000);
 	reply(s, " cards%s", cards);
 	reply(s, " started from %s", launch_path);
-	reply(s, " ssh %s", ssh_ready ? ssh_fingerprint : "off");
+	reply(s, " ssh %s", ssh_ready > 0 ? ssh_fingerprint : "off");
 	reply(s, " sessions %d of %d, you are %d", n, MAX_SESSIONS, s->id);
 	reply(s, " free memory %u KB", (u32)SYS_GetArena1Size() / 1024);
 	reply(s, "211 End");
@@ -1991,7 +1991,7 @@ static void draw_screen(void)
 	else scr_row(5, C_LABEL, " Password  " C_DIM "none (passwd sets one)");
 	scr_row(6, C_LABEL, " FTP %s  telnet %s  SSH %s" C_DIM "  ssh gc@%s",
 	        cfg.ftp ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL, cfg.telnet ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL,
-	        ssh_ready ? C_GOOD "on" : cfg.ssh ? C_WARN "failed" : C_DIM "off", localip);
+	        ssh_ready > 0 ? C_GOOD "on" : ssh_ready < 0 ? C_WARN "failed" : cfg.ssh ? C_DIM "starting" : C_DIM "off", localip);
 	if (cfg.smb) scr_row(7, C_LABEL, " SMB       " C_VALUE "\\\\%s\\gc" C_DIM "  any user, password " C_VALUE "%s", cfg.netbios ? host_name : localip, smb_password());
 	else scr_row(7, C_LABEL, " SMB       " C_DIM "off");
 	scr_row(8, C_LABEL, " SSH key   " C_DIM "%s", ssh_fingerprint);

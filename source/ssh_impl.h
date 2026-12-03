@@ -317,15 +317,15 @@ static void *ssh_accept_thread(void *arg)
 	return NULL;
 }
 
-static void ssh_start(void)
+static int ssh_start_now(void)
 {
-	if (wolfSSH_Init() != WS_SUCCESS) { say("SSH: init failed\n"); return; }
+	if (wolfSSH_Init() != WS_SUCCESS) { say("SSH: init failed\n"); return -1; }
 	ssh_ctx = wolfSSH_CTX_new(WOLFSSH_ENDPOINT_SERVER, NULL);
-	if (!ssh_ctx) { say("SSH: out of memory\n"); return; }
+	if (!ssh_ctx) { say("SSH: out of memory\n"); return -1; }
 	wolfSSH_SetIORecv(ssh_ctx, ssh_io_recv);
 	wolfSSH_SetIOSend(ssh_ctx, ssh_io_send);
 	wolfSSH_SetUserAuth(ssh_ctx, ssh_userauth);
-	if (ssh_load_keys()) { say("SSH is off\n"); return; }
+	if (ssh_load_keys()) { say("SSH is off\n"); return -1; }
 	for (int i = 0; i < MAX_SSH; i++) {
 		session *s = &sshs[i];
 		s->id = MAX_SESSIONS + MAX_SHELLS + 1 + i;
@@ -334,13 +334,15 @@ static void ssh_start(void)
 		s->fi = memalign(32, sizeof(flippyfileinfo));
 		s->fi2 = memalign(32, sizeof(flippyfileinfo));
 		LWP_SemInit(&s->wake, 0, 1);
-		if (start_thread(&s->thread, ssh_thread, s, 256 * 1024, "an SSH worker")) return;
+		if (start_thread(&s->thread, ssh_thread, s, 256 * 1024, "an SSH worker")) return -1;
 	}
 	lwp_t th;
-	if (start_thread(&th, ssh_accept_thread, NULL, 32 * 1024, "the SSH listener")) return;
-	ssh_ready = 1;
+	if (start_thread(&th, ssh_accept_thread, NULL, 32 * 1024, "the SSH listener")) return -1;
 	say("SSH ready, key %s\n", ssh_fingerprint);         /* the password is on the panel, not in the log */
+	return 0;
 }
+
+static void ssh_start(void) { ssh_ready = ssh_start_now() ? -1 : 1; }
 
 /* shell command: passwd */
 static void cmd_passwd(term *t)
