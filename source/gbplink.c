@@ -566,9 +566,20 @@ static int gb_write_block(u32 blk, const u8 *data, u32 len)
 	return gb_wait_state(8, blk, 3500);
 }
 
+/* mappers whose RAM is plain battery RAM at $A000: MBC1, MBC2, MBC3, MBC5 and ROM+RAM. Others (MBC7, HuC1, TAMA5,
+ * the camera...) keep their save behind registers and are never written */
+static int gb_type_ok(u8 t)
+{
+	return (t >= 0x01 && t <= 0x03) || t == 0x05 || t == 0x06 || t == 0x08 || t == 0x09 || (t >= 0x0F && t <= 0x13) || (t >= 0x19 && t <= 0x1E);
+}
+
 int gbpl_gb_save_write(const u8 *save, u32 size)
 {
 	if (!gb_running || stopping || !gb.got || !size || size != gb.st.savesize || size % 16) return -1;
+	if (!gb_type_ok(gb.st.hdr[0x47])) {
+		snprintf(gbpl_note, sizeof(gbpl_note), "this cartridge type ($%02x) cannot be written, only read", gb.st.hdr[0x47]);
+		return -1;
+	}
 	u32 nblocks = (size + 2047) / 2048;
 	for (u32 b = 0; b < nblocks; b++) {
 		u32 len = size - b * 2048 > 2048 ? 2048 : size - b * 2048;
