@@ -56,6 +56,14 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   - **Game Boy cartridges** need the Player in Game Boy mode before the cartridge goes in: start gcremote
     with the slot empty, then put the cartridge in (a cartridge that was already in is read after taking it out
     and putting it in again). `[gameboy] player = gba` leaves Game Boy cartridges alone.
+  - **A GBA on the link cable** must be switched on with the cable in and no cartridge (the GBA only takes a
+    program from the cable then). gcremote sends its program to the GBA, which shows `gcremote  Insert a
+    cartridge` and waits for a cartridge at any time: about once a second it checks the slot, and a cartridge
+    is used only after its header (logo and checksum) has been the same twice in a row, so one that is still
+    being pushed in is never read. The GBA screen shows waiting, reading, cartridge found or removed, and the
+    folder follows without restarting the link (the cartridge appears and goes). **Putting a cartridge into a
+    switched-on GBA carries a small risk for the cartridge's save battery and data** (contacts touch while
+    the power is on); take the cartridge out and put it in gently, and back up the save first if it matters.
   - The Player's GBA is started by gcremote itself, with a small program sent over the Player's serial port.
     It is switched on only while it is needed (the first look at a GBA cartridge takes about 8 seconds) and off
     again after 20 seconds, so cartridges can be swapped while gcremote runs.
