@@ -1610,6 +1610,49 @@ static int own_path(char *out)
 }
 
 /* starts gcremote again, so changed settings take effect */
+/* "FORCE" as the last word of a command (any case): removed from s, 1 when it was there */
+static int strip_force(char *s)
+{
+	size_t l = strlen(s);
+	while (l && s[l - 1] == ' ') s[--l] = 0;
+	if (l >= 5 && !strcasecmp(s + l - 5, "force") && (l == 5 || s[l - 6] == ' ')) {
+		s[l - 5] = 0;
+		l -= 5;
+		while (l && s[l - 1] == ' ') s[--l] = 0;
+		return 1;
+	}
+	return 0;
+}
+
+/* The remote ways out (SITE EXIT, REBOOT, RESTART, RUN and the shell's stop, reboot, restart, run) are refused while a transfer or a save write runs, unless the command
+ * ends in FORCE (PLAN-crt-video.md 5.9 part 9). Returns 1 = refused: msg holds the reply text, nothing was changed. 0 = go ahead: with FORCE and something running, note holds
+ * " (FORCE: 2 transfers and 1 save write are cut)", the warning is in the log and leave_force is set so do_action does not wait for a save write. `upper`: FORCE in capitals (FTP). */
+static int exit_gate(const char *peer, const char *cmd, int force, int upper, char *msg, size_t n, char *note, size_t nn)
+{
+	char busy[96];
+	note[0] = 0;
+	tv_busy_text(busy, sizeof(busy), xfers_running, saves_writing);
+	if (!busy[0]) return 0;
+	if (!force) {
+		snprintf(msg, n, "busy: %s; add %s to do it anyway (%s %s)", busy, upper ? "FORCE" : "force", cmd, upper ? "FORCE" : "force");
+		say("Exit request from %s not done: %s\n", peer, busy);
+		return 1;
+	}
+	char cut[96], was[96];
+	snprintf(cut, sizeof(cut), "%s", busy);
+	snprintf(was, sizeof(was), "%s", busy);
+	char *p = strstr(cut, " is running");
+	if (p) strcpy(p, " is cut");
+	else if ((p = strstr(cut, " are running"))) strcpy(p, " are cut");
+	p = strstr(was, " is running");
+	if (p) strcpy(p, " was running");
+	else if ((p = strstr(was, " are running"))) strcpy(p, " were running");
+	snprintf(note, nn, " (FORCE: %s)", cut);
+	say_warn("Left gcremote on purpose by a FORCE command from %s while %s\n", peer, was);
+	leave_force = 1;
+	return 0;
+}
+
 static const char *restart_self(flippyfileinfo *fi)
 {
 	char path[PATH_MAX_LEN];
@@ -1818,25 +1861,38 @@ static void cmd_site(session *s, char *arg)
 		if (r == 0) reply(s, "250 Copied");
 		else reply(s, "550 Copy failed (%d)", r);
 	}
-	else if (!strcmp(sub, "RUN")) site_run(s, rest);
+	else if (!strcmp(sub, "RUN")) {
+		int force = strip_force(rest);
+		char cmd[PATH_MAX_LEN + 16], msg[200], note[120];
+		snprintf(cmd, sizeof(cmd), "SITE RUN %s", rest);
+		if (exit_gate(s->peer, cmd, force, 1, msg, sizeof(msg), note, sizeof(note))) reply(s, "450 %s", msg);
+		else site_run(s, rest);
+	}
 	else if (!strcmp(sub, "SCREENSHOT")) {
 		char shot[PATH_MAX_LEN];
 		const char *why = screenshot(shot, sizeof(shot));
 		reply(s, why ? "550 %s" : "200 %s", why ? why : shot);
 	}
-	else if (!strcmp(sub, "RESTART")) {
-		const char *why = restart_self(s->fi);
-		reply(s, why ? "550 %s" : "200 Restarting gcremote%s. This connection will close.", why ? why : saves_writing ? " (after the save write that is running)" : "");
+	else if (!strcmp(sub, "RESTART") || !strcmp(sub, "EXIT") || !strcmp(sub, "REBOOT")) {
+		int force = strip_force(rest);
+		char cmd[24], msg[200], note[120];
+		snprintf(cmd, sizeof(cmd), "SITE %s", sub);
+		if (exit_gate(s->peer, cmd, force, 1, msg, sizeof(msg), note, sizeof(note))) { reply(s, "450 %s", msg); return; }
+		const char *wait = note[0] ? note : saves_writing ? " (after the save write that is running)" : "";
+		if (!strcmp(sub, "RESTART")) {
+			const char *why = restart_self(s->fi);
+			reply(s, why ? "550 %s" : "200 Restarting gcremote%s. This connection will close.", why ? why : wait);
+		}
+		else if (!strcmp(sub, "EXIT")) {
+			if (request_action(ACT_EXIT, NULL, 0, NULL)) reply(s, "200 Leaving gcremote%s. This connection will close.", wait);
+			else reply(s, "450 Already stopping or restarting");
+		}
+		else {
+			if (request_action(ACT_REBOOT, NULL, 0, NULL)) reply(s, "200 Resetting the console%s. This connection will close.", wait);
+			else reply(s, "450 Already stopping or restarting");
+		}
 	}
-	else if (!strcmp(sub, "EXIT")) {
-		if (request_action(ACT_EXIT, NULL, 0, NULL)) reply(s, "200 Leaving gcremote%s. This connection will close.", saves_writing ? " (after the save write that is running)" : "");
-		else reply(s, "450 Already stopping or restarting");
-	}
-	else if (!strcmp(sub, "REBOOT")) {
-		if (request_action(ACT_REBOOT, NULL, 0, NULL)) reply(s, "200 Resetting the console%s. This connection will close.", saves_writing ? " (after the save write that is running)" : "");
-		else reply(s, "450 Already stopping or restarting");
-	}
-	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> | RESTART | SCREENSHOT | EXIT | REBOOT");
+	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> [FORCE] | RESTART [FORCE] | SCREENSHOT | EXIT [FORCE] | REBOOT [FORCE]");
 	else reply(s, "502 Unknown SITE command (try SITE HELP)");
 }
 

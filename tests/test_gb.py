@@ -214,7 +214,7 @@ f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(save))
 check("putting the save back by hand works afterwards", sav(run) == save)
 stop(p, f, run)
 
-# ---- a stop during a write waits for it ----
+# ---- a stop during a write is refused until the write is done (FORCE goes ahead, tests/test_exit_force.py) ----
 import threading
 for act, code in (("EXIT", 0), ("REBOOT", 55)):
     run, p, f = start(0x03, save, env={"GCREMOTE_TEST_WRITE_MS": "4000"})
@@ -225,15 +225,16 @@ for act, code in (("EXIT", 0), ("REBOOT", 55)):
     th = threading.Thread(target=up); th.start()
     time.sleep(1.5)
     g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
-    t0 = time.time()
+    try: reply = g.sendcmd("SITE " + act)
+    except ftplib.error_temp as e: reply = str(e)
+    check("SITE %s during a write is refused and names the save write" % act, reply.startswith("450 busy:") and "save write" in reply and p.poll() is None, reply)
+    th.join(30)
+    check("SITE %s: the upload itself was answered ok and the cartridge holds it" % act, res.get("ok") is True and sav(run) == new, res)
+    time.sleep(1)
     reply = g.sendcmd("SITE " + act)
-    check("SITE %s during a write says it waits for it" % act, "save write" in reply, reply)
     try: rc = p.wait(30)
     except subprocess.TimeoutExpired: rc = None
-    check("SITE %s: the write finished before the program left" % act, sav(run) == new and rc == code and time.time() - t0 > 1.5, (rc, time.time() - t0))
-    th.join(10)
-    check("SITE %s: the upload itself was answered ok" % act, res.get("ok") is True, res)
-    check("SITE %s: the log says it waited" % act, "Waiting for a save write" in open(os.path.join(run, "server.log"), errors="replace").read())
+    check("SITE %s after the write works" % act, reply.startswith("200") and rc == code, (reply, rc))
     try: g.close(); f.close()
     except Exception: pass
 

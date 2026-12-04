@@ -653,13 +653,13 @@ static const helpentry helptab[] = {
 	                                                                             "It is saved in the GameCube's own clock too, so Swiss shows it." },
 	{ "hostname","hostname [name]",             "show or set the console's name", "Windows finds the console by this name: \\\\gamecube, ping gamecube, ssh gamecube@gamecube. Letters, digits and -, 15 at most." },
 	{ "uptime",  "uptime",                      "time since gcremote started",   NULL },
-	{ "run",     "run file.dol",                "start a program",               "Stops gcremote and starts the .dol from a card." },
-	{ "reboot",  "reboot",                      "reset the console",             NULL },
-	{ "stop",    "stop",                        "quit gcremote, back to the loader", "Same as START on the controller. gcremote stops answering." },
+	{ "run",     "run file.dol [force]",        "start a program",               "Stops gcremote and starts the .dol from a card. Refused while a transfer or a save write is running; add force to do it anyway." },
+	{ "reboot",  "reboot [force]",              "reset the console",             "Refused while a transfer or a save write is running; add force to do it anyway." },
+	{ "stop",    "stop [force]",                        "quit gcremote, back to the loader", "Same as START on the controller. gcremote stops answering. Refused while a transfer or a save write is running; add force to do it anyway." },
 	{ "passwd",  "passwd",                      "set or remove the password",    "One password for FTP, SSH, SFTP and SMB. Enter twice. Empty (just Enter twice) removes it." },
 	{ "config",  "config [section.key [value]]", "show or change a setting",     "Without arguments: the whole config.ini. With section.key: one setting. With a value: saves it; "
 	                                                                             "restart to use it. Example: config smb.enabled off. Also the settings menu on the TV (Y)." },
-	{ "restart", "restart",                     "start gcremote again",          "Needed after changing settings." },
+	{ "restart", "restart [force]",             "start gcremote again",          "Needed after changing settings. Refused while a transfer or a save write is running; add force to do it anyway." },
 	{ "clear",   "clear",                       "clear the screen",              NULL },
 	{ "help",    "help [command]",              "this list, or help for one",    "Also: command --help." },
 	{ "man",     "man command",                 "manual page of a command",      "Opens the full manual page. Space or f: next page, b: back, arrows or j k: one line, g G: start, end, /text: search, n: next match, q: quit." },
@@ -1232,9 +1232,24 @@ static int shell_run_one(term *t, char *line)
 		for (int i = 1; i < argc; i++) { if (i > 1) strcat(arg, " "); strncat(arg, argv[i], 20); }
 		site_format(s, arg);
 	}
-	else if (!strcmp(cmd, "run")) { if (argc != 2) term_err(t, "%s", "usage: run file.dol\n"); else site_run(s, argv[1]); }
-	else if (!strcmp(cmd, "reboot")) { if (request_action(ACT_REBOOT, NULL, 0, NULL)) term_puts(t, saves_writing ? "Resetting the console after the save write that is running.\n" : "Resetting the console.\n"); }
-	else if (!strcmp(cmd, "stop")) { if (request_action(ACT_EXIT, NULL, 0, NULL)) term_puts(t, saves_writing ? "Leaving gcremote after the save write that is running.\n" : "Leaving gcremote.\n"); }
+	else if (!strcmp(cmd, "run")) {
+		int force = argc == 3 && !strcasecmp(argv[2], "force");
+		char msg[200], note[120], typed[PATH_MAX_LEN + 16];
+		if (argc != 2 && !force) term_err(t, "%s", "usage: run file.dol [force]\n");
+		else {
+			snprintf(typed, sizeof(typed), "run %s", argv[1]);
+			if (exit_gate(s->peer, typed, force, 0, msg, sizeof(msg), note, sizeof(note))) term_err(t, "%s\n", msg);
+			else site_run(s, argv[1]);
+		}
+	}
+	else if (!strcmp(cmd, "reboot") || !strcmp(cmd, "stop")) {
+		int force = argc == 2 && !strcasecmp(argv[1], "force");
+		char msg[200], note[120];
+		if (argc != 1 && !force) term_err(t, "usage: %s [force]\n", cmd);
+		else if (exit_gate(s->peer, cmd, force, 0, msg, sizeof(msg), note, sizeof(note))) term_err(t, "%s\n", msg);
+		else if (!strcmp(cmd, "reboot")) { if (request_action(ACT_REBOOT, NULL, 0, NULL)) term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Resetting the console after the save write that is running" : "Resetting the console", note); }
+		else if (request_action(ACT_EXIT, NULL, 0, NULL)) term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Leaving gcremote after the save write that is running" : "Leaving gcremote", note);
+	}
 	else if (!strcmp(cmd, "uptime")) term_printf(t, "up %u min %u s\n", now_ms() / 60000, now_ms() / 1000 % 60);
 	else if (!strcmp(cmd, "date")) cmd_date(t, argc, argv);
 	else if (!strcmp(cmd, "hostname")) cmd_hostname(t, argc, argv);
@@ -1251,9 +1266,15 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "passwd")) cmd_passwd(t);
 	else if (!strcmp(cmd, "config")) cmd_config(t, argc, argv);
 	else if (!strcmp(cmd, "restart")) {
-		const char *why = restart_self(s->fi);
-		if (why) term_err(t, "restart: %s\n", why);
-		else term_puts(t, saves_writing ? "Restarting gcremote after the save write that is running.\n" : "Restarting gcremote.\n");
+		int force = argc == 2 && !strcasecmp(argv[1], "force");
+		char msg[200], note[120];
+		if (argc != 1 && !force) term_err(t, "%s", "usage: restart [force]\n");
+		else if (exit_gate(s->peer, "restart", force, 0, msg, sizeof(msg), note, sizeof(note))) term_err(t, "%s\n", msg);
+		else {
+			const char *why = restart_self(s->fi);
+			if (why) term_err(t, "restart: %s\n", why);
+			else term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Restarting gcremote after the save write that is running" : "Restarting gcremote", note);
+		}
 	}
 	else { term_err(t, "%s: unknown command (try help)\n", cmd); t->failed = 1; }
 	return 0;
