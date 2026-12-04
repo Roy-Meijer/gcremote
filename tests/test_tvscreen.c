@@ -766,7 +766,7 @@ int main(int argc, char **argv)
 	{
 		static const char *const none[] = { NULL };
 		static const char *const one[] = { DEVN_FLIPPY };
-		static const char *const six[] = { DEVN_GCLOADER, DEVN_MMCE_A, DEVN_MMCE_B, DEVN_MMCE_SP2, DEVN_DISC, "gba-link-4" };
+		static const char *const six[] = { DEVN_GCLOADER, DEVN_MMCE_A, DEVN_MMCE_B, DEVN_MMCE_SP2, DEVN_DISC, "gbalink-4" };
 		static const char *const fake8[] = { "fake-dev-01", "fake-dev-02", "fake-dev-03", "fake-dev-04", "fake-dev-05", "fake-dev-06", "fake-dev-07", "fake-dev-08" };
 		static const char *const fake9[] = { "devnames-01", "devnames-02", "devnames-03", "devnames-04", "devnames-05", "devnames-06", "devnames-07", "devnames-08", "devnames-09" };
 		static const char *const f24[] = { "aaaaaaaaaa", "bbbbbbbbbb", "ccc" };            /* 10 + 1 + 10 + 1 + 3 = 25 > 24 */

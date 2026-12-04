@@ -416,7 +416,7 @@ static void gba_poll(void)
 	static char shown[96];
 	if (gbpl_note[0] && strcmp(shown, gbpl_note)) say("Game Boy Player: %s\n", gbpl_note);
 	snprintf(shown, sizeof(shown), "%s", gbpl_note);
-	static char folder[16] = DEVN_GBPLAYER;                   /* gbplayer, or gba-link-2..4 by controller port */
+	static char folder[16] = DEVN_GBPLAYER;                   /* gbplayer, or gbalink-2..4 by controller port */
 	char want[16];
 	if (gba_gbp) snprintf(want, sizeof(want), DEVN_GBPLAYER);
 	else if (chn >= 0) snprintf(want, sizeof(want), DEVN_GBALINK_FMT, chn + 1);

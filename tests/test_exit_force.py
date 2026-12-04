@@ -16,7 +16,7 @@ import gbahdr
 hdr = gbahdr.make()
 rom = bytes(hdr) + bytes((i * 13) & 0xFF for i in range((1 << 20) - 0xC0))
 save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
-SAV = "/gba-link-2/TESTGAME [ATSE01].sav"
+SAV = "/gbalink-2/TESTGAME [ATSE01].sav"
 
 class Server:
     def __init__(self, env=None, gba=False):
