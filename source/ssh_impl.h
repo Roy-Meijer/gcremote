@@ -189,6 +189,7 @@ static void ssh_finish(term *t, int status)
 }
 
 #include "sftp_impl.h"
+#include "scp_impl.h"
 
 /* ---------- sessions ---------- */
 
@@ -235,7 +236,8 @@ static void ssh_session(session *s)
 		t->crlf = 0;                              /* plain "\n": output may go to a file or a pipe */
 		say("[%d] SSH %s runs: %s\n", s->id, s->peer, cmd);
 		s->in_cmd = 1;
-		shell_run(t, cmd);
+		if (!strncmp(cmd, "scp ", 4)) scp_serve(t, cmd + 4);       /* the classic SCP protocol */
+		else shell_run(t, cmd);
 		s->in_cmd = 0;
 		ssh_finish(t, 0);
 	} else if (type == WOLFSSH_SESSION_SHELL || type == WOLFSSH_SESSION_TERMINAL) {

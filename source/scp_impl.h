@@ -1,0 +1,224 @@
+/*
+ * scp_impl.h - the classic SCP protocol over an SSH exec channel, for scp clients that do not use SFTP
+ * ("scp -O", and OpenSSH before 9.0). The client runs "scp -t <folder>" to send files and "scp -f <path>"
+ * to fetch them; the files go through the same file layer as SFTP, so cards, memory cards and cartridges
+ * keep their rules. Included from ssh_impl.h.
+ *
+ * Messages from the client: C<mode> <size> <name>\n then size bytes and a 0 byte; D<mode> 0 <name>\n opens a
+ * folder, E\n closes it, T... a time stamp (ignored). Every message is answered with a 0 byte, or 1 and a text.
+ */
+
+#define SCP_DEPTH 16
+
+typedef struct {
+	term *t;
+	u8 *buf;                         /* the session's IO buffer */
+	char dir[SCP_DEPTH][PATH_MAX_LEN];
+	int depth;
+	int recursive;
+} scp_ctx;
+
+static int scp_byte(term *t)
+{
+	return term_getc(t, -1);
+}
+
+/* n bytes from the client; 0, or -1 when the connection is gone */
+static int scp_read(term *t, u8 *dst, u32 n)
+{
+	while (n) {
+		if (t->inpos >= t->inlen && term_poll(t, -1) <= 0) return -1;
+		u32 k = (u32)(t->inlen - t->inpos);
+		if (k > n) k = n;
+		memcpy(dst, t->in + t->inpos, k);
+		t->inpos += k;
+		dst += k;
+		n -= k;
+	}
+	return 0;
+}
+
+static int scp_line(term *t, char *out, int max)
+{
+	int n = 0, c;
+	while ((c = scp_byte(t)) >= 0 && c != '\n') if (n < max - 1) out[n++] = c;
+	out[n] = 0;
+	return c < 0 ? -1 : 0;
+}
+
+static void scp_ok(term *t) { term_write(t, "\0", 1); }
+
+static void scp_error(term *t, const char *msg)
+{
+	char b[200];
+	int n = snprintf(b, sizeof(b), "\001scp: %s\n", msg);
+	term_write(t, b, n);
+}
+
+/* the client's answer to what was sent: 0 fine, -1 an error text came (shown), connection gone */
+static int scp_ack(term *t)
+{
+	int c = scp_byte(t);
+	if (c == 0) return 0;
+	if (c > 0) {
+		char msg[200];
+		scp_line(t, msg, sizeof(msg));
+	}
+	return -1;
+}
+
+static int scp_name_ok(const char *n)
+{
+	return n[0] && strcmp(n, ".") && strcmp(n, "..") && !strchr(n, '/');
+}
+
+/* ---------- receiving: scp -t ---------- */
+
+static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
+{
+	term *t = c->t;
+	vfile vf;
+	int r = v_open(path, &vf, t->s->fi, 1, 0);
+	if (r) { scp_error(t, "cannot create that file"); return -1; }
+	u64 off = 0;
+	int bad = 0;
+	while (off < size) {
+		u32 n = size - off > IO_SIZE ? IO_SIZE : (u32)(size - off);
+		if (scp_read(t, c->buf, n)) { v_close(&vf); return -1; }
+		if (!bad && v_write(&vf, c->buf, n, (u32)off)) bad = 1;
+		off += n;
+	}
+	r = v_close(&vf);
+	if (scp_byte(t) != 0) return -1;                     /* the 0 behind the data */
+	if (bad || r < 0) { scp_error(t, "write error on card"); return 1; }
+	if (r > 0) { scp_error(t, refusal_text(r)); return 1; }
+	say("[%d] SCP received %s (%llu bytes)\n", t->s->id, path, (unsigned long long)size);
+	return 0;
+}
+
+/* 0 when the client is done, -1 on a broken connection */
+static int scp_sink(scp_ctx *c, const char *target, int must_be_dir)
+{
+	term *t = c->t;
+	int target_dir = v_isdir(target);
+	if (must_be_dir && !target_dir) { scp_error(t, "that is not a folder"); return -1; }
+	snprintf(c->dir[0], PATH_MAX_LEN, "%s", target);
+	c->depth = 0;
+	scp_ok(t);
+	for (;;) {
+		int m = scp_byte(t);
+		if (m < 0) return 0;                             /* the client closed: all sent */
+		char line[PATH_MAX_LEN + 64];
+		if (m == 'E') {
+			scp_line(t, line, sizeof(line));
+			if (c->depth) c->depth--;
+			scp_ok(t);
+			continue;
+		}
+		if (m != 'C' && m != 'D' && m != 'T') { scp_error(t, "unexpected message"); return -1; }
+		if (scp_line(t, line, sizeof(line))) return -1;
+		if (m == 'T') { scp_ok(t); continue; }
+		unsigned mode;
+		unsigned long long size;
+		char name[256];
+		if (sscanf(line, "%o %llu %255[^\n]", &mode, &size, name) != 3 || !scp_name_ok(name)) { scp_error(t, "bad file name"); return -1; }
+		char path[PATH_MAX_LEN];
+		int indir = c->depth > 0 || target_dir;
+		if (indir) {
+			if (snprintf(path, sizeof(path), "%s/%s", c->dir[c->depth], name) >= (int)sizeof(path)) { scp_error(t, "path too long"); return -1; }
+		} else snprintf(path, sizeof(path), "%s", c->dir[0]);    /* one file to a new name */
+		if (m == 'D') {
+			if (c->depth + 1 >= SCP_DEPTH) { scp_error(t, "folders too deep"); return -1; }
+			if (!v_isdir(path) && v_mkdir(path)) { scp_error(t, "cannot create that folder"); return -1; }
+			snprintf(c->dir[++c->depth], PATH_MAX_LEN, "%s", path);
+			scp_ok(t);
+			continue;
+		}
+		if (v_isdir(path)) { scp_error(t, "is a folder"); return -1; }
+		scp_ok(t);                                       /* go ahead with the data */
+		int r = scp_receive_file(c, path, size);
+		if (r < 0) return -1;
+		if (!r) scp_ok(t);
+	}
+}
+
+/* ---------- sending: scp -f ---------- */
+
+static int scp_send_path(scp_ctx *c, const char *path, const char *name, int top)
+{
+	term *t = c->t;
+	char head[PATH_MAX_LEN + 64];
+	if (v_isdir(path)) {
+		if (!c->recursive) { scp_error(t, "not a regular file (use -r)"); return top ? -1 : 0; }
+		int n = snprintf(head, sizeof(head), "D0755 0 %s\n", name);
+		term_write(t, head, n);
+		if (scp_ack(t)) return -1;
+		dirlist dl = {0};
+		if (v_listdir(path, &dl) < 0) { scp_error(t, "cannot read that folder"); return -1; }
+		int r = 0;
+		for (int i = 0; i < dl.n && !r; i++) {
+			char sub[PATH_MAX_LEN];
+			if (!scp_name_ok(dl.e[i].name) || snprintf(sub, sizeof(sub), "%s%s%s", path, strcmp(path, "/") ? "/" : "", dl.e[i].name) >= (int)sizeof(sub)) continue;
+			r = scp_send_path(c, sub, dl.e[i].name, 0);
+		}
+		free(dl.e);
+		if (r) return r;
+		term_write(t, "E\n", 2);
+		return scp_ack(t);
+	}
+	vfile vf;
+	if (!v_exists(path) || v_open(path, &vf, t->s->fi, 0, 0)) { scp_error(t, "no such file"); return top ? -1 : 0; }
+	int n = snprintf(head, sizeof(head), "C0644 %llu %s\n", (unsigned long long)vf.size, name);
+	term_write(t, head, n);
+	int r = scp_ack(t);
+	for (u64 off = 0; !r && off < vf.size && !t->closed; ) {
+		u32 k = vf.size - off > IO_SIZE ? IO_SIZE : (u32)(vf.size - off);
+		if (v_read(&vf, c->buf, k, (u32)off)) { r = -1; break; }
+		term_write(t, c->buf, k);
+		off += k;
+	}
+	v_close(&vf);
+	if (r || t->closed) return -1;
+	scp_ok(t);
+	if (scp_ack(t)) return -1;
+	say("[%d] SCP sent %s (%llu bytes)\n", t->s->id, path, (unsigned long long)vf.size);
+	return 0;
+}
+
+/* "scp -t|-f [-r] [-d] [-p] [-v] [-q] <path>" as the client runs it */
+static void scp_serve(term *t, const char *args)
+{
+	scp_ctx *c = calloc(1, sizeof(*c));
+	if (!c) return;
+	c->t = t;
+	c->buf = t->s->buf;
+	int sink = 0, source = 0, must_be_dir = 0;
+	const char *p = args;
+	for (;;) {
+		while (*p == ' ') p++;
+		if (p[0] != '-' || !p[1]) break;
+		if (p[1] == '-' && (!p[2] || p[2] == ' ')) { p += 2; while (*p == ' ') p++; break; }
+		for (p++; *p && *p != ' '; p++) {
+			if (*p == 't') sink = 1;
+			else if (*p == 'f') source = 1;
+			else if (*p == 'r') c->recursive = 1;
+			else if (*p == 'd') must_be_dir = 1;
+		}
+	}
+	char raw[PATH_MAX_LEN * 2], path[PATH_MAX_LEN];
+	int n = 0;
+	for (; *p && n < (int)sizeof(raw) - 1; p++) {                 /* the path as the client quoted it for a shell */
+		if (*p == '\\' && p[1]) p++;
+		else if (*p == '\'' || *p == '"') continue;
+		raw[n++] = *p;
+	}
+	raw[n] = 0;
+	if ((sink == source) || join_path("/", raw, path)) { scp_error(t, "usage: scp -t|-f <path>"); free(c); return; }
+	if (sink) scp_sink(c, path, must_be_dir);
+	else if (scp_ack(t) == 0) {
+		const char *name = strrchr(path, '/');
+		name = name && name[1] ? name + 1 : "root";
+		scp_send_path(c, path, name, 1);
+	}
+	free(c);
+}
