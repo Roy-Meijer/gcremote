@@ -583,26 +583,6 @@ static void cmd_touch(cmdctx *c)
 	}
 }
 
-static void cmd_netstat(cmdctx *c)
-{
-#ifndef GCREMOTE_HOST
-	extern struct bba_stats { u64 tx_wait, tx_copy, rx, irq; u32 tx_pkts, rx_pkts, irqs; } bba_stats;
-	extern int bba_fast;
-	static u64 since;
-	if (!bba_fast) { term_puts(c->t, "Only with the faster driver (config network.fast_driver on, then restart)\n"); return; }
-	if (!since) since = gettime();
-	if (c->argc > 1 && !strcmp(c->argv[1], "reset")) { memset(&bba_stats, 0, sizeof(bba_stats)); since = gettime(); term_puts(c->t, "reset\n"); return; }
-	struct bba_stats st = bba_stats;
-	u32 ms = diff_msec(since, gettime());
-#define US(x) (u32)ticks_to_microsecs(x)
-	term_printf(c->t, "over %u ms\nsent %u packets: waiting %u us, copying %u us\nreceived %u packets: %u us\ninterrupts %u: %u us (receiving included)\n",
-	            ms, st.tx_pkts, US(st.tx_wait), US(st.tx_copy), st.rx_pkts, US(st.rx), st.irqs, US(st.irq));
-#undef US
-#else
-	term_puts(c->t, "not in this build\n");
-#endif
-}
-
 static void cmd_df(cmdctx *c)
 {
 	term_printf(c->t, "%-8s %10s %10s %10s\n", "card", "size MB", "used MB", "free MB");
@@ -647,7 +627,6 @@ static const helpentry helptab[] = {
 	                                                                             "Also h j k l, w b, 0 $, gg G, x dd yy p u, /search n. Files up to 1 MB." },
 	{ "md5sum",  "md5sum file...",              "MD5 checksum",                  "For checking game dumps against redump.org. Ctrl-C stops it." },
 	{ "crc32",   "crc32 file...",               "CRC32 checksum",                "For checking game dumps against redump.org." },
-	{ "netstat", "netstat [reset]",             "time spent in the network driver", "Only with fast_driver = on in config.ini: packets sent and received and the time in each part of the driver since the last reset." },
 	{ "df",      "df",                          "free space per card",           "The FlippyDrive card cannot report its size." },
 	{ "cards",   "cards",                       "what is in each card slot",     "Size, partitions and file system, also for cards that do not mount." },
 	{ "rescan",  "rescan",                      "look for new cards",            "Cards put in after the start show up after this (or within a few seconds)." },
@@ -1254,7 +1233,6 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "run")) { if (argc != 2) term_err(t, "%s", "usage: run file.dol\n"); else site_run(s, argv[1]); }
 	else if (!strcmp(cmd, "reboot")) { if (request_action(ACT_REBOOT, NULL, 0, NULL)) term_puts(t, saves_writing ? "Resetting the console after the save write that is running.\n" : "Resetting the console.\n"); }
 	else if (!strcmp(cmd, "stop")) { if (request_action(ACT_EXIT, NULL, 0, NULL)) term_puts(t, saves_writing ? "Leaving gcremote after the save write that is running.\n" : "Leaving gcremote.\n"); }
-	else if (!strcmp(cmd, "netstat")) cmd_netstat(&c);
 	else if (!strcmp(cmd, "uptime")) term_printf(t, "up %u min %u s\n", now_ms() / 60000, now_ms() / 1000 % 60);
 	else if (!strcmp(cmd, "date")) cmd_date(t, argc, argv);
 	else if (!strcmp(cmd, "hostname")) cmd_hostname(t, argc, argv);

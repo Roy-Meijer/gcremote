@@ -465,7 +465,6 @@ static void conf_load(const char *text)
 	if (!ini_get(text, "update", "mode", v, sizeof(v))) cfg.update_mode = !strcasecmp(v, "off") ? UPD_OFF : !strcasecmp(v, "auto") ? UPD_AUTO : UPD_PROMPT;
 	B("gba", "enabled", gba);
 	if (!ini_get(text, "gameboy", "player", v, sizeof(v))) cfg.gb_player = !strcasecmp(v, "off") ? 0 : !strcasecmp(v, "gba") ? 1 : 2;
-	B("network", "fast_driver", fast_driver);
 #undef B
 #undef IP
 	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; say("Settings: dhcp is off but there is no address, using DHCP\n"); }

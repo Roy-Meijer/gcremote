@@ -97,7 +97,7 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 
 | Section | Keys |
 |---------|------|
-| `[network]` | `name`, `dhcp` (on/off), `address`, `netmask`, `gateway`, `dns`, `fast_driver` (a faster driver for the Broadband Adapter, about 6-9% faster) |
+| `[network]` | `name`, `dhcp` (on/off), `address`, `netmask`, `gateway`, `dns` |
 | `[security]` | `password`: one password for FTP, SSH, SFTP and SMB (also set with `passwd`) |
 | `[ftp]` `[ssh]` `[netbios]` | `enabled` |
 | `[smb]` | `enabled`, `guest` |

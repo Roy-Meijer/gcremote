@@ -113,11 +113,4 @@ $(OUTPUT).elf: $(OFILES) $(TOPDIR)/$(BUILD)/libgcssh.a
 
 -include $(DEPENDS)
 
-# the network drivers need libogc2's lwIP headers, from the same libogc2 version (lib/libogc2)
-LWIP_FLAGS = -DLIBOGC_INTERNAL -Wno-address-of-packed-member -I$(TOPDIR)/lib/libogc2/lwip/include -I$(TOPDIR)/lib/libogc2/lwip/include/netif -I$(TOPDIR)/lib/libogc2/lwip/include/ipv4 -I$(TOPDIR)/lib/libogc2 -I$(LIBOGC_INC)/ogc -I$(LIBOGC_INC)/ogc/machine
-bba.o bba_fast.o: CFLAGS += $(LWIP_FLAGS)
-gcif_std.o: $(TOPDIR)/lib/libogc2/lwip/arch/gc/netif/gcif.c
-	@echo gcif.c
-	@$(CC) $(CFLAGS) $(LWIP_FLAGS) -Dbba_init=std_bba_init -Dbba_process=std_bba_process -c $< -o $@
-
 endif

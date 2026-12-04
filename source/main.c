@@ -89,13 +89,12 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int sd_sectors;
 	int disc;
 	int gba;
-	int fast_driver;
 	int gb_player, rom_cache;             /* [gameboy] player: GBPL_OFF / GBPL_GBA / GBPL_GB; [backup] cache_roms */
 	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 0, 20, 1 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 0, 20, 1 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -1960,7 +1959,6 @@ static const menu_item menu_items[] = {
 	{ "Keep cartridge ROMs on the card", "backup", "cache_roms", &cfg.rom_cache },
 	{ "Uploads replace saves", "memcard", "replace", &cfg.mc_replace },
 	{ "GBA on the link cable", "gba", "enabled", &cfg.gba },
-	{ "Faster network driver (test)", "network", "fast_driver", &cfg.fast_driver },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
 static int menu_open, menu_pos, menu_val[MENU_N];
@@ -2306,11 +2304,6 @@ int main(int argc, char **argv)
 		snprintf(netmask, sizeof(netmask), "%s", cfg.netmask);
 		snprintf(gateway, sizeof(gateway), "%s", cfg.gateway);
 	}
-#ifndef GCREMOTE_HOST
-	extern int bba_fast;
-	bba_fast = cfg.fast_driver;
-	if (bba_fast) say("Network: faster adapter driver (fast_driver in config.ini)\n");
-#endif
 	network_up(netmask, gateway);
 	say("Network up: %s, gateway %s\n", localip, gateway);
 	say("Started from: %s\n", launch_path);

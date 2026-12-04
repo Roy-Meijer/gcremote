@@ -165,7 +165,7 @@ int main(int argc, char **argv)
 		tv_menu_item items[13];
 		static const char *labels[13] = { "FTP", "SSH and SFTP", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)",
 			"Clock from the internet", "DHCP (off: address in config.ini)", "Back up saves before a change",
-			"Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Faster network driver (test)",
+			"Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Update check",
 			"Progress saving" };
 		for (int i = 0; i < 13; i++) { items[i].label = labels[i]; items[i].on = i % 2 == 0; items[i].changed = i == 2; }
 		st = base(27); st.menu_open = 1; st.menu_pos = 3; st.menu_n = 13; memcpy(st.menu, items, sizeof(items));
