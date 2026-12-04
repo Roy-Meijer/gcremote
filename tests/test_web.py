@@ -56,8 +56,14 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Connection", "close"); self.end_headers(); self.wfile.write(blob[:100000]); self.close_connection = True
         elif p == "/api/latest":
             hits["api"] += 1
-            asset = {"name": "gcremote.dol", "browser_download_url": "https://localhost:%d/dl/gcremote.dol" % HTTPS, "digest": "sha256:" + digest["good"]}
-            self.send(200, json.dumps({"tag_name": "v9.9.9", "assets": [{"name": "gcremote.zip", "browser_download_url": "x"}, asset]}, indent=2).encode())
+            # shaped like GitHub's: a nested "uploader" object comes before the digest and the download URL
+            up = {"login": "Roy-Meijer", "id": 1, "type": "User", "site_admin": False}
+            asset = {"url": "https://api.github.com/repos/o/r/releases/assets/2", "id": 2, "name": "gcremote.dol", "label": None, "uploader": up,
+                     "content_type": "application/octet-stream", "state": "uploaded", "size": len(newdol), "digest": "sha256:" + digest["good"],
+                     "download_count": 0, "browser_download_url": "https://localhost:%d/dl/gcremote.dol" % HTTPS}
+            if digest.get("omit"): del asset["digest"]
+            zipa = {"name": "gcremote.zip", "uploader": up, "digest": "sha256:" + "1" * 64, "browser_download_url": "x"}
+            self.send(200, json.dumps({"tag_name": digest.get("tag", "v9.9.9"), "author": up, "assets": [zipa, asset]}, indent=2).encode())
         elif p == "/dl/gcremote.dol": self.send(200, newdol)
         elif p == "/owner/repo/archive/HEAD.zip": self.send(200, mkzip("repo-HEAD", repo["readme"]))
         elif p == "/owner/repo/archive/dev.zip": self.send(200, mkzip("repo-dev", b"# dev branch\n"))
@@ -236,6 +242,37 @@ time.sleep(4)
 code = sa.p.wait(15) if sa.p.poll() is None else sa.p.returncode
 check("mode = auto: the new build is installed without asking", os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and code == 77, code)
 sa.stop()
+tried = os.path.join(sa.run, "flippyroot", ".gcremote", "update-tried")
+check("mode = auto: the tag it tried is noted", os.path.exists(tried) and open(tried).read() == "v9.9.9", os.path.exists(tried))
+
+# the same tag is never installed by itself again (a build that crashes would be installed over and over)
+os.remove(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol"))
+sa = Server("flippy:/apps/gcremote/default.dol", run=sa.run, env=fast, ini="[update]\nmode = auto\n")
+time.sleep(4)
+t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
+check("mode = auto: the same tag again is not installed", sa.p.poll() is None and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and "not again by itself" in t, t[-400:])
+sa.stop()
+open(tried, "w").write("v9.9.8")                                                  # an older tag was tried: this one is new
+sa = Server("flippy:/apps/gcremote/default.dol", run=sa.run, env=fast, ini="[update]\nmode = auto\n")
+time.sleep(4)
+code = sa.p.wait(15) if sa.p.poll() is None else sa.p.returncode
+check("mode = auto: another tag is installed", os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and code == 77, code)
+sa.stop()
+
+# no sha256 checksum from GitHub: not installed by itself; by hand it works, with a warning
+digest["omit"] = True
+sa = Server("flippy:/apps/gcremote/default.dol", env=fast, ini="[update]\nmode = auto\n")
+time.sleep(4)
+t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
+check("mode = auto without a checksum: not installed", sa.p.poll() is None and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and "no sha256 checksum" in t, t[-400:])
+open(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default.dol"), "wb").write(dol)
+out = ssh("update install")
+code = sa.p.wait(15) if sa.p.poll() is None else sa.p.returncode
+check("by hand without a checksum: a warning, then it installs", "no sha256 checksum" in out and "cannot be checked" in out and code == 77, (out, code))
+sa.stop()
+digest["omit"] = False
+
+# a prompt-mode offer of a busy console waits: a save write blocks the A press and the answer (tested with the Game Boy fake in test_gb.py)
 
 so = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
 time.sleep(4)

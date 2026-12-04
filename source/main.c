@@ -2152,19 +2152,43 @@ static void wait_or_leave(u32 ms)
 	}
 }
 
-/* Brings the network up, trying every second until it works; nothing else can run without it. if_config
- * returns -1 when there is no adapter (nothing was set up: safe to try again) and -2 when the adapter is
- * there but nobody answered DHCP: then the interface exists and lwIP keeps asking by itself, so only the
- * address is waited for (calling if_config again would add the interface twice). */
+/* The Broadband Adapter answers its EXI ID (channel 0, device 2) like libogc2's own driver checks it. */
+#ifdef GCREMOTE_HOST
+static int bba_present(void) { return shim_bba_present(); }
+#else
+static int bba_present(void)
+{
+	u32 id = 0;
+	return EXI_GetID(EXI_CHANNEL_0, EXI_DEVICE_2, &id) && id == 0x04020200;
+}
+#endif
+
+#define NET_GRACE 10                     /* seconds without a Broadband Adapter before other adapters get their one try */
+
+/* Brings the network up; nothing else can run without it. libogc2's if_config sets its "started" flag before it
+ * can fail, so a second call after -1 returns 0 although nothing was set up (and gcremote would run with address
+ * 0.0.0.0): it is called exactly ONCE, when the Broadband Adapter answers its ID (looked for every second). Other
+ * adapters (W5500, ...) cannot be seen that way: if no Broadband Adapter shows within NET_GRACE seconds, the one
+ * call is made anyway. If that fails, the message stays and only START (leave) works: restart with the adapter in.
+ * if_config returns -2 when the adapter is there but nobody answered DHCP: then the interface exists and lwIP keeps
+ * asking by itself, so only the address is waited for. */
 static void network_up(char *netmask, char *gateway)
 {
 	static char status[96];
+	int called = 0;
 	for (int attempt = 1;; attempt++) {
-		s32 r = if_config(localip, netmask, gateway, cfg.dhcp);
-		if (r >= 0) return;
-		snprintf(status, sizeof(status), "%s, try %d", r == -2 ? "No answer from the router (cable?)" : "No network adapter found", attempt);
+		s32 r = -1;
+		int fresh = 0;
+		if (!called && (bba_present() || attempt >= NET_GRACE)) {
+			called = 1;
+			fresh = 1;
+			r = if_config(localip, netmask, gateway, cfg.dhcp);
+			if (r >= 0) return;
+		}
+		snprintf(status, sizeof(status), "%s, try %d%s", r == -2 ? "No answer from the router (cable?)" : "No network adapter found", attempt,
+		         called && r != -2 ? " (restart gcremote with it plugged in)" : "");
 		status_text = status;
-		if (attempt == 1 || attempt % 60 == 0) say("Network: %s\n", status);
+		if (attempt == 1 || attempt % 60 == 0 || fresh) say("Network: %s\n", status);
 		draw_screen();
 #ifndef GCREMOTE_HOST
 		if (r == -2) {
