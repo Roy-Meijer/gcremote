@@ -169,7 +169,7 @@ static int smb_io_close(smb_open *h)
 {
 	int r = 0;
 	smb_ra_drop(h);
-	if (h->mode) r = v_close(&h->vf);
+	if (h->mode) { r = v_close(&h->vf); xfer_end(); }
 	if (h->mode == 2) atomic_fetch_sub(&smb_write_open, 1);
 	h->mode = 0;
 	return r;
@@ -183,6 +183,7 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 	int r = v_open(h->path, &h->vf, h->fi, write, write && !truncate);
 	if (r) return r;
 	h->mode = write ? 2 : 1;
+	xfer_begin();                                             /* a file open for reading or writing; the srvsvc pipe and folders never get here */
 	if (write) atomic_fetch_add(&smb_write_open, 1);
 	if (!write || truncate) h->size = h->vf.size;
 	return 0;
