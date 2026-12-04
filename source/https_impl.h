@@ -520,7 +520,15 @@ static void cmd_update(cmdctx *c)
 
 /* ---------- looking for updates by itself: [update] mode = off | prompt | auto ---------- */
 
-static release_info update_ri;                 /* the release behind update_offer */
+static release_info update_ri;                 /* the release behind update_offer; written by the background thread, read by SSH sessions and the TV answer: under sess_lock */
+
+static release_info update_ri_get(void)
+{
+	LWP_MutexLock(sess_lock);
+	release_info ri = update_ri;
+	LWP_MutexUnlock(sess_lock);
+	return ri;
+}
 
 /* a save write or any open connection: an update of its own accord waits */
 static int update_busy(void)
@@ -539,7 +547,8 @@ static void update_ask(term *t)
 	if (saves_writing) { term_printf(t, "gcremote %s is available, but a save is being written: ask again when that is done\n", update_offer); return; }
 	term_printf(t, "gcremote %s is available (this is %s). Install it now? [y/N]\n", update_offer, VERSION);
 	if (shell_readline(t, "", line) < 0 || (line[0] != 'y' && line[0] != 'Y')) return;
-	const char *err = update_install(&update_ri, t->s->fi, t, 0);
+	release_info ri = update_ri_get();
+	const char *err = update_install(&ri, t->s->fi, t, 0);
 	if (err) term_err(t, "update: %s\n", err);
 	else update_offer[0] = 0;
 }
@@ -564,7 +573,8 @@ static void update_poll(void)
 	if (update_go && update_offer[0]) {                           /* A on the TV */
 		if (saves_writing) return;                                /* waits for the write; the answer stays */
 		update_go = 0;
-		const char *err = update_install(&update_ri, &fi, NULL, 0);
+		release_info ri = update_ri_get();
+		const char *err = update_install(&ri, &fi, NULL, 0);
 		if (err) say("Update: %s\n", err);
 		else update_offer[0] = 0;
 		return;
@@ -584,7 +594,11 @@ static void update_poll(void)
 			static char told[48];
 			if (strcmp(told, ri.tag)) say("Update: %s is available, installing it when no save is being written and nobody is connected\n", ri.tag);
 			snprintf(told, sizeof(told), "%s", ri.tag);
-			next = now_ms() + 300000;
+			u32 retry = 300000;
+#ifdef GCREMOTE_HOST
+			if (getenv("GCREMOTE_TEST_UPDATE_RETRY_MS")) retry = atoi(getenv("GCREMOTE_TEST_UPDATE_RETRY_MS"));
+#endif
+			next = now_ms() + retry;
 			return;
 		}
 		char tried[48] = "";
@@ -605,7 +619,9 @@ static void update_poll(void)
 		if ((err = update_install(&ri, &fi, NULL, 1))) say("Update: %s\n", err);
 		return;
 	}
+	LWP_MutexLock(sess_lock);
 	update_ri = ri;
+	LWP_MutexUnlock(sess_lock);
 	if (strcmp(update_offer, ri.tag)) say("Update: %s is available (this is %s)\n", ri.tag, VERSION);
 	snprintf(update_offer, sizeof(update_offer), "%s", ri.tag);
 }

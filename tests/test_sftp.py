@@ -106,6 +106,94 @@ open(os.path.join(LOCAL, "セーブ data.txt"), "wb").write(b"jp")
 rc, out, err = sftp(['put "セーブ data.txt" "/flippy/セーブ data.txt"', "ls /flippy"])
 check("utf-8 name with space", readf("flippy", "セーブ data.txt") == b"jp" and "セーブ data.txt" in out, (rc, out[-200:], err))
 os.remove(disk("flippy", "セーブ data.txt"))
+
+# ---- scp (classic protocol) by hand: odd names, big files, and the go-ahead only after the file is open ----
+import select, struct
+def raw_ssh(cmd, subsystem=False):
+    argv = ["ssh", "-p", PORT] + OPTS + (["-s"] if subsystem else []) + ["gc@127.0.0.1", cmd]
+    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+def rd(p, n, t=15):
+    out = b""
+    end = __import__("time").time() + t
+    while len(out) < n and __import__("time").time() < end:
+        if select.select([p.stdout], [], [], 0.5)[0]:
+            d = os.read(p.stdout.fileno(), n - len(out))
+            if not d: break
+            out += d
+    return out
+def scp_reply(p):
+    """one answer of the scp sink: (0, "") or (1, text)"""
+    b = rd(p, 1)
+    if b == b"\x00": return 0, ""
+    if b == b"\x01":
+        line = b""
+        while not line.endswith(b"\n"):
+            c = rd(p, 1)
+            if not c: break
+            line += c
+        return 1, line.decode(errors="replace")
+    return -1, repr(b)
+def scp_send(p, cmd): p.stdin.write(cmd); p.stdin.flush()
+
+for label, name in (("a backslash", b"..\\evil.txt"), ("a control character", b"bad\x01name.txt"), ("a slash", b"a/b.txt")):
+    p = raw_ssh("scp -t /flippy/")
+    ok0 = scp_reply(p)
+    scp_send(p, b"C0644 3 " + name + b"\n")
+    code, text = scp_reply(p)
+    check("scp: a name with %s is refused" % label, ok0[0] == 0 and code == 1 and "bad file name" in text, (ok0, code, text))
+    p.kill()
+check("scp: nothing escaped the folder", readf("flippy", "evil.txt") is None and not os.path.exists(os.path.join(RUN, "flippyroot", "..\\evil.txt")))
+
+p = raw_ssh("scp -t /flippy/")
+scp_reply(p)
+scp_send(p, b"C0644 5000000000 huge.bin\n")
+code, text = scp_reply(p)
+check("scp: a file over 4 GB is refused with a clear error, nothing created", code == 1 and "4 GB" in text and readf("flippy", "huge.bin") is None, (code, text))
+scp_send(p, b"C0644 3 after.txt\n")
+code, text = scp_reply(p)
+check("scp: the session goes on after that error", code == 0, (code, text))
+scp_send(p, b"abc\x00")
+code, text = scp_reply(p)
+check("scp: and takes the next file", code == 0 and readf("flippy", "after.txt") == b"abc", (code, text))
+p.kill()
+
+# the go-ahead (the 0 after the C line) comes only when the file could be opened: here the folder does not exist
+p = raw_ssh("scp -t /flippy/nonexistent-folder/x.txt")
+first = scp_reply(p)
+scp_send(p, b"C0644 3 x.txt\n")
+code, text = scp_reply(p)
+check("scp: a file that cannot be opened gets an error, not the go-ahead", first[0] == 0 and code == 1, (first, code, text))
+p.kill()
+
+# ---- SFTP by hand: 32-bit offsets, so a write beyond 4 GB is refused ----
+def pkt(t, body): return struct.pack(">IB", len(body) + 1, t) + body
+def sstr(b): return struct.pack(">I", len(b)) + b
+def sread(p):
+    h = rd(p, 4)
+    if len(h) < 4: return None
+    n = struct.unpack(">I", h)[0]
+    d = rd(p, n)
+    return d[0], d[1:]
+p = raw_ssh("sftp", subsystem=True)
+p.stdin.write(pkt(1, struct.pack(">I", 3))); p.stdin.flush()
+sread(p)
+p.stdin.write(pkt(3, struct.pack(">I", 1) + sstr(b"/flippy/big4g.bin") + struct.pack(">II", 0x1a, 0))); p.stdin.flush()
+t, body = sread(p)
+handle = body[8:8 + struct.unpack(">I", body[4:8])[0]] if t == 102 else b""
+def swrite(i, off, data):
+    p.stdin.write(pkt(6, struct.pack(">I", i) + sstr(handle) + struct.pack(">Q", off) + sstr(data))); p.stdin.flush()
+    t, b = sread(p)
+    return struct.unpack(">I", b[4:8])[0], b[12:].decode(errors="replace") if len(b) > 12 else ""
+check("sftp: opened for writing", t == 102, (t, body))
+code, msg = swrite(2, 0, b"ok")
+check("sftp: a write at the start is fine", code == 0, (code, msg))
+code, msg = swrite(3, 2 ** 32, b"x")
+check("sftp: a write beyond 4 GB is refused with a clear error", code == 4 and "4 GB" in msg, (code, msg))
+code, msg = swrite(4, 2 ** 32 - 1, b"xy")
+check("sftp: a write that ends beyond 4 GB is refused too", code == 4 and "4 GB" in msg, (code, msg))
+p.kill()
+for n in ("big4g.bin", "after.txt"):
+    if os.path.exists(disk("flippy", n)): os.remove(disk("flippy", n))
 shutil.rmtree(LOCAL, ignore_errors=True)
 print("\nsftp: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)

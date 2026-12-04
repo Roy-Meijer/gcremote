@@ -67,10 +67,15 @@ static int scp_ack(term *t)
 	return -1;
 }
 
+/* a name with no path in it: FatFs also takes '\\' as a separator ("..\\x" would leave the folder), and control characters are never meant */
 static int scp_name_ok(const char *n)
 {
-	return n[0] && strcmp(n, ".") && strcmp(n, "..") && !strchr(n, '/');
+	if (!n[0] || !strcmp(n, ".") || !strcmp(n, "..")) return 0;
+	for (; *n; n++) if (*n == '/' || *n == '\\' || (unsigned char)*n < 0x20 || *n == 0x7f) return 0;
+	return 1;
 }
+
+#define SCP_MAX_FILE 0xFFFFFFFFULL           /* offsets are 32 bits all the way down to the card */
 
 /* ---------- receiving: scp -t ---------- */
 
@@ -79,7 +84,8 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 	term *t = c->t;
 	vfile vf;
 	int r = v_open(path, &vf, t->s->fi, 1, 0);
-	if (r) { scp_error(t, "cannot create that file"); return -1; }
+	if (r) { scp_error(t, r == GBA_RESULT_INUSE ? refusal_text(r) : "cannot create that file"); return 1; }
+	scp_ok(t);                                           /* the go-ahead only now that the file is open */
 	u64 off = 0;
 	int bad = 0;
 	while (off < size) {
@@ -135,7 +141,7 @@ static int scp_sink(scp_ctx *c, const char *target, int must_be_dir)
 			continue;
 		}
 		if (v_isdir(path)) { scp_error(t, "is a folder"); return -1; }
-		scp_ok(t);                                       /* go ahead with the data */
+		if (size > SCP_MAX_FILE) { scp_error(t, "file too big: 4 GB is the most gcremote can take"); continue; }
 		int r = scp_receive_file(c, path, size);
 		if (r < 0) return -1;
 		if (!r) scp_ok(t);
@@ -171,6 +177,7 @@ static int scp_send_path(scp_ctx *c, const char *path, const char *name, int top
 	}
 	vfile vf;
 	if (!v_exists(path) || v_open(path, &vf, t->s->fi, 0, 0)) { scp_error(t, "no such file"); return top ? -1 : 0; }
+	if (vf.size > SCP_MAX_FILE) { v_close(&vf); scp_error(t, "file too big: 4 GB is the most gcremote can send"); return top ? -1 : 0; }
 	int n = snprintf(head, sizeof(head), "C0644 %llu %s\n", (unsigned long long)vf.size, name);
 	term_write(t, head, n);
 	int r = scp_ack(t);
