@@ -2026,10 +2026,10 @@ static void draw_screen(void)
 
 	if (ssh_password[0]) scr_row(5, C_LABEL, " Password  " C_VALUE "%s" C_DIM "  (FTP, SSH, SMB)", ssh_password);
 	else scr_row(5, C_LABEL, " Password  " C_DIM "none (passwd sets one)");
-	scr_row(6, C_LABEL, " FTP %s  SSH %s" C_DIM "  ssh gc@%s",
+	scr_row(6, C_LABEL, " FTP %s  SSH %s" C_DIM "  ssh gamecube@%s",
 	        cfg.ftp ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL,
 	        ssh_ready > 0 ? C_GOOD "on" : ssh_ready < 0 ? C_WARN "failed" : cfg.ssh ? C_DIM "starting" : C_DIM "off", localip);
-	if (cfg.smb) scr_row(7, C_LABEL, " SMB       " C_VALUE "\\\\%s\\gc" C_DIM "  any user, password " C_VALUE "%s", cfg.netbios ? host_name : localip, smb_password());
+	if (cfg.smb) scr_row(7, C_LABEL, " SMB       " C_VALUE "\\\\%s\\gc" C_DIM "  user gamecube, password " C_VALUE "%s", cfg.netbios ? host_name : localip, smb_password());
 	else scr_row(7, C_LABEL, " SMB       " C_DIM "off");
 	scr_row(8, C_LABEL, " SSH key   " C_DIM "%s", ssh_fingerprint);
 	scr_row(9, C_DIM, " Activity %.*s", scr_cols - 12 > 0 ? scr_cols - 12 : 0,
