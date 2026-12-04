@@ -731,6 +731,36 @@ int main(int argc, char **argv)
 	}
 	fclose(f);
 
+	/* ---- the speeds in the title bar are two fixed width fields: nothing moves when a number changes (item 4) ---- */
+	f = open_case(dir, "speeds");
+	{
+		static const unsigned long long bps[] = { 0, 2100000ULL / 1000 * 1000, 880000, 888000, 12000000ULL, 100000000ULL, 1000000000ULL };    /* 0 Kbps, 2.1 Mbps, 880 Kbps, 888 Kbps, 12 Mbps, 100 Mbps, 1.0 Gbps */
+		static const int widths[] = { 32, 36, 40, 64 };
+		for (unsigned wi = 0; wi < sizeof(widths) / sizeof(widths[0]); wi++) {
+			int up_col = -1, dn_col = -1, up_end = -1, dn_end = -1;
+			for (unsigned i = 0; i < sizeof(bps) / sizeof(bps[0]); i++) for (unsigned j = 0; j < sizeof(bps) / sizeof(bps[0]); j++) {
+				st = base(widths[wi], 16); st.up_bps = (unsigned)bps[i]; st.down_bps = (unsigned)bps[j];
+				if (i == j || (i == 0 && j == 3)) { char nm[64]; snprintf(nm, sizeof(nm), "speeds %dx16 up %u down %u", widths[wi], st.up_bps, st.down_bps); run_to(f, nm, &st); }
+				const tv_screen *o = lay(&st);
+				const char *r = o->row[0];
+				const char *u = strchr(r, 1), *d = strchr(r, 2);
+				CHECK(u && d && u < d, "%d columns: both arrows are in the title bar", widths[wi]);
+				if (!u || !d) continue;
+				int uc = (int)(u - r), dc = (int)(d - r), ue = (int)(d - u), de = (int)strlen(d);
+				if (up_col < 0) { up_col = uc; dn_col = dc; up_end = ue; dn_end = de; }
+				CHECK(uc == up_col && dc == dn_col && ue == up_end && de == dn_end, "%d columns: arrows at the same place for up %llu down %llu: %d/%d (want %d/%d)", widths[wi], bps[i], bps[j], uc, dc, up_col, dn_col);
+				CHECK(visible(r) == widths[wi], "%d columns: title bar width %d", widths[wi], visible(r));
+			}
+			/* the number is right aligned: the unit ends the field */
+			st = base(widths[wi], 16); st.up_bps = 0; st.down_bps = 888000;
+			const tv_screen *o = lay(&st); const char *d = strchr(o->row[0], 2);
+			CHECK(d && !strncmp(d + 1, widths[wi] >= 64 ? " 890 Kbps" : "890Kbps", widths[wi] >= 64 ? 9 : 7), "%d columns: 890 Kbps (888000 bps) fills its field", widths[wi]);
+			const char *u = strchr(o->row[0], 1);
+			CHECK(u && !strncmp(u + 1, widths[wi] >= 64 ? "   0 Kbps" : "  0Kbps", widths[wi] >= 64 ? 9 : 7), "%d columns: 0 Kbps is padded on the left of its field", widths[wi]);
+		}
+	}
+	fclose(f);
+
 	/* ---- devices ---- */
 	f = open_case(dir, "devices");
 	{
