@@ -340,7 +340,7 @@ static int ssh_start_now(void)
 	}
 	lwp_t th;
 	if (start_thread(&th, ssh_accept_thread, NULL, 32 * 1024, "the SSH listener")) return -1;
-	say("SSH ready, key %s\n", ssh_fingerprint);         /* the password is on the panel, not in the log */
+	say("SSH ready\n");                                  /* the key is on the settings page and in SITE INFO */
 	return 0;
 }
 
