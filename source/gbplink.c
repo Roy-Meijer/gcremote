@@ -512,6 +512,115 @@ u32 gbpl_gb_save_got(u32 *of)
 	return n;
 }
 
+/* ---- writing a save through the keys (gb/gbdump.asm, write_mode) ----
+ * The key register: bits 0-3 are the data nibble (A B Select Start), bit 4 the clock (it changes at every
+ * step). The Game Boy looks for $A5 between two pictures, answers with a picture in state 7, and then takes:
+ * a preamble of $F, the sync $5 $A $3 $C, block, ~block, n, ~n (n * 16 bytes follow), and the bytes, high
+ * nibble first. State 8 (with the block) says it is written, 9 that it gave up. */
+#define GB_KEYS_WRITE 0xA5
+#define GB_PREAMBLE   1500                                          /* steps: longer than the ready picture stays up */
+#define GB_STEP_US    300                                           /* one key step; the Game Boy needs well under 100 us */
+
+static u8 gb_keyblk[32] ATTRIBUTE_ALIGN(32);
+
+static void gb_key(u8 k)
+{
+	memset(gb_keyblk, 0, 32);
+	gb_keyblk[31] = k;
+	gbp_dma(1, REG_KEYS, gb_keyblk);
+}
+
+/* the i-th nibble after the preamble: sync, header, data (n16 = 16 bytes units) */
+static u8 gb_nibble(u32 i, u32 blk, u32 n16, const u8 *data)
+{
+	static const u8 sync[4] = { 0x5, 0xA, 0x3, 0xC };
+	if (i < 4) return sync[i];
+	i -= 4;
+	if (i < 8) {
+		u8 hdr[4] = { blk, ~blk, n16, ~n16 };
+		return i & 1 ? hdr[i / 2] & 15 : hdr[i / 2] >> 4;
+	}
+	i -= 8;
+	return i & 1 ? data[i / 2] & 15 : data[i / 2] >> 4;
+}
+
+/* sends steps [0, total): the preamble, then nibbles; the clock changes at every step */
+static void gb_stream(u32 blk, u32 n16, const u8 *data, u32 total)
+{
+	u8 clk = 0;
+	u64 next = gettime();
+	for (u32 i = 0; i < total && !stopping; i++) {
+		clk ^= 0x10;
+		gb_key(clk | (i < GB_PREAMBLE ? 0xF : gb_nibble(i - GB_PREAMBLE, blk, n16, data)));
+		next += microsecs_to_ticks(GB_STEP_US);
+		while (diff_ticks(gettime(), next) > 0 && diff_ticks(gettime(), next) < microsecs_to_ticks(10000));
+	}
+	gb_key(0);
+}
+
+/* waits for a picture of the Game Boy in state want (8: for block blk too); 8 and 9 both end a write,
+ * so 9 is reported as -1 straight away */
+static int gb_wait_state(int want, u32 blk, u32 ms)
+{
+	gbpl_gb_t st;
+	u64 t0 = gettime();
+	while (ms_since(t0) < ms && !stopping) {
+		gbpl_gb_collect(150, &st);
+		if (st.state == want && (want != 8 || (u32)st.wblk == blk)) return 0;
+		if (want == 8 && st.state == 9) return -1;
+	}
+	return -1;
+}
+
+static int gb_write_block(u32 blk, const u8 *data, u32 len)
+{
+	u32 n16 = len / 16;
+	gb_key(GB_KEYS_WRITE);
+	if (gb_wait_state(7, 0, 8000)) { gb_key(0); return -1; }
+	u32 total = GB_PREAMBLE + 8 + 4 + len * 2;
+	gb_stream(blk, n16, data, total);
+	if (!gb_wait_state(8, blk, 3500)) return 0;
+	if (gb.st.state == 9) return -1;                                 /* it gave up: ask again */
+	/* nothing came back: it may still wait for nibbles it missed; fill the block up and look again */
+	gb_stream(blk, n16, data, GB_PREAMBLE + 8 + 4 + len * 2 + 600);
+	return gb_wait_state(8, blk, 3500);
+}
+
+int gbpl_gb_save_write(const u8 *save, u32 size)
+{
+	if (!gb_running || stopping || !gb.got || !size || size != gb.st.savesize || size % 16) return -1;
+	u32 nblocks = (size + 2047) / 2048;
+	for (u32 b = 0; b < nblocks; b++) {
+		u32 len = size - b * 2048 > 2048 ? 2048 : size - b * 2048;
+		int ok = 0;
+		for (int t = 0; t < 3 && !ok && !stopping; t++) ok = !gb_write_block(b, save + b * 2048, len);
+		if (!ok) { snprintf(gbpl_note, sizeof(gbpl_note), "the Game Boy did not take block %u of the save", (unsigned)b); return -1; }
+	}
+	return 0;
+}
+
+/* the save blocks again, from the pictures that come after the last write; 0 when all are in */
+int gbpl_gb_save_fresh(u8 *save, u32 size)
+{
+	if (!gb_running || !gb.got || size != gb.st.savesize) return -1;
+	LWP_MutexLock(lock);
+	for (u32 i = 0; i < gb.nsave; i++) if (gb.got[gb.nrom + i]) { gb.got[gb.nrom + i] = 0; gb.st.have--; }
+	gbd_reset(&gb.dec);
+	LWP_MutexUnlock(lock);
+	gbpl_gb_t st;
+	u64 t0 = gettime();
+	for (;;) {
+		gbpl_gb_collect(200, &st);
+		u32 of, n = gbpl_gb_save_got(&of);
+		if (of && n == of) break;
+		if (stopping || ms_since(t0) > 90000) return -1;
+	}
+	LWP_MutexLock(lock);
+	memcpy(save, gb.save, size);
+	LWP_MutexUnlock(lock);
+	return 0;
+}
+
 int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got)
 {
 	*rom = gb.rom; *save = gb.save; *got = gb.got;
@@ -541,6 +650,7 @@ static int gb_picture(void)
 	gbpl_gb_t *st = &gb.st;
 	st->state = info[2];
 	st->pass = info[3];
+	st->wblk = info[15];
 	if (gb.dec.seq == 0xFFFF) {
 		if (!info[14] && gb.got) gbpl_gb_forget();                   /* taken out: in again means read again */
 		st->cart = info[14];

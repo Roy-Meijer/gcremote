@@ -45,7 +45,7 @@ static atomic_int gba_dumping, gba_want_dump;
 static atomic_uint gba_dumped;             /* bytes of the running dump in the .part file */
 static atomic_int gba_dump_failed;
 
-enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS };
+enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS, GREQ_SAVE_VERIFY };   /* verify: the save as the cartridge holds it now */
 static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_req;   /* state: 0 free, 1 asked, 2 done */
 static mutex_t gba_req_lock;
 
@@ -507,9 +507,27 @@ static void gba_serve_request(void)
 	int r = -1;
 	if (gba_chn >= 0) {
 		switch (gba_req.op) {
-		case GREQ_SAVE_READ: r = g.cart ? link_save_read(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1; break;
-		case GREQ_SAVE_WRITE: r = g.cart ? link_save_write(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1; break;
-		case GREQ_SAVE_CLEAR: r = g.cart ? link_save_write(gba_chn, g.hdr, NULL, gba_req.size) : 1; break;
+		case GREQ_SAVE_READ:
+			if (g.cart && g.gb) {                                  /* read when it went in; only our writes change it */
+				u8 *c = cart_save_copy(g.hdr, gba_req.size);
+				if (c) { memcpy(gba_req.buf, c, gba_req.size); free(c); r = 0; } else r = 1;
+			} else r = g.cart ? link_save_read(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1;
+			break;
+		case GREQ_SAVE_VERIFY:
+			if (g.cart && g.gb) r = gbpl_gb_save_fresh(gba_req.buf, gba_req.size);
+			else r = g.cart ? link_save_read(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1;
+			break;
+		case GREQ_SAVE_WRITE:
+			if (g.cart && g.gb) r = gbpl_gb_save_write(gba_req.buf, gba_req.size);
+			else r = g.cart ? link_save_write(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1;
+			break;
+		case GREQ_SAVE_CLEAR:
+			if (g.cart && g.gb) {
+				u8 *z = calloc(1, gba_req.size);
+				r = z ? gbpl_gb_save_write(z, gba_req.size) : -1;
+				free(z);
+			} else r = g.cart ? link_save_write(gba_chn, g.hdr, NULL, gba_req.size) : 1;
+			break;
 		case GREQ_BIOS: r = link_bios(gba_chn, gba_req.buf); break;
 		}
 	}
@@ -545,7 +563,8 @@ static int gba_request(int op, u8 *buf, u32 size)
 	gba_req.buf = buf;
 	gba_req.size = size;
 	gba_req.state = 1;
-	for (int i = 0; gba_req.state != 2 && i < 6000; i++) usleep(20000);
+	int waits = gb_live && (op == GREQ_SAVE_WRITE || op == GREQ_SAVE_CLEAR || op == GREQ_SAVE_VERIFY) ? 36000 : 6000;   /* a Game Boy save goes in slowly */
+	for (int i = 0; gba_req.state != 2 && i < waits; i++) usleep(20000);
 	int r = gba_req.state == 2 ? gba_req.result : GBA_RESULT_LINK;
 	gba_req.state = 0;
 	LWP_MutexUnlock(gba_req_lock);
@@ -626,9 +645,15 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	vf->fd = kind;
 	vf->mem = NULL;
 	if (!kind) return write ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
-	if (g.gb && write) return FLIPPY_RESULT_DENIED;            /* Game Boy cartridges are only read */
 	if (kind == GBA_SAV && !write) {                            /* the save read when the cartridge went in */
 		u8 *buf = cart_save_copy(g.hdr, g.savesize);
+		if (!buf && g.gb && (buf = memalign(32, g.savesize))) {     /* unknown after a failed write: look again */
+			ST_UNLOCK();
+			int r = gba_request(GREQ_SAVE_VERIFY, buf, g.savesize);
+			ST_LOCK();
+			if (r) { free(buf); return r; }
+			cart_save_set(g.hdr, buf, g.savesize);
+		}
 		if (buf) { vf->mem = buf; vf->mcap = vf->size = g.savesize; return 0; }
 		if (g.gb) return FLIPPY_RESULT_NO_FILE;
 	}
@@ -759,6 +784,14 @@ static int gba_read(vfile *vf, void *buf, u32 len, u32 off)
 	return r;
 }
 
+/* equal saves; a Game Boy MBC2 keeps 4 bits per byte */
+static int save_same(const gba_info_t *g, const u8 *a, const u8 *b, u32 n)
+{
+	u8 mask = g->gb && (g->hdr[0x47] == 5 || g->hdr[0x47] == 6) ? 0x0F : 0xFF;
+	for (u32 i = 0; i < n; i++) if ((a[i] ^ b[i]) & mask) return 0;
+	return 1;
+}
+
 /* a save on the cartridge is replaced or cleared only after a backup of the old one */
 static int gba_change_save(const gba_info_t *g, const u8 *data)
 {
@@ -769,35 +802,38 @@ static int gba_change_save(const gba_info_t *g, const u8 *data)
 	ST_LOCK();
 	char n[64];
 	snprintf(n, sizeof(n), "%s.sav", g->name);
-	if (!r && data && !memcmp(old, data, g->savesize)) {               /* the same save: nothing to do */
+	if (!r && data && save_same(g, old, data, g->savesize)) {          /* the same save: nothing to do */
 		say("GBA: save of %s is already on the cartridge, unchanged\n", g->name);
 		free(old);
 		return 0;
 	}
-	if (!r && cfg.save_backup && backup_save("gba", n, old, g->savesize)) r = MC_RESULT_NO_BACKUP;
+	if (!r && cfg.save_backup && backup_save(g->gb ? "gb" : "gba", n, old, g->savesize)) r = MC_RESULT_NO_BACKUP;
 	if (r) { free(old); return r; }
-	u8 *back = memalign(32, g->savesize);
-	if (!back) { free(old); return FLIPPY_RESULT_NOT_ENOUGH_CORE; }
+	u8 *back = memalign(32, g->savesize), *zero = calloc(1, g->savesize);
+	if (!back || !zero) { free(back); free(zero); free(old); return FLIPPY_RESULT_NOT_ENOUGH_CORE; }
 	ST_UNLOCK();
-	int ok = 0;                                                  /* written, then read back and compared */
+	int ok = 0, known = 1;                                       /* written, then read back and compared */
 	for (int t = 0; t < 2 && !ok && !r; t++) {
 		r = gba_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
-		if (!r) r = gba_request(GREQ_SAVE_READ, back, g->savesize);
-		if (!r) ok = !data || !memcmp(back, data, g->savesize);
+		if (!r) r = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
+		if (!r) ok = data ? save_same(g, back, data, g->savesize) : save_same(g, back, zero, g->savesize);
 	}
 	if (!r && !ok) {                                             /* still wrong: the old save back */
 		int r2 = gba_request(GREQ_SAVE_WRITE, old, g->savesize);
-		if (!r2) r2 = gba_request(GREQ_SAVE_READ, back, g->savesize);
+		if (!r2) r2 = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
 		say("GBA: the save of %s did not read back right, the old one %s\n", g->name,
-		    !r2 && !memcmp(back, old, g->savesize) ? "was put back" : "could NOT be put back (it is in the backups folder)");
+		    !r2 && save_same(g, back, old, g->savesize) ? "was put back" : "could NOT be put back (it is in the backups folder)");
 		r = GBA_RESULT_VERIFY;
+		known = !r2;                                                 /* else nothing is known about what it holds */
 	}
 	ST_LOCK();
 	if (!r) {
 		cart_save_set(g->hdr, back, g->savesize);                  /* what the cartridge holds now */
 		say("GBA: save of %s %s%s\n", g->name, data ? "written" : "cleared", cfg.save_backup ? " (old one in the backups folder)" : "");
-	} else cart_save_set(NULL, NULL, 0);                            /* unknown now: read again on the next open */
+	} else if (known) cart_save_set(g->hdr, back, g->savesize);     /* what it holds after the old save went back */
+	else cart_save_set(NULL, NULL, 0);                              /* unknown now: looked at again on the next open */
 	free(back);
+	free(zero);
 	free(old);
 	return r;
 }
@@ -822,7 +858,10 @@ static int gba_close(vfile *vf)
 		gba_info_t g;
 		gba_snapshot(&g);
 		if (!g.cart || !g.savesize) r = FLIPPY_RESULT_NO_FILE;
-		else if (vf->size != g.savesize) r = GBA_RESULT_SIZE;
+		else if (g.gb && vf->size > g.savesize && (vf->size - g.savesize == 44 || vf->size - g.savesize == 48)) {
+			vf->size = g.savesize;                                  /* an emulator's save with the clock of an MBC3 behind it */
+			r = gba_change_save(&g, vf->mem);
+		} else if (vf->size != g.savesize) r = GBA_RESULT_SIZE;
 		else r = gba_change_save(&g, vf->mem);
 	}
 	free(vf->mem);
@@ -834,7 +873,6 @@ static int gba_delete(const char *name)
 {
 	gba_info_t g;
 	gba_snapshot(&g);
-	if (g.gb) return gba_which(name, &g) ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
 	if (gba_which(name, &g) != GBA_SAV) return gba_which(name, &g) ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
 	return gba_change_save(&g, NULL);
 }

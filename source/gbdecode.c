@@ -89,5 +89,5 @@ void gbd_piece(gbd_t *g, const uint16_t *px, int n, int follows)
 
 int gbd_done(const gbd_t *g)
 {
-	return g->lines == 72 && g->info[0] == 'G' && g->info[1] == 4 && (g->info[4] | g->info[5] << 8) == g->seq;
+	return g->lines == 72 && g->info[0] == 'G' && g->info[1] == 5 && (g->info[4] | g->info[5] << 8) == g->seq;
 }
