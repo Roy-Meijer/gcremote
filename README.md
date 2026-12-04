@@ -107,7 +107,7 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | `[gba]` | `enabled`: look for a GBA on the link cable |
 | `[gameboy]` | `player`: `gb` (GBA and Game Boy cartridges in a Game Boy Player), `gba` (GBA only) or `off` |
 | `[cards]` | `sd_sectors`: SD card sectors per read (8 to 128; more is faster, some adapters fail at 64). `bench <file>` measures it |
-| `[update]` | `repo`: the GitHub repository `update` looks in |
+| `[update]` | `mode`: `off` (never looks by itself), `prompt` (the default: asks when a newer release exists, at an SSH login and on the TV where A installs) or `auto` (installs without asking); `repo`: the GitHub repository it looks in. It looks about a minute after the start and then daily; the `update` command always works |
 
 Also in `.gcremote/`: `config-example.ini` (every setting with its explanation, always the current one), the SSH host key and `backups/`.
 When gcremote is updated, settings that are new are added to your `config.ini` with their explanation; your own values are kept.

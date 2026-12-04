@@ -82,6 +82,11 @@ static const char conf_default[] =
 	"sd_sectors = 8\n"
 	"\n"
 	"[update]\n"
+	"; looking for a newer gcremote: about a minute after it starts, then every day\n"
+	";   off    - never by itself (the update command still works)\n"
+	";   prompt - asks when there is one: in an SSH session, and on the TV (A installs)\n"
+	";   auto   - installs it without asking\n"
+	"mode = prompt\n"
 	"; GitHub repository the update command looks in\n"
 	"repo = Roy-Meijer/gcremote\n"
 	"\n"
@@ -448,6 +453,7 @@ static void conf_load(const char *text)
 		int n = atoi(v);
 		if (n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;
 	}
+	if (!ini_get(text, "update", "mode", v, sizeof(v))) cfg.update_mode = !strcasecmp(v, "off") ? UPD_OFF : !strcasecmp(v, "auto") ? UPD_AUTO : UPD_PROMPT;
 	B("gba", "enabled", gba);
 	if (!ini_get(text, "gameboy", "player", v, sizeof(v))) cfg.gb_player = !strcasecmp(v, "off") ? 0 : !strcasecmp(v, "gba") ? 1 : 2;
 	B("network", "fast_driver", fast_driver);
