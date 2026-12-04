@@ -154,5 +154,46 @@ check("FORCE leaves without waiting for the write", rc == 0 and el < 15 and "FOR
 check("the log says it was on purpose", "Left gcremote on purpose by a FORCE command" in t, t[-400:])
 if rc is None: p.kill()
 th.join(5)
+# ---- a FORCE command that fails must leave nothing behind: no flag, no false warning (review finding 1) ----
+# SITE RUN /missing.dol FORCE while a save write runs is accepted by the gate and then fails; START later (SIGTERM is START on the host build) must still wait for the save write
+run, p, f = start({"GCREMOTE_TEST_WRITE_MS": "6000"})
+res = {}
+th = stor_async(f, new, res)
+time.sleep(1.5)
+g = conn()
+try: g.sendcmd("SITE RUN /missing.dol FORCE"); failed_run = None
+except ftplib.Error as e: failed_run = str(e)
+check("a failing SITE RUN FORCE is answered with an error", failed_run is not None and failed_run.startswith("550"), failed_run)
+t = open(os.path.join(run, "server.log"), errors="replace").read()
+check("... and logs no warning about leaving on purpose", "FORCE command" not in t and "on purpose" not in t, t[-300:])
+p.send_signal(15)                                              # START
+time.sleep(2.0)
+check("START later still waits for the save write", p.poll() is None, p.poll())
+try: rc = p.wait(30)
+except subprocess.TimeoutExpired: rc = None
+t = open(os.path.join(run, "server.log"), errors="replace").read()
+check("... and leaves once the write is done", rc == 0 and "Waiting for a save write to finish first" in t, (rc, t[-400:]))
+check("... the write reached the cartridge", sav(run) == new and cable(run).count("save write") == 1, cable(run))
+check("... and no warning was logged", "WARNING" not in t and "on purpose" not in t, t[-300:])
+if rc is None: p.kill()
+th.join(5)
+
+# ---- the wait in do_action (back from before step 3g): START while a save write runs waits; holding START for 5 s leaves anyway and warns ----
+run, p, f = start({"GCREMOTE_TEST_WRITE_MS": "20000", "GCREMOTE_TEST_HOLD_START": "1"})
+res = {}
+th = stor_async(f, new, res)
+time.sleep(1.5)
+t0 = time.time()
+p.send_signal(15)                                              # START
+try: rc = p.wait(40)
+except subprocess.TimeoutExpired: rc = None
+el = time.time() - t0
+t = open(os.path.join(run, "server.log"), errors="replace").read()
+check("holding START leaves after about 5 s, not after the write", rc == 0 and 4 < el < 15, (rc, el))
+check("... it said it was waiting first", "Waiting for a save write to finish first (hold START for 5 seconds to leave anyway)" in t, t[-400:])
+check("the log warns that a save write was cut", "WARNING: leaving while a save write" in t, t[-400:])
+if rc is None: p.kill()
+th.join(5)
+
 print("test_savechange: %d passed, %d failed" % (passes, len(fails)))
 sys.exit(1 if fails else 0)

@@ -1235,20 +1235,22 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "run")) {
 		int force = argc == 3 && !strcasecmp(argv[2], "force");
 		char msg[200], note[120], typed[PATH_MAX_LEN + 16];
+		exit_force ef;
 		if (argc != 2 && !force) term_err(t, "%s", "usage: run file.dol [force]\n");
 		else {
 			snprintf(typed, sizeof(typed), "run %s", argv[1]);
-			if (exit_gate(s->peer, typed, force, 0, msg, sizeof(msg), note, sizeof(note))) term_err(t, "%s\n", msg);
-			else site_run(s, argv[1]);
+			if (exit_gate(s->peer, typed, force, 0, msg, sizeof(msg), note, sizeof(note), &ef)) term_err(t, "%s\n", msg);
+			else site_run(s, argv[1], &ef);
 		}
 	}
 	else if (!strcmp(cmd, "reboot") || !strcmp(cmd, "stop")) {
 		int force = argc == 2 && !strcasecmp(argv[1], "force");
 		char msg[200], note[120];
+		exit_force ef;
 		if (argc != 1 && !force) term_err(t, "usage: %s [force]\n", cmd);
-		else if (exit_gate(s->peer, cmd, force, 0, msg, sizeof(msg), note, sizeof(note))) term_err(t, "%s\n", msg);
-		else if (!strcmp(cmd, "reboot")) { if (request_action(ACT_REBOOT, NULL, 0, NULL)) term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Resetting the console after the save write that is running" : "Resetting the console", note); }
-		else if (request_action(ACT_EXIT, NULL, 0, NULL)) term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Leaving gcremote after the save write that is running" : "Leaving gcremote", note);
+		else if (exit_gate(s->peer, cmd, force, 0, msg, sizeof(msg), note, sizeof(note), &ef)) term_err(t, "%s\n", msg);
+		else if (!strcmp(cmd, "reboot")) { if (request_action_f(ACT_REBOOT, NULL, 0, NULL, &ef)) term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Resetting the console after the save write that is running" : "Resetting the console", note); }
+		else if (request_action_f(ACT_EXIT, NULL, 0, NULL, &ef)) term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Leaving gcremote after the save write that is running" : "Leaving gcremote", note);
 	}
 	else if (!strcmp(cmd, "uptime")) term_printf(t, "up %u min %u s\n", now_ms() / 60000, now_ms() / 1000 % 60);
 	else if (!strcmp(cmd, "date")) cmd_date(t, argc, argv);
@@ -1268,10 +1270,11 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "restart")) {
 		int force = argc == 2 && !strcasecmp(argv[1], "force");
 		char msg[200], note[120];
+		exit_force ef;
 		if (argc != 1 && !force) term_err(t, "%s", "usage: restart [force]\n");
-		else if (exit_gate(s->peer, "restart", force, 0, msg, sizeof(msg), note, sizeof(note))) term_err(t, "%s\n", msg);
+		else if (exit_gate(s->peer, "restart", force, 0, msg, sizeof(msg), note, sizeof(note), &ef)) term_err(t, "%s\n", msg);
 		else {
-			const char *why = restart_self(s->fi);
+			const char *why = restart_self(s->fi, &ef);
 			if (why) term_err(t, "restart: %s\n", why);
 			else term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Restarting gcremote after the save write that is running" : "Restarting gcremote", note);
 		}
