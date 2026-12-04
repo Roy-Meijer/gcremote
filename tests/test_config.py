@@ -180,6 +180,37 @@ check("the network is really set up: the address is not empty (if_config is call
 check("the services started once", t.count("Ready for FTP clients") == 1 and t.count("Services: FTP") == 1, t[-400:])
 f.quit(); s.stop()
 
+# config.ini is replaced as a whole: .new written and compared, the old one kept as .bak
+s = Server(ini="[security]\npassword = secret77\n[clock]\nsync = on\n")
+gc = os.path.join(s.run, "flippyroot", ".gcremote")
+before = open(os.path.join(gc, "config.ini")).read()
+rc, out = ssh("config clock.sync off", "secret77")
+check("a setting is changed in config.ini", "sync = off" in s.ini() and "password = secret77" in s.ini(), s.ini())
+check("the file before it is kept as config.ini.bak, no .new is left", open(os.path.join(gc, "config.ini.bak")).read() == before and not os.path.exists(os.path.join(gc, "config.ini.new")),
+      os.listdir(gc))
+after = s.ini()
+os.mkdir(os.path.join(gc, "config.ini.new")); open(os.path.join(gc, "config.ini.new", "x"), "w").write("in the way")
+rc, out = ssh("config clock.sync on", "secret77")
+check("a write that cannot even start leaves config.ini as it was", "Could not save" in out and s.ini() == after, (out, s.ini()))
+shutil.rmtree(os.path.join(gc, "config.ini.new"))
+rc, out = ssh("config security.password newpw1", "secret77")
+check("every other config change goes through the same safe write", "password = newpw1" in s.ini() and open(os.path.join(gc, "config.ini.bak")).read() == after, (out, s.ini()))
+s.stop()
+
+# a start that finds config.ini empty (a reset in the middle of an old-style write) takes the .bak: the password is not lost
+s = Server(ini="", files={"config.ini.bak": "[security]\npassword = secret77\n[ftp]\nenabled = on\n"})
+check("empty config.ini: restored from config.ini.bak, the password is still there", "restored from config.ini.bak" in s.text() and "password = secret77" in s.ini(), (s.text()[-400:], s.ini()[:200]))
+rc, out = ssh("pwd", "secret77")
+check("... and it is the password that is asked", rc == 0 and out.strip() == "/", (rc, out))
+try: ftp("a", "wrong"); check("... FTP is not open", False)
+except ftplib.error_perm: check("... FTP is not open", True)
+s.stop()
+
+# config.ini missing but a complete .new (the old file was already renamed away): the .new is the newest
+s = Server(files={"config.ini.new": "[security]\npassword = secret88\n", "config.ini.bak": "[security]\npassword = secret77\n"})
+check("missing config.ini: restored from config.ini.new", "restored from config.ini.new" in s.text() and "password = secret88" in s.ini(), (s.text()[-400:], s.ini()[:200]))
+s.stop()
+
 print("\nconfig: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
 sys.exit(1 if fails else 0)

@@ -21,32 +21,97 @@ static int conf_path(const char *name, char *out, int len)
 	return snprintf(out, len, "/%s/%s/%s", conf_card, conf_dir, name) < len ? 0 : -1;
 }
 
+/* Everything in .gcremote goes through conf_buf and conf_fi, so every user holds st_lock (recursive) while it
+ * does: the background thread (update check, backup copies) and the sessions never mix their reads and writes. */
 static int conf_read(const char *name, u8 *out, int max)
 {
 	char path[PATH_MAX_LEN];
 	vfile vf;
 	if (!conf_card[0] || conf_path(name, path, sizeof(path))) return -1;
-	if (v_open(path, &vf, &conf_fi, 0, 0)) return -1;
-	int n = vf.size < (u64)max ? (int)vf.size : max;
-	int r = n > 0 ? v_read(&vf, conf_buf, n, 0) : 0;
-	v_close(&vf);
-	if (r) return -1;
-	memcpy(out, conf_buf, n);
+	int n = -1;
+	ST_LOCK();
+	if (!x_open(path, &vf, &conf_fi, 0, 0)) {
+		n = vf.size < (u64)max ? (int)vf.size : max;
+		int r = n > 0 ? x_read(&vf, conf_buf, n, 0) : 0;
+		x_close(&vf);
+		if (r) n = -1;
+		else memcpy(out, conf_buf, n);
+	}
+	ST_UNLOCK();
 	return n;
 }
 
-static int conf_write(const char *name, const u8 *data, int n)
+static int conf_write_plain(const char *name, const u8 *data, int n)
 {
 	char path[PATH_MAX_LEN], dir[PATH_MAX_LEN];
 	vfile vf;
 	if (!conf_card[0] || conf_path(name, path, sizeof(path)) || n > (int)sizeof(conf_buf)) return -1;
 	snprintf(dir, sizeof(dir), "/%s/%s", conf_card, conf_dir);
-	if (!v_isdir(dir) && v_mkdir(dir)) return -1;
-	if (v_open(path, &vf, &conf_fi, 1, 0)) return -1;
-	memcpy(conf_buf, data, n);
-	int r = n ? v_write(&vf, conf_buf, n, 0) : 0;
-	if (v_close(&vf)) r = -1;
+	int r = -1;
+	ST_LOCK();
+	if ((x_isdir(dir) || !x_mkdir(dir)) && !x_open(path, &vf, &conf_fi, 1, 0)) {
+		memcpy(conf_buf, data, n);
+		r = n ? x_write(&vf, conf_buf, n, 0) : 0;
+		if (x_close(&vf)) r = -1;
+	}
+	ST_UNLOCK();
 	return r ? -1 : 0;
+}
+
+/* renames a file inside .gcremote (the target must not exist) */
+static int conf_rename(const char *from, const char *to)
+{
+	char p1[PATH_MAX_LEN], p2[PATH_MAX_LEN], r1[PATH_MAX_LEN], r2[PATH_MAX_LEN];
+	if (conf_path(from, p1, sizeof(p1)) || conf_path(to, p2, sizeof(p2))) return -1;
+	ST_LOCK();
+	int dev = split_path(p1, r1), r;
+	split_path(p2, r2);
+	if (dev < 0) r = -1;
+	else if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
+	else {
+		char f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
+		fat_path(dev, r1, f1, sizeof(f1));
+		fat_path(dev, r2, f2, sizeof(f2));
+		r = rename(f1, f2) == 0 ? 0 : 100 + errno;
+	}
+	ST_UNLOCK();
+	return r ? -1 : 0;
+}
+
+static void conf_remove(const char *name);
+
+/* config.ini is never overwritten in place (a full card or a reset half way would leave it empty, and the next start
+ * would take the defaults: no password): the new text goes to config.ini.new and is read back and compared, the old
+ * file becomes config.ini.bak, then the new one takes its name. A start that finds config.ini missing or empty
+ * uses config.ini.new / config.ini.bak (conf_recover). 0 when config.ini holds exactly data. */
+static int conf_write_ini(const u8 *data, int n)
+{
+	char path[PATH_MAX_LEN];
+	if (n <= 0 || n >= CONF_MAX || !conf_card[0] || conf_path("config.ini", path, sizeof(path))) return -1;
+	u8 *chk = malloc(n + 1);
+	if (!chk) return -1;
+	int r = -1;
+	ST_LOCK();
+	conf_remove("config.ini.new");
+	if (!conf_write_plain("config.ini.new", data, n) && conf_read("config.ini.new", chk, n + 1) == n && !memcmp(chk, data, n)) {
+		s64 old = v_filesize(path);
+		int ok = 1;
+		if (old >= 0) {
+			if (old > 0) { conf_remove("config.ini.bak"); ok = !conf_rename("config.ini", "config.ini.bak"); }
+			else conf_remove("config.ini");                        /* an empty one is not worth keeping */
+		}
+		if (ok && !conf_rename("config.ini.new", "config.ini") && x_filesize(path) == (s64)n) r = 0;
+		else if (!x_exists(path)) conf_rename("config.ini.bak", "config.ini");   /* the old one back (a failed rename of it leaves no .bak: nothing happens) */
+	}
+	if (r) conf_remove("config.ini.new");
+	ST_UNLOCK();
+	free(chk);
+	return r;
+}
+
+static int conf_write(const char *name, const u8 *data, int n)
+{
+	return strcmp(name, "config.ini") ? conf_write_plain(name, data, n) : conf_write_ini(data, n);
 }
 
 static void conf_remove(const char *name)
@@ -293,6 +358,28 @@ example:
 	free(out);
 }
 
+/* At start: config.ini missing or empty (a reset or a full card in the middle of a write) while config.ini.new or
+ * config.ini.bak holds text: that is used, and config.ini made again from it. .new comes first when the file is
+ * missing (it was complete: it is only renamed after a read-back), .bak first when the file is there but empty. */
+static void conf_recover(void)
+{
+	char path[PATH_MAX_LEN];
+	if (conf_path("config.ini", path, sizeof(path))) return;
+	s64 sz = v_filesize(path);
+	if (sz > 0) return;
+	char *buf = malloc(CONF_MAX);
+	if (!buf) return;
+	const char *order[2] = { sz < 0 ? "config.ini.new" : "config.ini.bak", sz < 0 ? "config.ini.bak" : "config.ini.new" };
+	for (int i = 0; i < 2; i++) {
+		int n = conf_read(order[i], (u8 *)buf, CONF_MAX - 1);
+		if (n <= 0) continue;
+		if (conf_write_ini((const u8 *)buf, n)) say("Settings: config.ini is %s and %s could not be put back\n", sz < 0 ? "missing" : "empty", order[i]);
+		else say("Settings: config.ini was %s, restored from %s\n", sz < 0 ? "missing" : "empty", order[i]);
+		break;
+	}
+	free(buf);
+}
+
 static int conf_text(char *buf, int max)
 {
 	int n = conf_read("config.ini", (u8 *)buf, max - 1);
@@ -381,6 +468,7 @@ static void conf_init(void)
 	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].folder);
 	conf_migrate();
 	conf_adopt();
+	conf_recover();
 	char *text = malloc(CONF_MAX);
 	if (!text) return;
 	if (conf_text(text, CONF_MAX) < 0) {
