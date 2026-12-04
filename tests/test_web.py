@@ -64,6 +64,10 @@ class H(http.server.BaseHTTPRequestHandler):
             if digest.get("omit"): del asset["digest"]
             zipa = {"name": "gcremote.zip", "uploader": up, "digest": "sha256:" + "1" * 64, "browser_download_url": "x"}
             self.send(200, json.dumps({"tag_name": digest.get("tag", "v9.9.9"), "author": up, "assets": [zipa, asset]}, indent=2).encode())
+        elif p == "/api/404": self.send(404, b'{"message":"Not Found"}')
+        elif p == "/api/403": self.send(403, b'{"message":"rate limit exceeded"}')
+        elif p == "/api/500": self.send(500, b"oops")
+        elif p == "/api/empty": self.send(200, b'{"message":"no release here"}')
         elif p == "/dl/gcremote.dol": self.send(200, newdol)
         elif p == "/test.zip": self.send(200, mkzip("", b"plain zip\n"))
         elif p == "/evil.zip": self.send(200, mkzip("", b"ok\n", [("../evil.txt", b"x"), ("sub/../../evil2.txt", b"x")]))
@@ -361,7 +365,19 @@ sa.stop()
 
 so = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
 time.sleep(4)
-check("no internet: it says so once and keeps running", "could not check (no internet?)" in open(os.path.join(so.run, "server.log"), errors="replace").read() and so.p.poll() is None)
+check("no internet: it says so once and keeps running", "Update: could not check (no connection)" in open(os.path.join(so.run, "server.log"), errors="replace").read() and so.p.poll() is None)
+so.stop()
+
+# what the log says when GitHub does answer: 404 and "no release in the JSON" are 'no release found' (a plain line, nothing else), other HTTP errors name the code
+for path, want, unwanted in (("/api/404", "Update: no release found", ("could not check", "no connection")), ("/api/empty", "Update: no release found", ("could not check",)),
+                             ("/api/403", "Update: could not check (HTTP 403)", ("no connection", "no release found")), ("/api/500", "Update: could not check (HTTP 500)", ("no connection", "no release found"))):
+    so = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:%d%s" % (HTTPS, path)), ini="[update]\nmode = prompt\n")
+    time.sleep(4)
+    lg = open(os.path.join(so.run, "server.log"), errors="replace").read()
+    check("GitHub answered %s: the log says '%s'" % (path, want), want in lg and so.p.poll() is None and not any(u in lg for u in unwanted), lg[-300:])
+    so.stop()
+so = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
+time.sleep(4)
 ftp = ftplib.FTP(); ftp.connect("127.0.0.1", PORT, timeout=20); ftp.login("a", "b"); ftp.quit()
 check("no internet: FTP still answers and the shell does not ask", "[y/N]" not in shell(None, wait=4))
 so.stop()

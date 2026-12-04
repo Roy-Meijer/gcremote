@@ -73,6 +73,31 @@
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 0 check 2 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 1 check -1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log B:back Y:settings|
@@ -148,6 +173,31 @@
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 1 check 2 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}prompt, no release foun|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 2 check -1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log B:back Y:settings|
@@ -214,6 +264,31 @@
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}auto, latest v0.1|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 2 check 2 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, no release found|
 |
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|

@@ -119,7 +119,7 @@ static char ssh_fingerprint[64] = "(no key yet)";
 static int ssh_ready;                     /* 0 not (yet) started, 1 running, -1 failed */
 static char update_offer[48];             /* tag of a newer release waiting for an answer (prompt mode), "" = none */
 static char update_latest[48];            /* the newest release the last check saw (the status page), "" = none yet */
-static int update_checked;                /* 0 not checked yet, 1 the last check worked, -1 it failed */
+static int update_checked;                /* 0 not checked yet, 1 the last check worked, -1 it failed, 2 GitHub answered but has no release */
 static atomic_int update_go;              /* the TV said yes to the offer */
 #ifndef GCREMOTE_HOST
 static int update_tv_later;               /* B on the home page hid the update notice until the next start */

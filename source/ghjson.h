@@ -1,6 +1,7 @@
 /* ghjson.h - GitHub's release JSON and version numbers, without any console code (tests/test_ghjson.c) */
 #ifndef GHJSON_H
 #define GHJSON_H
+#include <stdio.h>
 #include <ctype.h>
 #include <string.h>
 #include <stdlib.h>
@@ -120,6 +121,24 @@ static void gh_release_parse(const char *j, const char *end, release_info *ri)
 			if (p < end && *p == ',') p = json_skip_ws(p + 1, end);
 		}
 	}
+}
+
+/* The log line (after "Update: ") for a look at GitHub that failed or found nothing, NULL when it found a release. err: http_get gave an error; status: the HTTP status of the last
+ * answer (0 when none came: no network, a timeout, a TLS error; also when the body broke off after a 200); has_tag: the JSON had a tag_name. No connection is not the same as
+ * "GitHub says there is no release": a 404 or an answer without a tag is a plain "no release found" (GH_CHECK_NOREL), every other HTTP status is named. */
+enum { GH_CHECK_OK, GH_CHECK_NOCONN, GH_CHECK_NOREL, GH_CHECK_HTTP };
+static int gh_check_kind(int err, int status, int has_tag)
+{
+	if (err) return status == 0 || status == 200 ? GH_CHECK_NOCONN : status == 404 ? GH_CHECK_NOREL : GH_CHECK_HTTP;
+	return has_tag ? GH_CHECK_OK : GH_CHECK_NOREL;
+}
+static const char *gh_check_text(char *buf, size_t n, int kind, int status)
+{
+	if (kind == GH_CHECK_OK) return NULL;
+	if (kind == GH_CHECK_NOREL) snprintf(buf, n, "no release found");
+	else if (kind == GH_CHECK_HTTP) snprintf(buf, n, "could not check (HTTP %d)", status);
+	else snprintf(buf, n, "could not check (no connection)");
+	return buf;
 }
 
 #endif
