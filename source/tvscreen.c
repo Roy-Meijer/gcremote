@@ -137,6 +137,28 @@ int tv_update_key(int *ask, int *hidden, int offer, int where, int key)
 	return TV_UPD_PASS;
 }
 
+int tv_blink_phase(unsigned now) { return (int)((now / 500) & 1); }
+
+int tv_redraw_due(int dirty, unsigned now, int *last_phase)
+{
+	int ph = tv_blink_phase(now);
+	if (!dirty && ph == *last_phase) return 0;
+	*last_phase = ph;
+	return 1;
+}
+
+int tv_screen_kind(int menu_open, int leave_open, int cols, int rows)
+{
+	if (menu_open) return TV_SCR_MENU;
+	if (leave_open && !(cols >= 64 && rows >= 24)) return TV_SCR_LEAVE_PAGE;
+	return TV_SCR_PAGE;
+}
+
+int tv_status_visible(int page, int menu_open, int leave_open, int cols, int rows)
+{
+	return page == TV_PAGE_STATUS && tv_screen_kind(menu_open, leave_open, cols, rows) == TV_SCR_PAGE;
+}
+
 int tv_key_owner(int leave_open, int menu_open, int y_down)
 {
 	if (leave_open) return TV_OWN_LEAVE;
@@ -1097,8 +1119,9 @@ void tv_layout(const tv_state *st, tv_screen *o)
 	int rows = st->rows > TV_MAX_ROWS ? TV_MAX_ROWS : st->rows, w = st->cols > MAXCOLS ? MAXCOLS : st->cols;
 	o->n = 0; o->log_rows = 0; o->back = 0; o->status_rows = o->status_total = o->menu_rows = o->menu_total = o->menu_sel0 = 0;
 	if (rows < 1 || w < 1) return;
-	if (st->menu_open) settings_page(st, o, rows, w);
-	else if (st->leave_open && !(w >= 64 && rows >= 24)) leave_page(st, o, rows, w);
+	int kind = tv_screen_kind(st->menu_open, st->leave_open, w, rows);
+	if (kind == TV_SCR_MENU) settings_page(st, o, rows, w);
+	else if (kind == TV_SCR_LEAVE_PAGE) leave_page(st, o, rows, w);
 	else {
 		if (st->page == TV_PAGE_LOG) log_page(st, o, rows, w);
 		else if (st->page == TV_PAGE_STATUS) status_page(st, o, rows, w);

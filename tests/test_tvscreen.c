@@ -324,6 +324,34 @@ static void test_pure(void)
 		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1100, 0, 0) == TV_LK_NONE && c.open, "nothing running any more, no A: stays open");
 		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 1200, 0, 0) == TV_LK_EXIT && !c.open, "... and START leaves");
 	}
+	/* the blink: a redraw exactly when the phase changes (review finding 7), at 60 Hz */
+	{
+		int phase = -1, redraws = 0, bad = 0;
+		unsigned last_change = 0, first = 0, t;
+		double frame = 1000.0 / 59.94;
+		for (int i = 0; i < 60 * 20; i++) {
+			t = (unsigned)(1234.0 + i * frame);
+			if (tv_redraw_due(0, t, &phase)) {
+				if (redraws > 1 && (t - last_change < 500 - 17 || t - last_change > 500 + 17)) bad++;       /* each redraw is seen up to one frame (16.7 ms) late */
+				if (redraws == 1) first = t;
+				last_change = t; redraws++;
+			}
+		}
+		CHECK(redraws >= 39 && redraws <= 41 && bad == 0 && (last_change - first) / (unsigned)(redraws - 2) >= 499 && (last_change - first) / (unsigned)(redraws - 2) <= 501, "blink redraws %d, off-period %d, mean %u", redraws, bad, (last_change - first) / (unsigned)(redraws - 2));
+		phase = -1;
+		CHECK(tv_redraw_due(0, 1000, &phase) == 1 && tv_redraw_due(0, 1001, &phase) == 0 && tv_redraw_due(1, 1002, &phase) == 1 && tv_redraw_due(0, 1003, &phase) == 0 && tv_redraw_due(0, 1500, &phase) == 1, "dirty redraws at once, then by phase");
+		CHECK(tv_blink_phase(0) == 0 && tv_blink_phase(499) == 0 && tv_blink_phase(500) == 1 && tv_blink_phase(999) == 1 && tv_blink_phase(1000) == 0, "phase is half a second");
+	}
+	/* the status page counts as seen only when it is really on the screen (finding 8): the same rule tv_layout draws by */
+	for (int cols = 32; cols <= 64; cols += 32) for (int rows = 14; rows <= 32; rows += 6) for (int menu = 0; menu < 2; menu++) for (int lv = 0; lv < 2; lv++) for (int page = 0; page < 3; page++) {
+		tv_state sv = base(cols, rows);
+		sv.page = page; sv.menu_open = menu; sv.leave_open = lv; sv.menu_n = 2; sv.menu[0].label = sv.menu[0].short_label = "a"; sv.menu[1].label = sv.menu[1].short_label = "b";
+		sv.xfers_active = 1;
+		int drawn = lay(&sv)->status_total > 0;
+		CHECK(tv_status_visible(page, menu, lv, cols, rows) == drawn, "status visible %d x %d menu %d leave %d page %d: rule %d, layout %d", cols, rows, menu, lv, page, tv_status_visible(page, menu, lv, cols, rows), drawn);
+	}
+	CHECK(tv_status_visible(TV_PAGE_STATUS, 0, 0, 32, 16) && !tv_status_visible(TV_PAGE_STATUS, 1, 0, 32, 16) && !tv_status_visible(TV_PAGE_STATUS, 0, 1, 32, 16) &&
+	      tv_status_visible(TV_PAGE_STATUS, 0, 1, 64, 32) && !tv_status_visible(TV_PAGE_MAIN, 0, 0, 64, 32) && !tv_status_visible(TV_PAGE_LOG, 0, 0, 64, 32), "status visible table");
 	/* the transfers that count (review finding 5): moved data in the last 30 seconds, free slots (0) never */
 	{
 		unsigned last[6] = { 0, 0, 0, 0, 0, 0 };

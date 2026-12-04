@@ -2411,9 +2411,9 @@ static void draw_screen(void)
 	st->save_note = tv_save_note; st->saves_writing = saves_writing; st->xfers_active = xfers_active();
 	st->hold_ms = lk.since ? (int)(now_ms() - lk.since) : 0; st->leave_open = lk.open ? (lk.wait ? 2 : 1) : 0; st->leave_cancelled = lk.cancel_until > now_ms();
 	st->err_count = atomic_load(&log_err_count); st->warn_count = atomic_load(&log_warn_count);
-	if (tv_page == TV_PAGE_STATUS) { err_seen = st->err_count; warn_seen = st->warn_count; }          /* looking at the status page: nothing is unseen */
+	if (tv_status_visible(tv_page, menu_open, lk.open, tv_g.cols, tv_g.rows)) { err_seen = st->err_count; warn_seen = st->warn_count; }   /* really looking at the status page (not covered by the settings or the full page Leave overlay): nothing is unseen */
 	st->err_new = st->err_count > err_seen; st->warn_new = st->warn_count > warn_seen;
-	st->blink = (now_ms() / 500) & 1;                                  /* the box behind X:status: half a second on, half a second off */
+	st->blink = tv_blink_phase(now_ms());                                  /* the box behind X:status: half a second on, half a second off */
 	st->top = status_top;
 	st->uptime_s = (unsigned)(diff_msec(boot_time, gettime()) / 1000);
 	st->update_mode = cfg.update_mode; st->update_check = update_checked; st->update_latest = update_latest;
@@ -2466,15 +2466,11 @@ static void draw_screen(void)
 #endif
 }
 
-/* Redraw a few times a second, or straight away when the log changed. */
+/* Redraw straight away when the log changed, and every time the blink phase changes (twice a second, exactly: a 500 ms timer would be a little longer than the phase). */
 static void maybe_draw(void)
 {
-	static u32 last;
-	u32 now = diff_msec(boot_time, gettime());
-	if (log_dirty || now - last > 500) {
-		draw_screen();
-		last = now;
-	}
+	static int phase = -1;
+	if (tv_redraw_due(log_dirty, now_ms(), &phase)) draw_screen();
 }
 
 /* ======================================================================
@@ -2786,7 +2782,6 @@ int main(int argc, char **argv)
 				if (status_top < 0) status_top = 0;
 				draw_screen();
 			}
-			atomic_store(&status_seen_ms, now_ms() ? now_ms() : 1);                              /* the background thread reads free space while this is fresh */
 		}
 		if (owner == TV_OWN_PAGE && tv_page == TV_PAGE_LOG) {                           /* scroll back through the log: only on the log page */
 			u32 held = PAD_ButtonsHeld(0);
@@ -2794,6 +2789,7 @@ int main(int argc, char **argv)
 			                !!(held & PAD_BUTTON_RIGHT), PAD_SubStickY(0) };
 			if (tv_scroll_keys(&tv_sc, &in, now_ms(), tv_cur.log_rows > 1 ? tv_cur.log_rows - 1 : 1)) draw_screen();
 		}
+		if (tv_status_visible(tv_page, menu_open, lk.open, tv_g.cols, tv_g.rows)) atomic_store(&status_seen_ms, now_ms() ? now_ms() : 1);   /* the background thread reads free space while this is fresh */
 #endif
 #ifndef GCREMOTE_HOST
 		if (lk.open) {                                                        /* the overlay: redraw ten times a second while START is held, when a count changes, and while "Cancelled" is shown */
