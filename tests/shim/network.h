@@ -70,6 +70,8 @@ static inline s32 net_select(s32 n, fd_set *r, fd_set *w, fd_set *e, struct time
 static inline char *inet_ntoa_r(struct in_addr a, char *buf, int len) { return (char *)inet_ntop(AF_INET, &a, buf, len); }
 static inline s32 if_config(char *ip, char *nm, char *gw, bool dhcp)
 {
+	static int tries;                       /* GCREMOTE_TEST_NET_FAIL=N: the first N tries fail, like a missing adapter */
+	if (getenv("GCREMOTE_TEST_NET_FAIL") && tries++ < atoi(getenv("GCREMOTE_TEST_NET_FAIL"))) return -1;
 	(void)dhcp;
 	strcpy(ip, "127.0.0.1"); strcpy(nm, "255.0.0.0"); strcpy(gw, "127.0.0.1");
 	return 0;
