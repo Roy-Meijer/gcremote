@@ -1,0 +1,122 @@
+# log 200 back 0 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Log a1b2c3d 187-200/200   B:back|
+ {Q:f}2{D} {V}entry 187|
+ {D}>{V} FTP: entry 188|
+ {Q:f}2{D} {V}entry 189|
+ {D}>{V} FTP: entry 190|
+ {Q:f}2{D} {V}entry 191|
+ {D}>{V} FTP: entry 192|
+ {Q:f}2{D} {V}entry 193|
+ {D}>{V} FTP: entry 194|
+ {Q:f}2{D} {V}entry 195|
+ {D}>{V} FTP: entry 196|
+ {Q:f}2{D} {V}entry 197|
+ {D}>{V} FTP: entry 198|
+ {Q:f}2{D} {V}entry 199|
+ {D}>{V} FTP: entry 200|
+# rows=16 log_rows=14 back=0 status=0/0 menu=0/0
+# log 200 back 50 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Log a1b2c3d 137-150/200   B:back|
+ {Q:f}2{D} {V}entry 137|
+ {D}>{V} FTP: entry 138|
+ {Q:f}2{D} {V}entry 139|
+ {D}>{V} FTP: entry 140|
+ {Q:f}2{D} {V}entry 141|
+ {D}>{V} FTP: entry 142|
+ {Q:f}2{D} {V}entry 143|
+ {D}>{V} FTP: entry 144|
+ {Q:f}2{D} {V}entry 145|
+ {D}>{V} FTP: entry 146|
+ {Q:f}2{D} {V}entry 147|
+ {D}>{V} FTP: entry 148|
+ {Q:f}2{D} {V}entry 149|
+ {D}>{V} FTP: entry 150|
+# rows=16 log_rows=14 back=50 status=0/0 menu=0/0
+# log 200 back 9999 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Log a1b2c3d 1-14/200      B:back|
+ {Q:f}2{D} {V}entry 1|
+ {D}>{V} FTP: entry 2|
+ {Q:f}2{D} {V}entry 3|
+ {D}>{V} FTP: entry 4|
+ {Q:f}2{D} {V}entry 5|
+ {D}>{V} FTP: entry 6|
+ {Q:f}2{D} {V}entry 7|
+ {D}>{V} FTP: entry 8|
+ {Q:f}2{D} {V}entry 9|
+ {D}>{V} FTP: entry 10|
+ {Q:f}2{D} {V}entry 11|
+ {D}>{V} FTP: entry 12|
+ {Q:f}2{D} {V}entry 13|
+ {D}>{V} FTP: entry 14|
+# rows=16 log_rows=14 back=186 status=0/0 menu=0/0
+# log 1500 back 0 (4 digit counts) 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Log 1487-1500/1500        B:back|
+ {Q:f}1{D} {V}entry number 1487|
+ {Q:f}1{D} {V}entry number 1488|
+ {Q:f}1{D} {V}entry number 1489|
+ {Q:f}1{D} {V}entry number 1490|
+ {Q:f}1{D} {V}entry number 1491|
+ {Q:f}1{D} {V}entry number 1492|
+ {Q:f}1{D} {V}entry number 1493|
+ {Q:f}1{D} {V}entry number 1494|
+ {Q:f}1{D} {V}entry number 1495|
+ {Q:f}1{D} {V}entry number 1496|
+ {Q:f}1{D} {V}entry number 1497|
+ {Q:f}1{D} {V}entry number 1498|
+ {Q:f}1{D} {V}entry number 1499|
+ {Q:f}1{D} {V}entry number 1500|
+# rows=16 log_rows=14 back=0 status=0/0 menu=0/0
+# log 64x32 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Log a1b2c3d  lines 171-200 of 200   D-pad:lines L/R:pages B:back|
+ {Q:f}2{D} {V}entry 171|
+ {D}>{V} FTP: entry 172|
+ {Q:f}2{D} {V}entry 173|
+ {D}>{V} FTP: entry 174|
+ {Q:f}2{D} {V}entry 175|
+ {D}>{V} FTP: entry 176|
+ {Q:f}2{D} {V}entry 177|
+ {D}>{V} FTP: entry 178|
+ {Q:f}2{D} {V}entry 179|
+ {D}>{V} FTP: entry 180|
+ {Q:f}2{D} {V}entry 181|
+ {D}>{V} FTP: entry 182|
+ {Q:f}2{D} {V}entry 183|
+ {D}>{V} FTP: entry 184|
+ {Q:f}2{D} {V}entry 185|
+ {D}>{V} FTP: entry 186|
+ {Q:f}2{D} {V}entry 187|
+ {D}>{V} FTP: entry 188|
+ {Q:f}2{D} {V}entry 189|
+ {D}>{V} FTP: entry 190|
+ {Q:f}2{D} {V}entry 191|
+ {D}>{V} FTP: entry 192|
+ {Q:f}2{D} {V}entry 193|
+ {D}>{V} FTP: entry 194|
+ {Q:f}2{D} {V}entry 195|
+ {D}>{V} FTP: entry 196|
+ {Q:f}2{D} {V}entry 197|
+ {D}>{V} FTP: entry 198|
+ {Q:f}2{D} {V}entry 199|
+ {D}>{V} FTP: entry 200|
+# rows=32 log_rows=30 back=0 status=0/0 menu=0/0
+# log empty 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Log empty                 B:back|
+# rows=2 log_rows=14 back=0 status=0/0 menu=0/0
+# log with the settings page open 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Settings A:change B:back        |
+|
+{T}>{D} {L}FTP                      {D}off|
+  {V}Save and restart|
+|
+{L} Version   {V}v0.1+{D} (a1b2c3d)|
+{L} SSH key|
+ {D}SHA256:abcdef0123456789abcdef01|
+ {D}23456789abcdef01234|
+# rows=10 log_rows=0 back=0 status=0/0 menu=14/8

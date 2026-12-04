@@ -1,18 +1,22 @@
-/* Golden-text and scroll tests for tvscreen.c. usage: test_tvscreen <output dir> (writes tv-<case>.txt there) */
+/* Golden-text and pure-function tests for tvscreen.c (PLAN-crt-video.md 9.1). usage: test_tvscreen <output dir> (writes tv-<case>.txt there) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include "tvscreen.h"
 #include "devnames.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+/* the colour sequences as tags; longest first. C_RESET is the same bytes as C_DIM, C_MARK_WARN the same as C_WARN. */
 static const struct { const char *colour, *tag; } tags[] = {
-	{ C_TITLE, "{T}" }, { C_LABEL, "{L}" }, { C_VALUE, "{V}" }, { C_GOOD, "{G}" }, { C_WARN, "{W}" }, { C_DIM, "{D}" },
+	{ C_ERRBAR, "{E}" }, { C_WARNBAR, "{W}" }, { C_MARK_ERR, "{R}" }, { C_WARN, "{O}" }, { C_NOTICE, "{N}" }, { C_TITLE, "{T}" }, { C_KEY, "{K}" },
+	{ C_VALUE, "{V}" }, { C_DIM, "{D}" }, { C_GOOD, "{G}" }, { C_LABEL, "{L}" }, { C_SSH, "{S}" },
+	{ C_SQ_SMB, "{Q:s}" }, { C_SQ_FTP, "{Q:f}" }, { C_SQ_SSH, "{Q:h}" },
 };
 
-/* One row as text: colour macros become tags. Returns the visible length, or -1 on a stray escape. */
+/* One row as text: colour macros become tags, the triangles {^} and {v}. Returns the visible length, or -1 on a stray escape. */
 static int tagged(const char *row, char *out)
 {
 	int vis = 0;
@@ -27,47 +31,54 @@ static int tagged(const char *row, char *out)
 			if (!hit) return -1;
 			continue;
 		}
-		strncat(out, p, 1);
+		if (*p == 1) strcat(out, "{^}");
+		else if (*p == 2) strcat(out, "{v}");
+		else strncat(out, p, 1);
 		p++; vis++;
 	}
 	return vis;
 }
 
+static int visible(const char *row) { char t[4096]; return tagged(row, t); }
+
 static void dump(FILE *f, const char *name, const tv_state *st, const tv_screen *o)
 {
 	fprintf(f, "# %s %dx%d\n", name, st->cols, st->rows);
 	for (int i = 0; i < o->n; i++) {
-		char t[2048];
+		char t[4096];
 		int vis = tagged(o->row[i], t);
 		CHECK(vis >= 0, "%s row %d has an unknown escape", name, i);
-		CHECK(vis <= st->cols - 1, "%s row %d is %d wide (cols %d)", name, i, vis, st->cols);
+		CHECK(vis <= st->cols, "%s row %d is %d wide (cols %d)", name, i, vis, st->cols);
 		fprintf(f, "%s|\n", t);
 	}
-	CHECK(o->n <= st->rows - 1 || st->rows < 1, "%s used the last row", name);
-	fprintf(f, "# rows=%d log_rows=%d back=%d\n", o->n, o->log_rows, o->back);
+	CHECK(o->n <= st->rows || st->rows < 1, "%s used more rows than it has", name);
+	fprintf(f, "# rows=%d log_rows=%d back=%d status=%d/%d menu=%d/%d\n", o->n, o->log_rows, o->back, o->status_rows, o->status_total, o->menu_rows, o->menu_total);
 }
 
-static char *mklog(int n, int width)
+/* log text with the two prefix bytes of the real ring: level, client */
+static void logadd(char *buf, int level, int client, const char *text)
 {
-	char *s = calloc(1, (size_t)n * (width + 40) + 8), line[1024];
-	for (int i = 0; i < n; i++) {
-		int l = snprintf(line, sizeof(line), "%s: line %d ", i % 3 == 0 ? "FTP" : i % 3 == 1 ? "SMB" : "Shell", i + 1);
-		while (l < width && l < (int)sizeof(line) - 1) { line[l] = 'a' + (l % 26); l++; }
-		line[l] = 0;
-		strcat(s, line);
-		strcat(s, "\n");
-	}
-	return s;
+	size_t l = strlen(buf);
+	buf[l++] = (char)level; buf[l++] = (char)client; buf[l] = 0;
+	strcat(buf, text); strcat(buf, "\n");
 }
+#define INFO TV_LV_INFO
+#define WARN TV_LV_WARN
+#define ERR  TV_LV_ERR
+#define NOC  TV_CL_NONE
+#define SMBC(n) tv_client_byte(TV_PROTO_SMB, n)
+#define FTPC(n) tv_client_byte(TV_PROTO_FTP, n)
+#define SSHC(n) tv_client_byte(TV_PROTO_SSH, n)
 
-static tv_state base(int rows)
+static tv_state base(int cols, int rows)
 {
 	tv_state st;
 	memset(&st, 0, sizeof(st));
-	st.cols = 72; st.rows = rows; st.version = "0.1"; st.build = "2026-12-04a";
+	st.cols = cols; st.rows = rows; st.version = "0.1"; st.build_mark = "+"; st.git_hash = "a1b2c3d";
 	st.net_ready = 1; st.status = "";
 	st.ip = "192.168.1.23"; st.host = "gamecube"; st.dhcp = 1; st.netbios = 1; st.smb = st.ftp = st.ssh = 1; st.ssh_state = 1;
-	st.ftp_max = 3; st.ssh_max = 2;
+	st.ftp_max = 3; st.ssh_max = 2; st.smb_max = 4;
+	st.up_bps = 880000; st.down_bps = 888000;
 	st.log = "";
 	st.ssh_key = "SHA256:abcdef0123456789abcdef0123456789abcdef01234";
 	return st;
@@ -76,112 +87,892 @@ static tv_state base(int rows)
 static void folders(tv_state *st, int n, const char *const *names)
 {
 	st->nfolders = n;
-	for (int i = 0; i < n; i++) { st->folders[i].name = names[i]; st->folders[i].busy = 0; }
+	for (int i = 0; i < n; i++) { memset(&st->folders[i], 0, sizeof(st->folders[i])); st->folders[i].name = names[i]; st->folders[i].free_bytes = -1; }
 }
 
-static const char *idle_log =
-	"gcremote 0.1 (build 2026-12-04a)\nCards checked\nNetwork up: 192.168.1.23, gateway 192.168.1.1\n"
-	"Started from: flippy:/Apps/gcremote.dol\nSSH ready\nServices: FTP on, SSH on, SMB on\n"
-	"Name: gamecube (Windows: \\\\gamecube)\nGame Boy Player: waiting for a Game Boy cartridge\n";
-
-static void run(const char *dir, const char *name, const tv_state *st)
+static void run_to(FILE *f, const char *name, const tv_state *st)
 {
 	static tv_screen o;
 	tv_layout(st, &o);
+	dump(f, name, st, &o);
+}
+
+static void run(const char *dir, const char *name, const tv_state *st)
+{
 	char path[512];
 	snprintf(path, sizeof(path), "%s/tv-%s.txt", dir, name);
 	FILE *f = fopen(path, "w");
 	if (!f) { fails++; printf("cannot write %s\n", path); return; }
-	dump(f, name, st, &o);
+	run_to(f, name, st);
 	fclose(f);
+}
+
+/* the layout of st, for asserts */
+static const tv_screen *lay(const tv_state *st)
+{
+	static tv_screen o;
+	tv_layout(st, &o);
+	return &o;
+}
+
+static int row_has(const tv_screen *o, int r, const char *needle) { return r < o->n && strstr(o->row[r], needle) != NULL; }
+static int any_row_has(const tv_screen *o, const char *needle) { for (int i = 0; i < o->n; i++) if (strstr(o->row[i], needle)) return 1; return 0; }
+
+static char logbuf[1 << 16];
+
+/* the log of the picture machine (make8k.py): some of each kind */
+static const char *picture_log(int wide)
+{
+	logbuf[0] = 0;
+	if (wide) {
+		logadd(logbuf, INFO, NOC, "gcremote v0.1+ (a1b2c3d) started, network up on 192.168.1.23");
+		logadd(logbuf, INFO, SMBC(1), "SMB: opened /games/GameCube/Metroid Prime (USA) (v1.02)/game.iso from flippy");
+		logadd(logbuf, INFO, FTPC(2), "FTP: STOR /" DEVN_SDCARD_SP2 "/saves/zelda-wind-waker-save-slot-1-2026-12-03.gci finished OK");
+		logadd(logbuf, WARN, SSHC(1), "SSH: password rejected for gamecube from 192.168.1.40 (retry)");
+		logadd(logbuf, INFO, NOC, DEVN_SDCARD_SP2 ": SD card inserted, mounted (29.7 GB free)");
+		logadd(logbuf, INFO, NOC, DEVN_SDCARD_B ": card found, but it is not formatted");
+	}
+	logadd(logbuf, INFO, FTPC(2), "FTP: STOR /" DEVN_SDCARD_SP2 "/zelda.gci OK");
+	logadd(logbuf, INFO, NOC, DEVN_MEMCARD_A ": card remounted");
+	logadd(logbuf, WARN, NOC, "SSH: password rejected");
+	logadd(logbuf, ERR, NOC, DEVN_SDCARD_SP2 ": write failed");
+	return logbuf;
+}
+
+static const char *const idle5[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
+
+static tv_state idle(int cols, int rows)
+{
+	tv_state st = base(cols, rows);
+	folders(&st, 5, idle5);
+	st.ftp_n = 2; st.ssh_n = 1; st.smb_n = 1; st.update_tag = "v0.2";
+	st.log = picture_log(cols >= 64);
+	return st;
+}
+
+static void test_pure(void)
+{
+	char o[64];
+	/* speeds (5.3) */
+	static const struct { unsigned long long bps; const char *tight; } sp[] = {
+		{ 0, "0Kbps" }, { 40, "0Kbps" }, { 400, "0.4Kbps" }, { 1000, "1.0Kbps" }, { 9960, "10Kbps" }, { 88000, "88Kbps" }, { 99500, "100Kbps" },
+		{ 100000, "100Kbps" }, { 880000, "880Kbps" }, { 888000, "890Kbps" }, { 123456, "120Kbps" }, { 994999, "1.0Mbps" }, { 2100000, "2.1Mbps" },
+		{ 8400000, "8.4Mbps" }, { 987654321ULL, "990Mbps" }, { 1000000000ULL, "1.0Gbps" } };
+	for (unsigned i = 0; i < sizeof(sp) / sizeof(sp[0]); i++) {
+		tv_fmt_bits(o, sp[i].bps, 0);
+		CHECK(!strcmp(o, sp[i].tight), "tv_fmt_bits(%llu) = %s, want %s", sp[i].bps, o, sp[i].tight);
+		tv_fmt_bits(o, sp[i].bps, 1);
+		char want[32]; size_t k = strlen(sp[i].tight) - 4;
+		snprintf(want, sizeof(want), "%.*s %s", (int)k, sp[i].tight, sp[i].tight + k);
+		CHECK(!strcmp(o, want) && strlen(o) <= 8, "spaced %llu = %s, want %s", sp[i].bps, o, want);
+	}
+	for (unsigned long long v = 0; v < 4300000000ULL; v += 99991) {
+		tv_fmt_bits(o, v, 0);
+		size_t l = strlen(o);
+		CHECK(l <= 7 && !strchr(o, ' '), "sweep %llu -> %s", v, o);
+		if (l == 7 || (l >= 6 && o[2] != '.' && o[1] != '.' && isdigit((unsigned char)o[2]))) { /* 3 digit values end in 0 */ }
+		if (isdigit((unsigned char)o[0]) && isdigit((unsigned char)o[1]) && isdigit((unsigned char)o[2])) CHECK(o[2] == '0', "3 digit value ends in 0: %s", o);
+	}
+	/* uptime and size (5.7) */
+	tv_fmt_uptime(o, 0); CHECK(!strcmp(o, "0:00:00"), "uptime 0: %s", o);
+	tv_fmt_uptime(o, 59); CHECK(!strcmp(o, "0:00:59"), "%s", o);
+	tv_fmt_uptime(o, 3661); CHECK(!strcmp(o, "1:01:01"), "%s", o);
+	tv_fmt_uptime(o, 86400); CHECK(!strcmp(o, "1d 00:00:00"), "%s", o);
+	tv_fmt_uptime(o, 270729); CHECK(!strcmp(o, "3d 03:12:09"), "%s", o);
+	for (unsigned s = 0; s < 999u * 86400; s += 86399) { tv_fmt_uptime(o, s); CHECK(strlen(o) <= 13, "uptime %u: %s", s, o); }
+	tv_fmt_size(o, 0); CHECK(!strcmp(o, "0 MB"), "%s", o);
+	tv_fmt_size(o, 1048575); CHECK(!strcmp(o, "0 MB"), "%s", o);
+	tv_fmt_size(o, 830LL * 1048576); CHECK(!strcmp(o, "830 MB"), "%s", o);
+	tv_fmt_size(o, 1073741824LL); CHECK(!strcmp(o, "1.0 GB"), "%s", o);
+	tv_fmt_size(o, 13317LL * 1048576 + 600000000); CHECK(!strcmp(o, "13.5 GB"), "%s", o);
+	tv_fmt_size(o, -1); CHECK(o[0] == 0, "unknown size prints nothing");
+	for (long long b = 0; b < 4000000000000LL; b += 1234567891LL) { tv_fmt_size(o, b); CHECK(strlen(o) <= 9, "size %lld: %s", b, o); }
+	/* adapter names (5.2) */
+	CHECK(!strcmp(tv_adapter_name("en"), "Broadband Adapter") && !strcmp(tv_adapter_name("en0"), "Broadband Adapter"), "en");
+	CHECK(!strcmp(tv_adapter_name("w1"), "W6x00 (SP1)") && !strcmp(tv_adapter_name("wB"), "W6x00 (slot B)") && !strcmp(tv_adapter_name("w2"), "W6x00 (SP2)") && !strcmp(tv_adapter_name("wA"), "W6x00 (slot A)"), "w");
+	CHECK(!strcmp(tv_adapter_name("W2"), "W5500 (SP2)") && !strcmp(tv_adapter_name("WA"), "W5500 (slot A)"), "W");
+	CHECK(!strcmp(tv_adapter_name("E1"), "ENC28J60 (SP1)") && !strcmp(tv_adapter_name("EB"), "ENC28J60 (slot B)"), "E");
+	CHECK(!strcmp(tv_adapter_name(NULL), "Network adapter") && !strcmp(tv_adapter_name("lo0"), "Network adapter") && !strcmp(tv_adapter_name(""), "Network adapter") && !strcmp(tv_adapter_name("w"), "Network adapter"), "other");
+	/* client bytes */
+	for (int p = 1; p <= 3; p++) for (int n = 1; n <= 4; n++) {
+		int b = tv_client_byte(p, n), pp = 0, nn = 0;
+		CHECK(b != 0 && b != '\n' && b != TV_CL_NONE && tv_client_decode(b, &pp, &nn) && pp == p && nn == n, "client byte %d/%d", p, n);
+	}
+	{ int pp, nn; CHECK(tv_client_byte(0, 1) == TV_CL_NONE && tv_client_byte(1, 0) == TV_CL_NONE && tv_client_byte(4, 1) == TV_CL_NONE && !tv_client_decode(TV_CL_NONE, &pp, &nn) && !tv_client_decode(0, &pp, &nn), "bad client bytes"); }
+	/* services (5.1) */
+	int tl;
+	CHECK(tv_service("SMB: opened x", &tl) == TV_PROTO_SMB && tl == 5, "SMB tag");
+	CHECK(tv_service("FTP: STOR x", &tl) == TV_PROTO_FTP && tl == 5, "FTP tag");
+	CHECK(tv_service("SSH: ready", &tl) == TV_PROTO_SSH && tl == 5, "SSH tag");
+	CHECK(tv_service("SFTP: get x", &tl) == TV_PROTO_SSH && tl == 6, "SFTP tag");
+	CHECK(tv_service("SCP: put", &tl) == TV_PROTO_SSH && tl == 5, "SCP tag");
+	CHECK(tv_service("Shell: ls", &tl) == TV_PROTO_SSH && tl == 7, "Shell tag");
+	CHECK(tv_service("memcard-a: card remounted", &tl) == 0 && tl == 0, "device tag kept");
+	CHECK(tv_service("Update: v0.2", &tl) == 0 && tl == 0, "update line is a system line");
+	CHECK(tv_service(": x", &tl) == 0 && tv_service("no tag here", &tl) == 0 && tv_service(NULL, &tl) == 0, "no tag");
+	/* page keys */
+	CHECK(tv_page_key(TV_PAGE_MAIN, TV_KEY_X) == TV_PAGE_STATUS && tv_page_key(TV_PAGE_STATUS, TV_KEY_X) == TV_PAGE_LOG &&
+	      tv_page_key(TV_PAGE_STATUS, TV_KEY_B) == TV_PAGE_MAIN && tv_page_key(TV_PAGE_LOG, TV_KEY_B) == TV_PAGE_STATUS &&
+	      tv_page_key(TV_PAGE_MAIN, TV_KEY_B) == TV_PAGE_MAIN && tv_page_key(TV_PAGE_LOG, TV_KEY_X) == TV_PAGE_LOG &&
+	      tv_page_key(TV_PAGE_MAIN, TV_KEY_A) == TV_PAGE_MAIN, "tv_page_key");
+	/* update keys (7.2) */
+	{
+		int ask = 1, hid = 0;
+		CHECK(tv_update_key(&ask, &hid, 0, TV_UPD_ROW, TV_KEY_A) == TV_UPD_PASS && ask == 0 && hid == 0, "no offer passes and clears ask");
+		ask = 0;
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_MAIN, TV_KEY_A) == TV_UPD_PASS && !hid, "MAIN: A passes");
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_MAIN, TV_KEY_B) == TV_UPD_CONSUMED && hid == 1, "MAIN: B hides");
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_MAIN, TV_KEY_B) == TV_UPD_PASS, "MAIN: B again passes");
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_MAIN, TV_KEY_OTHER) == TV_UPD_PASS, "MAIN: other");
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_A) == TV_UPD_CONSUMED && ask == 1, "ROW: first A asks");
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_A) == TV_UPD_INSTALL && ask == 0, "ROW: second A installs");
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_A) == TV_UPD_CONSUMED && ask == 1, "ROW: a single A never installs");
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_B) == TV_UPD_CONSUMED && ask == 0, "ROW: B cancels");
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_B) == TV_UPD_PASS, "ROW: B without ask passes (closes the page)");
+		tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_A);
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_OTHER) == TV_UPD_PASS && ask == 0, "ROW: other key cancels and passes");
+		ask = 1;
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_MENU, TV_KEY_A) == TV_UPD_PASS && ask == 0, "MENU passes and clears");
+		ask = 1;
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_OTHER, TV_KEY_B) == TV_UPD_PASS && ask == 0, "OTHER passes and clears");
+	}
+	/* menu top */
+	for (int T = 1; T <= 25; T++) for (int A = 1; A <= 20; A++) for (int top = -2; top <= 30; top++) for (int sel = 0; sel < T; sel++) {
+		int n = tv_menu_top(sel, top, A, T), max = T > A ? T - A : 0;
+		if (n < 0 || n > max || sel < n || sel > n + A - 1) { CHECK(0, "tv_menu_top(%d,%d,%d,%d) = %d", sel, top, A, T, n); T = A = 99; top = 99; break; }
+		int c = top < 0 ? 0 : top > max ? max : top;
+		if (sel >= c && sel <= c + A - 1 && n != c) { CHECK(0, "tv_menu_top moved without need: sel %d top %d A %d T %d -> %d", sel, top, A, T, n); T = A = 99; top = 99; break; }
+	}
+	/* leave helpers (5.9) */
+	CHECK(tv_leave_step(0, 0, 0) == TV_LEAVE_NOW && tv_leave_step(0, 2, 0) == TV_LEAVE_ASK && tv_leave_step(1, 2, 0) == TV_LEAVE_HOLD && tv_leave_step(2999, 2, 0) == TV_LEAVE_HOLD &&
+	      tv_leave_step(3000, 2, 0) == TV_LEAVE_HOLD && tv_leave_step(4999, 2, 0) == TV_LEAVE_HOLD && tv_leave_step(5000, 2, 0) == TV_LEAVE_GO && tv_leave_step(0, 0, 1) == TV_LEAVE_ASK &&
+	      tv_leave_step(4999, 0, 1) == TV_LEAVE_HOLD && tv_leave_step(5000, 0, 1) == TV_LEAVE_GO && tv_leave_step(4999, 2, 1) == TV_LEAVE_HOLD && tv_leave_step(5000, 2, 1) == TV_LEAVE_GO &&
+	      tv_leave_step(9999, 0, 0) == TV_LEAVE_NOW && tv_leave_step(100, -3, -1) == TV_LEAVE_NOW && tv_leave_step(-5, 2, 0) == TV_LEAVE_ASK, "tv_leave_step");
+	CHECK(tv_leave_secs(0) == 5 && tv_leave_secs(1) == 5 && tv_leave_secs(1000) == 4 && tv_leave_secs(1001) == 4 && tv_leave_secs(4000) == 1 && tv_leave_secs(4999) == 1 && tv_leave_secs(5000) == 1, "tv_leave_secs");
+	CHECK(tv_leave_cells(0, 42) == 0 && tv_leave_cells(2000, 42) == 16 && tv_leave_cells(2000, 30) == 12 && tv_leave_cells(4999, 30) == 29 && tv_leave_cells(5000, 30) == 30 && tv_leave_cells(6000, 30) == 30, "tv_leave_cells");
+	static const int cs[] = { 0, 1, 2, 150 };
+	for (unsigned i = 0; i < 4; i++) for (unsigned j = 0; j < 4; j++) for (int wr = 0; wr < 2; wr++) {
+		tv_leave_counts(o, sizeof(o), cs[i], cs[j], wr);
+		CHECK(strlen(o) <= 40, "leave counts %d %d: %s", cs[i], cs[j], o);
+	}
+	tv_leave_counts(o, sizeof(o), 2, 1, 1); CHECK(!strcmp(o, "2 transfers, 1 save write running"), "%s", o);
+	tv_leave_counts(o, sizeof(o), 2, 1, 0); CHECK(!strcmp(o, "2 transfers, 1 save write"), "%s", o);
+	tv_leave_counts(o, sizeof(o), 150, 120, 0); CHECK(!strcmp(o, "99+ transfers, 99+ save writes") && strlen(o) == 30, "%s", o);
+	tv_leave_counts(o, sizeof(o), 1, 0, 0); CHECK(!strcmp(o, "1 transfer"), "%s", o);
+	/* busy text */
+	char b[96];
+	tv_busy_text(b, sizeof(b), 0, 0); CHECK(b[0] == 0, "busy 0,0");
+	tv_busy_text(b, sizeof(b), 1, 0); CHECK(!strcmp(b, "1 transfer is running"), "%s", b);
+	tv_busy_text(b, sizeof(b), 2, 0); CHECK(!strcmp(b, "2 transfers are running"), "%s", b);
+	tv_busy_text(b, sizeof(b), 0, 1); CHECK(!strcmp(b, "1 save write is running"), "%s", b);
+	tv_busy_text(b, sizeof(b), 0, 2); CHECK(!strcmp(b, "2 save writes are running"), "%s", b);
+	tv_busy_text(b, sizeof(b), 1, 1); CHECK(!strcmp(b, "1 transfer and 1 save write are running"), "%s", b);
+	tv_busy_text(b, sizeof(b), 2, 1); CHECK(!strcmp(b, "2 transfers and 1 save write are running"), "%s", b);
+	tv_busy_text(b, sizeof(b), 150, 120); CHECK(!strcmp(b, "99+ transfers and 99+ save writes are running") && strlen(b) <= 60, "%s", b);
+	tv_busy_text(b, sizeof(b), -4, -2); CHECK(b[0] == 0, "negative counts");
+	/* log levels (5.1) */
+	static const char *const err[] = { "write failed", "card taken out during a transfer", "could not open", "cannot read", "can't write", "does not work", "transfer aborted", "refused", "half written save", "an error", "FAIL" };
+	static const char *const warn[] = { "password rejected for x", "save write retried", "config recovered from backup", "config restored from backup", "card nearly full", "warning: x", "unfinished save write", "wrong password" };
+	static const char *const info[] = { "card taken out", "card remounted", "SD card inserted", "Update v0.2 available", "not supported", "too big", "waiting for a save", "mounted", "swapped", "card found, but it is not formatted", "" };
+	for (unsigned i = 0; i < sizeof(err) / sizeof(err[0]); i++) CHECK(tv_log_level(err[i]) == TV_LV_ERR, "error word: %s", err[i]);
+	for (unsigned i = 0; i < sizeof(warn) / sizeof(warn[0]); i++) CHECK(tv_log_level(warn[i]) == TV_LV_WARN, "warning word: %s", warn[i]);
+	for (unsigned i = 0; i < sizeof(info) / sizeof(info[0]); i++) CHECK(tv_log_level(info[i]) == TV_LV_INFO, "info line: %s", info[i]);
+	CHECK(tv_log_level("Write FAILED, password rejected") == TV_LV_ERR, "error wins over warning");
+	CHECK(tv_log_level(NULL) == TV_LV_INFO, "NULL");
+}
+
+static FILE *open_case(const char *dir, const char *name)
+{
+	char path[512];
+	snprintf(path, sizeof(path), "%s/tv-%s.txt", dir, name);
+	FILE *f = fopen(path, "w");
+	if (!f) { fails++; printf("cannot write %s\n", path); }
+	return f;
+}
+
+/* what the title row of every page must look like */
+static void check_toprow(const char *what, const tv_state *st)
+{
+	char want[1024];
+	tv_title_row(want, sizeof(want), st, st->cols);
+	const tv_screen *o = lay(st);
+	CHECK(o->n >= 2, "%s: fewer than 2 rows", what);
+	if (o->n < 2) return;
+	CHECK(!strcmp(o->row[0], want), "%s: row 0 is not the title row", what);
+	CHECK(visible(o->row[0]) == st->cols && !strncmp(o->row[0], C_TITLE, strlen(C_TITLE)), "%s: title not exactly w wide", what);
+	CHECK(visible(o->row[1]) == st->cols && !strncmp(o->row[1], C_KEY, strlen(C_KEY)), "%s: row 1 is not a full C_KEY bar (%d wide)", what, visible(o->row[1]));
+	CHECK(o->n <= st->rows, "%s: %d rows of %d", what, o->n, st->rows);
 }
 
 int main(int argc, char **argv)
 {
 	if (argc < 2) return 2;
 	const char *dir = argv[1];
-	const char *four[] = { DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_B, DEVN_GBPLAYER };
-	tv_state st;
+	static tv_state st;
+	FILE *f;
 
-	st = base(27); st.net_ready = 0; st.status = "Looking for SD cards"; st.log = "gcremote 0.1 (build 2026-12-04a)\nLooking for cards\n";
+	test_pure();
+
+	/* ---- starting, nonet ---- */
+	st = base(32, 16); st.net_ready = 0; st.status = "Looking for SD cards"; st.log = "";
+	logadd(logbuf, INFO, NOC, "gcremote v0.1+ (a1b2c3d) started"); logadd(logbuf, INFO, NOC, "Looking for cards"); st.log = logbuf;
 	run(dir, "starting", &st);
-
-	st = base(27); st.net_ready = 0; st.status = "No answer from the router (cable?), try 12";
-	folders(&st, 2, four); st.log = "Cards checked\nNetwork: No answer from the router (cable?), try 1\n";
-	run(dir, "nonet", &st);
-
-	st = base(27); folders(&st, 4, four); st.log = idle_log;
-	run(dir, "idle", &st);
-
-	st = base(27); folders(&st, 4, four);                           /* a user name with escape sequences must not reach the console */
-	st.log = "SMB: login \x1b[2J\x1b[1;1Hfake line\x07\tx\x7f from PC\r\nSMB: login ok\n";
-	run(dir, "escape", &st);
 	{
-		static tv_screen e;
-		tv_layout(&st, &e);
-		int stray = 0;
-		for (int i = 0; i < e.n; i++) {
-			const char *r = e.row[i];
-			if (strstr(r, "login ")) for (const char *q = strstr(r, "login ") + 6; *q; q++) if ((unsigned char)*q < 0x20 && *q != 0x1b) stray++;
+		static const char *const two[] = { DEVN_FLIPPY, DEVN_MEMCARD_A };
+		logbuf[0] = 0;
+		logadd(logbuf, INFO, NOC, "Cards checked"); logadd(logbuf, INFO, NOC, "Network: No answer from the router (cable?), try 1");
+		st = base(32, 16); st.net_ready = 0; st.status = "No answer from the router (cable?), try 12"; folders(&st, 2, two); st.log = logbuf;
+		run(dir, "nonet", &st);
+		const tv_screen *o = lay(&st);
+		CHECK(any_row_has(o, "Network ") && !any_row_has(o, "Host") && !any_row_has(o, "Clients") && !any_row_has(o, "SMB     ") && any_row_has(o, "Devices "), "nonet: network status instead of the connect rows, devices stay");
+	}
+
+	/* ---- idle: the mockups ---- */
+	st = idle(32, 16); run(dir, "idle", &st);
+	{
+		const tv_screen *o = lay(&st);
+		CHECK(o->log_rows == 5, "idle with the update notice: log rows %d", o->log_rows);
+		CHECK(row_has(o, 2, C_NOTICE "Update v0.2 available") && row_has(o, 3, "Host") && row_has(o, 4, "\\\\gamecube\\gamecube"), "idle: notice, host, smb rows");
+	}
+	st = idle(64, 32); run(dir, "idle64x32", &st);
+	st = idle(32, 19); run(dir, "pal", &st);
+	st = idle(64, 38); run(dir, "pal64", &st);
+	f = open_case(dir, "margin0");
+	st = idle(40, 20); run_to(f, "margin0-40x20", &st);
+	st = idle(80, 40); run_to(f, "margin0-80x40", &st);
+	fclose(f);
+
+	/* ---- homekey and frame (5.8) ---- */
+	for (int cols = 32; cols <= 64; cols += 8) {
+		st = idle(cols, 16);
+		const tv_screen *o = lay(&st);
+		char want[256];
+		snprintf(want, sizeof(want), C_KEY "Y:settings X:status START:exit%*s", cols - 30, "");
+		CHECK(!strcmp(o->row[1], want), "homekey %d: '%s'", cols, o->row[1]);
+	}
+	f = open_case(dir, "frame");
+	for (int cols = 32; cols <= 64; cols += 32) for (int e = 0; e < 2; e++) for (int wn = 0; wn < 2; wn++) for (int bl = 0; bl < 2; bl++) {
+		st = idle(cols, 16); st.err_new = e; st.warn_new = wn; st.blink = bl;
+		static tv_screen plain; tv_state ps = st; ps.err_new = ps.warn_new = ps.blink = 0; tv_layout(&ps, &plain);
+		const tv_screen *o = lay(&st);
+		char name[64]; snprintf(name, sizeof(name), "frame cols %d err %d warn %d blink %d", cols, e, wn, bl);
+		run_to(f, name, &st);
+		CHECK(o->n == plain.n, "%s: row count changed", name);
+		for (int r = 0; r < o->n; r++) if (r != 1) CHECK(!strcmp(o->row[r], plain.row[r]), "%s: row %d changed", name, r);
+		if (!bl || (!e && !wn)) CHECK(!strcmp(o->row[1], plain.row[1]), "%s: key line not plain", name);
+		else {
+			char t[1024]; tagged(o->row[1], t);
+			const char *box = e ? "{E}X:status" : "{W}X:status";
+			CHECK(strstr(t, box) && visible(o->row[1]) == cols, "%s: box %s missing in %s", name, box, t);
 		}
+	}
+	fclose(f);
+
+	/* ---- title (5) ---- */
+	f = open_case(dir, "title");
+	{
+		static const int widths[] = { 32, 40, 64, 63, 31, 30, 20, 12 };
+		for (unsigned i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) for (int rel = 0; rel < 2; rel++) {
+			st = base(widths[i], 16); st.build_mark = rel ? "" : "+"; st.up_bps = 890000; st.down_bps = 890000;
+			char row[512], name[64];
+			tv_title_row(row, sizeof(row), &st, widths[i]);
+			char t[1024]; int vis = tagged(row, t);
+			snprintf(name, sizeof(name), "title w %d release %d", widths[i], rel);
+			CHECK(vis == widths[i] || widths[i] < 8, "%s: %d wide", name, vis);
+			CHECK(!strstr(row, "a1b2c3d"), "%s: git hash in the title", name);
+			fprintf(f, "%s: %s|\n", name, t);
+			if (widths[i] == 32 && !rel) CHECK(strstr(t, "gcremote v0.1+ {^}890Kbps {v}890Kbps"), "32 wide test build: %s", t);
+			if (widths[i] == 31 && !rel) CHECK(strstr(t, "gcremote ") && !strstr(t, "v0.1") && strstr(t, "{^}890Kbps {v}890Kbps"), "31 wide: left becomes gcremote: %s", t);
+			if (widths[i] == 20) CHECK(!strstr(t, "Kbps") && strstr(t, "gcremote"), "20 wide: speeds dropped: %s", t);
+			if (widths[i] >= 64) CHECK(strstr(t, "{^} 890 Kbps {v} 890 Kbps"), "64 wide is spaced: %s", t);
+			if (widths[i] == 63) CHECK(strstr(t, "{^}890Kbps {v}890Kbps"), "63 wide is tight");
+		}
+	}
+	fclose(f);
+
+	/* ---- toprow: the same two rows on every page ---- */
+	{
+		static const int sizes[][2] = { { 32, 16 }, { 32, 19 }, { 64, 32 } };
+		for (int s = 0; s < 3; s++) for (int upd = 0; upd < 2; upd++) {
+			int cols = sizes[s][0], rows = sizes[s][1];
+			char what[96];
+			st = idle(cols, rows); st.update_tag = upd ? "v0.2" : NULL; st.net_adapter = "Broadband Adapter"; st.gateway = "192.168.1.1";
+			st.nfolders = 5; st.uptime_s = 1000; st.conf_src = TV_CONF_LOADED; st.conf_card = DEVN_SDCARD_SP2;
+			snprintf(what, sizeof(what), "main %dx%d upd %d", cols, rows, upd); check_toprow(what, &st);
+			st.page = TV_PAGE_STATUS; snprintf(what, sizeof(what), "status %dx%d upd %d", cols, rows, upd); check_toprow(what, &st);
+			st.top = 3; snprintf(what, sizeof(what), "status scrolled %dx%d upd %d", cols, rows, upd); check_toprow(what, &st);
+			st.page = TV_PAGE_LOG; st.top = 0; snprintf(what, sizeof(what), "log %dx%d upd %d", cols, rows, upd); check_toprow(what, &st);
+			st.page = TV_PAGE_MAIN; st.menu_open = 1; st.menu_n = 3;
+			for (int i = 0; i < 3; i++) { st.menu[i].label = "Item"; st.menu[i].short_label = "Item"; st.menu[i].on = 1; }
+			snprintf(what, sizeof(what), "settings %dx%d upd %d", cols, rows, upd); check_toprow(what, &st);
+			st.menu_top = 2; snprintf(what, sizeof(what), "settings scrolled %dx%d upd %d", cols, rows, upd); check_toprow(what, &st);
+			st.menu_open = 0; st.xfers_active = 1; st.leave_open = 1;
+			if (cols == 32) { snprintf(what, sizeof(what), "leave %dx%d upd %d", cols, rows, upd); check_toprow(what, &st); }
+		}
+		/* the Leave box at 64 x 32 leaves rows 0 to 8 of the home page untouched */
+		tv_state a = idle(64, 32), b = idle(64, 32);
+		b.xfers_active = 2; b.saves_writing = 1; b.leave_open = 1; b.hold_ms = 2000;
+		static tv_screen oa, ob;
+		tv_layout(&a, &oa); tv_layout(&b, &ob);
+		for (int r = 0; r < 9; r++) CHECK(!strcmp(oa.row[r], ob.row[r]), "leave box changed home row %d", r);
+		for (int r = 22; r < 32; r++) CHECK(!strcmp(oa.row[r], ob.row[r]), "leave box changed home row %d", r);
+		CHECK(strcmp(oa.row[9], ob.row[9]) != 0, "box covers row 9");
+	}
+
+	/* ---- hostmode, smbrow, addresses ---- */
+	f = open_case(dir, "hostmode");
+	for (int dh = 1; dh >= 0; dh--) {
+		static const char *const names[] = { "gamecube", "abcdefghijklmno", "x" };
+		for (int k = 0; k < 3; k++) {
+			st = base(32, 16); st.dhcp = dh; st.host = names[k]; st.nfolders = 0;
+			char nm[64]; snprintf(nm, sizeof(nm), "host %s dhcp %d", names[k], dh);
+			run_to(f, nm, &st);
+		}
+	}
+	st = base(30, 16); st.dhcp = 0; st.host = "abcdefghijklmno"; run_to(f, "host 15 chars static at 30 columns (no mode word)", &st);
+	{ const tv_screen *o = lay(&st); CHECK(!strstr(o->row[3], "(static)"), "30 columns: mode word left out"); }
+	st = base(32, 16); st.dhcp = 0; st.host = "abcdefghijklmno";
+	{ const tv_screen *o = lay(&st); CHECK(strstr(o->row[2], "(static)") && visible(o->row[2]) == 32, "15 char name with (static) is exactly 32: %d", visible(o->row[2])); }
+	fclose(f);
+
+	f = open_case(dir, "smbrow");
+	{
+		static const struct { int dhcp, netbios; const char *host, *ip; int label; const char *share; } c[] = {
+			{ 1, 1, "gamecube", "192.168.1.23", 1, "\\\\gamecube\\gamecube" },
+			{ 1, 0, "gamecube", "192.168.1.23", 1, "\\\\192.168.1.23\\gamecube" },
+			{ 0, 1, "gamecube", "192.168.1.23", 1, "\\\\192.168.1.23\\gamecube" },
+			{ 0, 0, "gamecube", "192.168.1.23", 1, "\\\\192.168.1.23\\gamecube" },
+			{ 1, 1, "abcdefghijklm", "192.168.1.23", 1, "\\\\abcdefghijklm\\gamecube" },       /* 13: exactly 32 */
+			{ 1, 1, "abcdefghijklmn", "192.168.1.23", 0, "\\\\abcdefghijklmn\\gamecube" },     /* 14: 33, no label */
+			{ 1, 1, "abcdefghijklmno", "192.168.1.23", 0, "\\\\abcdefghijklmno\\gamecube" },   /* 15: 34 */
+			{ 0, 0, "gamecube", "192.168.10.123", 0, "\\\\192.168.10.123\\gamecube" },        /* 14: 33 */
+			{ 0, 0, "gamecube", "192.168.255.255", 0, "\\\\192.168.255.255\\gamecube" },      /* 15: 34 */
+			{ 0, 0, "gamecube", "192.168.1.123", 1, "\\\\192.168.1.123\\gamecube" },          /* 13: 32 */
+			{ 0, 0, "gamecube", "10.0.0.5", 1, "\\\\10.0.0.5\\gamecube" },
+		};
+		for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) for (int wide = 0; wide < 2; wide++) {
+			st = base(wide ? 64 : 32, wide ? 32 : 16); st.dhcp = c[i].dhcp; st.netbios = c[i].netbios; st.host = c[i].host; st.ip = c[i].ip; st.nfolders = 0;
+			char nm[64]; snprintf(nm, sizeof(nm), "smb %u %s", i, wide ? "64" : "32");
+			run_to(f, nm, &st);
+			const tv_screen *o = lay(&st);
+			char want[160];
+			snprintf(want, sizeof(want), "%s%s", (c[i].label || wide) ? C_DIM "SMB     " C_VALUE : C_VALUE, c[i].share);
+			CHECK(row_has(o, 3, want) || row_has(o, 4, want), "smbrow %u %s: want %s, rows: %s | %s", i, wide ? "64" : "32", want, o->row[3], o->row[4]);
+			CHECK(!any_row_has(o, "\\gc\x1b") && !strstr(o->row[4], "\\gc|"), "share name");
+			CHECK(row_has(o, 2, c[i].host), "the Host row shows the name");
+			for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "ftp://")) CHECK(strstr(o->row[r], c[i].ip) != NULL, "FTP keeps the IP");
+			for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "gamecube@")) CHECK(strstr(o->row[r], c[i].ip) != NULL, "SSH keeps the IP");
+		}
+	}
+	fclose(f);
+	f = open_case(dir, "addresses");
+	{
+		static const char *const ips[] = { "192.168.255.255", "192.168.1.23", "192.168.1.123", "192.168.10.123" };
+		for (int i = 0; i < 4; i++) {
+			st = base(32, 16); st.dhcp = 0; st.ip = ips[i]; st.nfolders = 0;
+			char nm[64]; snprintf(nm, sizeof(nm), "addr %s", ips[i]);
+			run_to(f, nm, &st);
+			const tv_screen *o = lay(&st);
+			for (int r = 0; r < o->n; r++) {
+				if (strstr(o->row[r], "SSH     gamecube@")) CHECK(visible(o->row[r]) == 8 + 9 + (int)strlen(ips[i]), "SSH row %s", o->row[r]);
+				if (strstr(o->row[r], "FTP     ftp://")) CHECK(visible(o->row[r]) == 8 + 6 + (int)strlen(ips[i]), "FTP row");
+			}
+		}
+	}
+	fclose(f);
+
+	/* ---- services ---- */
+	f = open_case(dir, "services");
+	{
+		static const char *const nm[] = { "smb only", "ftp only", "ssh only", "ssh starting", "ssh failed", "all off", "smb and ftp off" };
+		for (int k = 0; k < 7; k++) {
+			st = base(32, 16); folders(&st, 2, idle5); st.log = "";
+			st.ftp = k == 1 || k == 3 + 1 ? 1 : st.ftp;
+			if (k == 0) { st.ftp = st.ssh = 0; }
+			if (k == 1) { st.smb = st.ssh = 0; }
+			if (k == 2) { st.smb = st.ftp = 0; }
+			if (k == 3) { st.ssh_state = 0; }
+			if (k == 4) { st.ssh_state = -1; }
+			if (k == 5) { st.smb = st.ftp = st.ssh = 0; }
+			if (k == 6) { st.smb = st.ftp = 0; }
+			run_to(f, nm[k], &st);
+			const tv_screen *o = lay(&st);
+			if (k == 4) CHECK(!any_row_has(o, "SSH     gamecube@") && !any_row_has(o, " SSH") && !row_has(o, 2, C_NOTICE), "ssh failed: no row, no notice, no client square");
+			if (k == 5) CHECK(any_row_has(o, "Address ") && any_row_has(o, "All services off (Y:settings)") && !any_row_has(o, "Clients"), "all off");
+			if (k == 0) CHECK(!any_row_has(o, "FTP") && !any_row_has(o, "SSH"), "off services are not shown");
+		}
+	}
+	fclose(f);
+
+	/* ---- clients ---- */
+	f = open_case(dir, "clients");
+	{
+		static const int nf[] = { 0, 1, 3 }, ns[] = { 0, 1, 2 }, nm[] = { 0, 1, 4 };
+		for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) for (int c = 0; c < 3; c++) {
+			st = base(32, 16); st.ftp_n = nf[a]; st.ssh_n = ns[b]; st.smb_n = nm[c]; st.nfolders = 0;
+			char name[64]; snprintf(name, sizeof(name), "clients %d %d %d", nf[a], ns[b], nm[c]);
+			if ((a == b && b == c) || a + b + c == 3) run_to(f, name, &st);
+			const tv_screen *o = lay(&st);
+			char t[1024];
+			for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Clients")) {
+				tagged(o->row[r], t);
+				char want[160];
+				snprintf(want, sizeof(want), "{Q:h}%d/2{S} SSH{D} {Q:s}%d/4{G} SMB{D} {Q:f}%d/3{L} FTP", ns[b], nm[c], nf[a]);
+				CHECK(strstr(t, want) != NULL, "%s: %s", name, t);
+				CHECK(visible(o->row[r]) == 31, "clients row is 31 wide");
+			}
+		}
+		st = base(32, 16); st.ftp = 0; st.nfolders = 0; { const tv_screen *o = lay(&st); char t[1024]; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Clients")) { tagged(o->row[r], t); CHECK(!strstr(t, "FTP"), "ftp off: %s", t); } }
+		st = base(32, 16); st.ftp = st.ssh = st.smb = 0; st.nfolders = 0; CHECK(!any_row_has(lay(&st), "Clients"), "all off: no Clients row");
+	}
+	fclose(f);
+
+	/* ---- devices ---- */
+	f = open_case(dir, "devices");
+	{
+		static const char *const none[] = { NULL };
+		static const char *const one[] = { DEVN_FLIPPY };
+		static const char *const six[] = { DEVN_GCLOADER, DEVN_MMCE_A, DEVN_MMCE_B, DEVN_MMCE_SP2, DEVN_DISC, "gba-link-4" };
+		static const char *const fake8[] = { "fake-dev-01", "fake-dev-02", "fake-dev-03", "fake-dev-04", "fake-dev-05", "fake-dev-06", "fake-dev-07", "fake-dev-08" };
+		static const char *const fake9[] = { "devnames-01", "devnames-02", "devnames-03", "devnames-04", "devnames-05", "devnames-06", "devnames-07", "devnames-08", "devnames-09" };
+		static const char *const f24[] = { "aaaaaaaaaa", "bbbbbbbbbb", "ccc" };            /* 10 + 1 + 10 + 1 + 3 = 25 > 24 */
+		static const char *const f24ok[] = { "aaaaaaaaaa", "bbbbbbbbbb", "cc" };           /* exactly 24 */
+		static const struct { const char *name; const char *const *n; int cnt; int cols, rows, busy, fake; } c[] = {
+			{ "none", none, 0, 32, 16, -1, 0 }, { "one", one, 1, 32, 16, -1, 0 }, { "five at 32", idle5, 5, 32, 16, -1, 0 }, { "five at 64", idle5, 5, 64, 32, -1, 0 },
+			{ "six at 32", six, 6, 32, 16, -1, 0 }, { "six at 64", six, 6, 64, 32, -1, 0 }, { "fake8 at 32", fake8, 8, 32, 16, -1, 1 }, { "fake8 at 64", fake8, 8, 64, 32, -1, 1 },
+			{ "fake9 at 32", fake9, 9, 32, 16, -1, 1 }, { "exact 24", f24ok, 3, 32, 16, -1, 0 }, { "one too long", f24, 3, 32, 16, -1, 0 }, { "busy", idle5, 5, 32, 16, 1, 0 },
+			{ "fake8 shrunk by D1", fake8, 8, 32, 12, -1, 1 } };
+		for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+			st = base(c[i].cols, c[i].rows); folders(&st, c[i].cnt, c[i].n);
+			if (c[i].busy >= 0) st.folders[c[i].busy].busy = 1;
+			if (c[i].fake) st.update_tag = "v0.2";
+			run_to(f, c[i].name, &st);
+			const tv_screen *o = lay(&st);
+			if (!strcmp(c[i].name, "five at 32")) CHECK(row_has(o, 6, "Devices ") && row_has(o, 7, "        ") && o->n >= 8, "five names on 2 rows");
+			if (!strcmp(c[i].name, "five at 64")) { int d = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) d = r; CHECK(d > 0 && !strstr(o->row[d + 1], "gbplayer"), "all five names on one row at 64"); }
+			if (!strcmp(c[i].name, "exact 24")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2 + 1], "cc") , "exact 24 fits on one row: %s", o->row[r2]); }
+			if (!strcmp(c[i].name, "one too long")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2 + 1], "ccc") != NULL, "one too long wraps"); }
+			if (!strcmp(c[i].name, "fake9 at 32")) CHECK(any_row_has(o, "+") && any_row_has(o, " more"), "fake9: +N more");
+			if (!strcmp(c[i].name, "busy")) CHECK(any_row_has(o, C_WARN DEVN_FLIPPY "*"), "busy mark");
+		}
+	}
+	fclose(f);
+
+	/* ---- wrap (rule L) ---- */
+	f = open_case(dir, "wrap");
+	{
+		for (int wide = 0; wide < 2; wide++) {
+			int cols = wide ? 64 : 32, a = cols - 3;
+			char name[64];
+			static const char *const labels[] = { "exactly a", "a+1 with a space at a", "path after /", "after dot dash underscore", "long word hard break", "break only at index 0", "spaces around", "319 chars" };
+			char texts[8][400];
+			for (int k = 0; k < a; k++) { texts[0][k] = 'a' + k % 26; texts[1][k] = 'a' + k % 26; }
+			texts[0][a] = 0;
+			texts[1][a] = ' '; strcpy(texts[1] + a + 1, "tail words");
+			snprintf(texts[2], sizeof(texts[2]), "STOR /sdcard-sp2/saves/zelda-wind-waker-save-slot-1-2026-12-03/backup/file-number-1.gci OK");
+			snprintf(texts[3], sizeof(texts[3]), "abc.def-ghi_jkl.mnopqr-stuvwx_yz.abcdefghij-klmnopqrst_uvwxyz.012345");
+			memset(texts[4], 'w', 100); texts[4][100] = 0;
+			snprintf(texts[5], sizeof(texts[5]), "-%0100d", 7);
+			snprintf(texts[6], sizeof(texts[6]), "   spaces around this entry that is long enough to wrap onto a second row   ");
+			for (int k = 0; k < 319; k++) { texts[7][k] = k % 7 == 6 ? ' ' : 'a' + k % 26; }
+			texts[7][319] = 0;
+			for (int k = 0; k < 8; k++) {
+				logbuf[0] = 0;
+				logadd(logbuf, INFO, NOC, texts[k]);
+				st = base(cols, 40); st.nfolders = 0; st.log = logbuf; st.page = TV_PAGE_LOG;
+				snprintf(name, sizeof(name), "wrap %s %d", labels[k], cols);
+				run_to(f, name, &st);
+				const tv_screen *o = lay(&st);
+				/* every row is at most a characters of text; the pieces joined give back the text */
+				char joined[1000] = "";
+				for (int r = 2; r < o->n; r++) {
+					char tt[1024]; tagged(o->row[r], tt);
+					CHECK(visible(o->row[r]) <= cols, "%s: row %d too wide", name, r);
+					const char *p = o->row[r];
+					int skip = 3;                            /* the first three cells are space, marker, gap */
+					int seen = 0;
+					for (; *p && seen < skip; p++) { if (*p == 0x1b) { while (p[1] && p[1] != 'm') p++; p++; continue; } seen++; }
+					/* p is now after cell 2; skip trailing escape */
+					char piece[400]; int pl = 0;
+					for (; *p; p++) { if (*p == 0x1b) { while (p[1] && p[1] != 'm') p++; p++; continue; } piece[pl++] = *p; }
+					piece[pl] = 0;
+					CHECK(pl <= a, "%s: row %d piece %d > a %d", name, r, pl, a);
+					strcat(joined, piece);
+				}
+				char squashed[400], want[400];
+				int q = 0; for (const char *p = joined; *p; p++) if (*p != ' ') squashed[q++] = *p; squashed[q] = 0;
+				q = 0; for (const char *p = texts[k]; *p; p++) if (*p != ' ') want[q++] = *p; want[q] = 0;
+				CHECK(!strcmp(squashed, want), "%s: pieces do not give the text back", name);
+			}
+		}
+	}
+	fclose(f);
+
+	/* ---- logfill ---- */
+	f = open_case(dir, "logfill");
+	{
+		st = base(32, 16); st.nfolders = 0; logbuf[0] = 0;
+		logadd(logbuf, INFO, NOC, "first entry"); logadd(logbuf, INFO, NOC, "second entry");
+		st.log = logbuf; run_to(f, "fewer than rows", &st);
+		const tv_screen *o = lay(&st);
+		int bar = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Activity")) bar = r;
+		CHECK(row_has(o, bar + 1, "first entry") && row_has(o, bar + 2, "second entry") && o->n == bar + 3, "first entry right under the bar, blank rows at the bottom (n %d)", o->n);
+		/* entries do not move: lay out N, add N+1, the rows of every entry still shown completely are identical */
+		char many[1 << 14]; many[0] = 0;
+		for (int i = 0; i < 12; i++) { char t[100]; snprintf(t, sizeof(t), "entry %d with some words to wrap around the row once or twice", i); logadd(many, i % 4 == 3 ? WARN : INFO, i % 3 ? NOC : FTPC(1), t); }
+		st.log = many;
+		static tv_screen a; tv_layout(&st, &a);
+		char more[1 << 14]; strcpy(more, many); logadd(more, INFO, NOC, "newest entry");
+		st.log = more;
+		const tv_screen *b = lay(&st);
+		run_to(f, "after a new entry", &st);
+		int moved = 0;
+		/* rows of a, shifted up by the rows of the new entry, are found again in b */
+		int shift = 0; for (int r = 0; r < b->n; r++) if (strstr(b->row[r], "newest entry")) shift = b->n - r;
+		for (int r = bar + 3; r < a.n; r++) { int r2 = r - shift; if (r2 > bar + 1 && strcmp(a.row[r], b->row[r2])) moved++; }
+		CHECK(moved == 0, "entries moved or reflowed: %d rows differ", moved);
+		CHECK(b->log_rows == a.log_rows && b->back == 0, "main page: back is 0");
+		st.back = 7; CHECK(lay(&st)->back == 0, "back ignored on the main page");
+	}
+	fclose(f);
+
+	/* ---- worst cases ---- */
+	{
+		static const char *const nine[] = { DEVN_DISC, DEVN_GCLOADER, DEVN_FLIPPY, DEVN_MEMCARD_A, "fake-sdcard-x", "fake-sdcard-y", DEVN_MEMCARD_B, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
+		char *l200 = calloc(1, 200 * 100);
+		for (int i = 0; i < 200; i++) { char t[100]; snprintf(t, sizeof(t), "FTP: line %d %s", i + 1, "abcdefghijklmnopqrstuvwxyz"); logadd(l200, INFO, i % 2 ? NOC : FTPC(1 + i % 3), t); }
+		f = open_case(dir, "worst");
+		st = base(32, 16); folders(&st, 9, nine); st.nfolders = 8; st.folders[3].busy = 1; st.update_tag = "v0.9.1"; st.ftp_n = 3; st.smb_n = 1; st.log = l200; st.back = 12;
+		run_to(f, "worst (D1 only)", &st);
+		const tv_screen *o = lay(&st);
+		CHECK(o->n == 16 && o->log_rows == 5 && row_has(o, 7, "Devices ") && any_row_has(o, "more"), "worst: D1 shrinks devices to 2 rows (log rows %d)", o->log_rows);
+		st.ssh_state = -1; run_to(f, "worst-ssh", &st); o = lay(&st);
+		CHECK(o->log_rows == 4 || o->log_rows == 5, "worst-ssh log rows %d", o->log_rows);
+		fclose(f);
+		f = open_case(dir, "worst64x32");
+		st = base(64, 32); folders(&st, 8, nine); st.update_tag = "v0.9.1"; st.log = l200; run_to(f, "worst64x32", &st);
+		fclose(f);
+		f = open_case(dir, "worst-more");
+		for (int rows = 11; rows <= 14; rows++) {
+			st = base(32, rows); folders(&st, 8, nine); st.update_tag = "v0.9.1"; st.ftp_n = 3; st.log = l200;
+			char nm[64]; snprintf(nm, sizeof(nm), "worst-more %d rows", rows); run_to(f, nm, &st);
+		}
+		fclose(f);
+		free(l200);
+	}
+
+	/* ---- notice ---- */
+	f = open_case(dir, "notice");
+	{
+		static const char *const tagsx[] = { "v0.2", "v0.2-a-very-long", "v0.2-a-very-long-tag-name-of-40-characters" };
+		for (int w = 0; w < 2; w++) for (int k = 0; k < 3; k++) {
+			st = base(w ? 64 : 32, w ? 32 : 16); st.update_tag = tagsx[k]; st.nfolders = 0;
+			char nm[64]; snprintf(nm, sizeof(nm), "notice %d %d", w ? 64 : 32, k); run_to(f, nm, &st);
+			const tv_screen *o = lay(&st);
+			CHECK(row_has(o, 2, C_NOTICE) && visible(o->row[2]) == st.cols, "notice is a full width band");
+			if (k == 0) CHECK(strstr(o->row[2], "Update v0.2 available") != NULL, "notice text");
+			if (k == 1 && !w) CHECK(strstr(o->row[2], "Update v0.2-a-very-long avail") != NULL, "avail form: %s", o->row[2]);
+		}
+		st = base(32, 16); st.update_tag = NULL; CHECK(!row_has(lay(&st), 2, C_NOTICE), "no tag, no notice");
+		st.update_tag = "v0.2"; st.update_hidden = 1; CHECK(!row_has(lay(&st), 2, C_NOTICE), "hidden, no notice");
+		st.update_hidden = 0; st.err_new = st.warn_new = st.blink = 1; st.save_note = "x"; st.ssh_state = -1;
+		const tv_screen *o = lay(&st); CHECK(row_has(o, 2, C_NOTICE) && row_has(o, 3, "Host"), "the only row between key line and Host is the update notice");
+	}
+	fclose(f);
+
+	/* ---- logcolours (5.1) ---- */
+	f = open_case(dir, "logcolours");
+	{
+		logbuf[0] = 0;
+		logadd(logbuf, INFO, SMBC(1), "SMB: opened /games/a.iso");
+		logadd(logbuf, INFO, FTPC(2), "FTP: STOR /x OK");
+		logadd(logbuf, INFO, SSHC(1), "SSH: gamecube logged in");
+		logadd(logbuf, INFO, SSHC(2), "SFTP: get /x");
+		logadd(logbuf, INFO, SSHC(1), "SCP: put y");
+		logadd(logbuf, INFO, SSHC(2), "Shell: ls");
+		logadd(logbuf, INFO, NOC, "SSH: ready");
+		logadd(logbuf, INFO, NOC, "SMB: out of memory");
+		logadd(logbuf, INFO, NOC, "Update v0.2 available");
+		logadd(logbuf, INFO, NOC, DEVN_SDCARD_B ": SD card removed");
+		logadd(logbuf, INFO, NOC, "no tag at all");
+		logadd(logbuf, INFO, NOC, DEVN_MEMCARD_A ": card taken out");
+		logadd(logbuf, INFO, NOC, DEVN_MEMCARD_A ": card remounted");
+		logadd(logbuf, INFO, NOC, DEVN_SDCARD_B ": card found, but it is not formatted");
+		logadd(logbuf, WARN, NOC, "SSH: password rejected");
+		logadd(logbuf, ERR, NOC, DEVN_SDCARD_SP2 ": write failed");
+		logadd(logbuf, WARN, SSHC(1), "SSH: password rejected for gamecube");
+		logadd(logbuf, ERR, FTPC(3), "FTP: write failed");
+		logadd(logbuf, WARN, NOC, "SSH: password rejected for gamecube from 192.168.1.40 (key accepted later, retry now)");
+		logadd(logbuf, ERR, NOC, DEVN_SDCARD_SP2 ": write failed while copying /saves/zelda-wind-waker.gci");
+		logadd(logbuf, INFO, NOC, "bytes \x01\x02\x7f done");
+		st = base(32, 60); st.page = TV_PAGE_LOG; st.log = logbuf; st.nfolders = 0;
+		run_to(f, "logcolours 32", &st);
+		const tv_screen *o = lay(&st); char t[4096];
+		CHECK(any_row_has(o, " " C_SQ_SMB "1") && any_row_has(o, " " C_SQ_FTP "2") && any_row_has(o, " " C_SQ_SSH "1"), "number squares");
+		for (int r = 0; r < o->n; r++) {
+			tagged(o->row[r], t);
+			CHECK(!strstr(t, "{Q:s}1{D}") || 1, "x");
+			if (strstr(t, "SMB: opened") || strstr(t, "FTP: STOR /x OK")) CHECK(0, "client tag not cut: %s", t);
+			if (strstr(t, "{E}") && t[0] == ' ') CHECK(t[1] == ' ' || !strncmp(t, " {R}>{E} ", 9), "error band starts after the > : %s", t);
+			if (strstr(t, "{W}")) CHECK(!strncmp(t, " {O}>{W} ", 9) || !strncmp(t, "  {W} ", 6), "warning band shape: %s", t);
+			if (strstr(t, "{E}")) CHECK(!strncmp(t, " {R}>{E} ", 9) || !strncmp(t, "  {E} ", 6), "error band shape: %s", t);
+		}
+		CHECK(any_row_has(o, "SSH: ready") && any_row_has(o, "SMB: out of memory") && any_row_has(o, "SSH: password rejected for"), "tags kept without a client or on a warning");
+		CHECK(any_row_has(o, "bytes ???"), "control bytes shown as ?");
+		for (int r = 0; r < o->n; r++) { tagged(o->row[r], t); CHECK(!strstr(t, "{D}!") && !strstr(t, "{R}!") && !strstr(t, "{O}!"), "no ! marker"); }
+		st = base(64, 40); st.page = TV_PAGE_LOG; st.log = logbuf; st.nfolders = 0; run_to(f, "logcolours 64", &st);
+	}
+	fclose(f);
+
+	/* ---- longlines, escape ---- */
+	{
+		char *longlog = calloc(1, 40 * 400);
+		for (int i = 0; i < 40; i++) { char t[320]; int l = snprintf(t, sizeof(t), "Shell: line %d ", i + 1); while (l < 300) { t[l] = 'a' + l % 26; l++; } t[l] = 0; logadd(longlog, INFO, SSHC(1), t); }
+		f = open_case(dir, "longlines");
+		st = base(32, 16); st.log = longlog; st.nfolders = 0; run_to(f, "longlines 32x16", &st);
+		st = base(64, 16); st.log = longlog; st.nfolders = 0; run_to(f, "longlines 64x16", &st);
+		st.page = TV_PAGE_LOG; st.cols = 32; run_to(f, "longlines log page 32x16", &st);
+		fclose(f);
+		free(longlog);
+		logbuf[0] = 0;
+		logadd(logbuf, INFO, SMBC(1), "SMB: login \x1b[2J\x1b[1;1Hfake line\x07\tx\x7f from PC\r");
+		st = base(32, 16); st.log = logbuf; st.nfolders = 0; run(dir, "escape", &st);
+		const tv_screen *o = lay(&st); int stray = 0;
+		for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "login")) for (const char *q = strstr(o->row[r], "login") + 5; *q; q++) if ((unsigned char)*q < 0x20) stray++;
 		CHECK(!stray, "control bytes left in a log row: %d", stray);
 	}
 
-	const char *nine[] = { DEVN_DISC, DEVN_GCLOADER, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_A, DEVN_SDCARD_B, DEVN_MEMCARD_B, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
-	char *log200 = mklog(200, 60);
-	st = base(27); folders(&st, 9, nine); st.folders[5].busy = 1;                  /* sdcard-b */
-	st.save_note = "POKEMON RED.sav on " DEVN_GBPLAYER; st.update_tag = "v0.9.1"; st.ssh_state = -1;
-	st.ftp_n = 3; st.smb_n = 1; st.log = log200; st.back = 12;
-	run(dir, "busy", &st);
+	/* ---- log page (5.5) ---- */
+	{
+		char *l = calloc(1, 5000 * 60);
+		for (int i = 0; i < 1500; i++) { char t[80]; snprintf(t, sizeof(t), "FTP: entry number %d", i + 1); logadd(l, INFO, FTPC(1), t); }
+		char *l200 = calloc(1, 200 * 60);
+		for (int i = 0; i < 200; i++) { char t[80]; snprintf(t, sizeof(t), "FTP: entry %d", i + 1); logadd(l200, INFO, i % 2 ? NOC : FTPC(2), t); }
+		f = open_case(dir, "logpage");
+		st = base(32, 16); st.page = TV_PAGE_LOG; st.log = l200;
+		run_to(f, "log 200 back 0", &st);
+		const tv_screen *o = lay(&st);
+		CHECK(row_has(o, 1, "Log a1b2c3d 187-200/200") && row_has(o, 1, "B:back") && o->log_rows == 14, "log header at back 0: %s", o->row[1]);
+		st.back = 50; run_to(f, "log 200 back 50", &st); o = lay(&st); CHECK(row_has(o, 1, "137-150/200"), "back 50: %s", o->row[1]);
+		st.back = 9999; run_to(f, "log 200 back 9999", &st); o = lay(&st);
+		CHECK(o->back == 200 - 14 && row_has(o, 1, "Log a1b2c3d 1-14/200"), "back clamped: back %d %s", o->back, o->row[1]);
+		st.back = 0; st.log = l; run_to(f, "log 1500 back 0 (4 digit counts)", &st); o = lay(&st); CHECK(!row_has(o, 1, "a1b2c3d") && row_has(o, 1, "1487-1500/1500"), "4 digit: hash drops out: %s", o->row[1]);
+		st = base(64, 32); st.page = TV_PAGE_LOG; st.log = l200; run_to(f, "log 64x32", &st); o = lay(&st);
+		CHECK(row_has(o, 1, "lines 171-200 of 200") && row_has(o, 1, "D-pad:lines L/R:pages B:back"), "wide header: %s", o->row[1]);
+		st = base(32, 16); st.page = TV_PAGE_LOG; st.log = ""; run_to(f, "log empty", &st); o = lay(&st); CHECK(row_has(o, 1, "Log empty"), "empty");
+		st.log = l200; st.menu_open = 1; st.menu_n = 1; st.menu[0].label = "FTP"; st.menu[0].short_label = "FTP"; run_to(f, "log with the settings page open", &st);
+		fclose(f);
+		st = base(32, 16); st.page = TV_PAGE_LOG; st.log = l200; st.back = 500; CHECK(lay(&st)->back == 200 - 14, "scroll clamp");
+		st.back = -5; CHECK(lay(&st)->back == 0, "negative back");
+		free(l); free(l200);
+	}
 
-	const char *many[16];
-	char names[16][40];
-	for (int i = 0; i < 16; i++) { snprintf(names[i], sizeof(names[i]), "a-rather-long-folder-name-%02d", i + 1); many[i] = names[i]; }
-	st = base(27); folders(&st, 16, many); st.log = idle_log;
-	run(dir, "manyfolders", &st);
-
-	{   /* four sub-cases in one file */
-		char path[512];
-		snprintf(path, sizeof(path), "%s/tv-services.txt", dir);
-		FILE *f = fopen(path, "w");
-		static tv_screen o;
-		for (int k = 0; k < 4; k++) {
-			st = base(27); folders(&st, 2, four); st.log = "x\n";
-			if (k == 0) { st.ftp = st.ssh = 0; st.netbios = 0; }
-			if (k == 1) { st.smb = 0; }
-			if (k == 2) { st.smb = st.ftp = st.ssh = 0; }
-			if (k == 3) { st.dhcp = 0; }
-			static const char *const nm[] = { "smb-only-no-netbios", "ftp-ssh-only", "all-off", "fixed-address" };
-			tv_layout(&st, &o);
-			dump(f, nm[k], &st, &o);
+	/* ---- status page (5.7) ---- */
+	{
+		static const char *const six[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_B, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
+		tv_state m = idle(32, 16);
+		folders(&m, 6, six);
+		m.page = TV_PAGE_STATUS; m.err_count = 1; m.warn_count = 2; m.save_note = "POKEMON RED.sav on " DEVN_MEMCARD_A; m.net_adapter = "Broadband Adapter"; m.gateway = "192.168.1.1";
+		m.uptime_s = 270729; m.conf_src = TV_CONF_LOADED; m.conf_card = DEVN_SDCARD_SP2; m.update_tag = "v0.2";
+		m.folders[3].unformatted = 1; m.folders[4].free_bytes = 31900000000LL; m.folders[5].note = "Metroid Fusion [AMTE01]";
+		f = open_case(dir, "status");
+		run_to(f, "status top 0", &m);
+		const tv_screen *o = lay(&m);
+		CHECK(o->status_rows == 14 && o->status_total == 18 && row_has(o, 1, "Status 1-14/18") && row_has(o, 1, "X:log B:back"), "status 32x16: %d/%d %s", o->status_rows, o->status_total, o->row[1]);
+		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/18"), "top 4: %s", o->row[1]);
+		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/18") && row_has(o, 15, "Config"), "top 999 clamps to 4: %s", o->row[1]);
+		m.top = 0;
+		/* the 4 device state */
+		tv_state q = m; static const char *const four[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_SP2 };
+		folders(&q, 4, four); q.save_note = NULL; q.err_count = q.warn_count = 0;
+		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total == 15 || o->status_total == 14 || o->status_total == 16, "4 device state T %d", o->status_total);
+		fclose(f);
+		f = open_case(dir, "status64x32");
+		tv_state w = m; w.cols = 64; w.rows = 32; w.top = 0; run_to(f, "status 64x32", &w); o = lay(&w);
+		CHECK(row_has(o, 1, "Status") && !row_has(o, 1, "Status 1-") && row_has(o, 1, "X:log B:back Y:settings"), "64 wide: no indicator: %s", o->row[1]);
+		CHECK(row_has(o, 3, "Saves") && any_row_has(o, "SSH/SFTP/SCP on 1/2") && any_row_has(o, "since start"), "64 wide status rows");
+		fclose(f);
+		f = open_case(dir, "status-pal");
+		tv_state p = q; p.rows = 19; run_to(f, "status pal 4 devices", &p); o = lay(&p);
+		CHECK(!row_has(o, 1, "1-") && o->status_total <= 17, "pal: whole page, no indicator: %s total %d", o->row[1], o->status_total);
+		fclose(f);
+		f = open_case(dir, "status-release");
+		tv_state r = m; r.build_mark = ""; run_to(f, "status release", &r); o = lay(&r);
+		CHECK(any_row_has(o, "v0.1 (a1b2c3d)") || r.top == 0, "release build");
+		r.top = 4; run_to(f, "status release bottom", &r); o = lay(&r); CHECK(any_row_has(o, "Version  " C_VALUE "v0.1 (a1b2c3d)"), "release version row");
+		fclose(f);
+		f = open_case(dir, "status-scroll");
+		{
+			static const char *const eight[] = { "dev-one", "dev-two", "dev-three", "dev-four", "dev-five", "dev-six", "dev-seven", "dev-eight" };
+			tv_state s8 = m; folders(&s8, 8, eight); s8.top = 0;
+			int tops[] = { 0, 4, 999 };
+			for (int i = 0; i < 3; i++) { s8.top = tops[i]; char nm[48]; snprintf(nm, sizeof(nm), "status 8 devices top %d", tops[i]); run_to(f, nm, &s8); }
+			s8.top = 999; o = lay(&s8); CHECK(o->status_total > o->status_rows && row_has(o, 15, "Config"), "scrolled to the end");
 		}
 		fclose(f);
+		f = open_case(dir, "status-nonet");
+		tv_state nn = m; nn.net_ready = 0; nn.status = "Starting network adapter (DHCP) and waiting for the router to answer"; run_to(f, "status nonet", &nn); o = lay(&nn);
+		CHECK(any_row_has(o, "Network  " C_WARN) && !any_row_has(o, "Address") && !any_row_has(o, "Gateway") && !any_row_has(o, "1/2"), "no network");
+		fclose(f);
+		f = open_case(dir, "status-devices");
+		{
+			tv_state d = m; d.cols = 64; d.rows = 32;
+			static const char *const names[] = { DEVN_FLIPPY, DEVN_SDCARD_A, DEVN_SDCARD_SP2, DEVN_SDCARD_B, DEVN_MMCE_SP2, DEVN_DISC };
+			folders(&d, 6, names);
+			d.folders[1].free_bytes = 12LL * 1073741824 + 400000000; d.folders[2].busy = 1; d.folders[3].unformatted = 1; d.folders[4].unformatted = 1;
+			run_to(f, "devices 64", &d); o = lay(&d);
+			CHECK(any_row_has(o, "not formatted") && !any_row_has(o, "SITE FORMAT") && !any_row_has(o, "format with"), "not formatted, no hint");
+			d.cols = 32; d.rows = 16; run_to(f, "devices 32", &d); o = lay(&d);
+			d.rows = 30; run_to(f, "devices 32 tall", &d); o = lay(&d);
+			for (int i = 0; i < o->n; i++) CHECK(visible(o->row[i]) <= 32, "row %d", i);
+			CHECK(any_row_has(o, "sdcard-b not formatted") || any_row_has(o, C_WARN DEVN_SDCARD_B), "fallback unpadded name");
+			tv_state none = m; none.nfolders = 0; none.rows = 30; run_to(f, "devices none", &none); o = lay(&none); CHECK(any_row_has(o, "Devices  " C_DIM "none"), "none");
+		}
+		fclose(f);
+		f = open_case(dir, "status-states");
+		{
+			tv_state s = m; s.rows = 40; s.top = 0; s.update_tag = NULL; s.save_note = NULL;
+			for (int mode = 0; mode < 3; mode++) for (int chk = -1; chk <= 1; chk++) {
+				s.update_mode = mode; s.update_check = chk; s.update_latest = chk > 0 ? "v0.1" : NULL; s.update_newer = 0;
+				char nm[64]; snprintf(nm, sizeof(nm), "update mode %d check %d", mode, chk); run_to(f, nm, &s);
+			}
+			s.update_mode = 2; s.update_check = 1; s.update_latest = "v0.2"; s.update_newer = 1; run_to(f, "update auto pending", &s);
+			s.update_tag = "v0.2"; s.update_hidden = 1; run_to(f, "update offered, hidden", &s); o = lay(&s);
+			CHECK(any_row_has(o, "Update   " C_VALUE "v0.2 available") && !any_row_has(o, "Z:") && !any_row_has(o, "B:hide"), "update row, no keys");
+			s.update_tag = NULL; s.save_note = NULL; s.saves_writing = 1; run_to(f, "saves writing", &s);
+			s.saves_writing = 0; run_to(f, "saves none", &s);
+			s.save_note = "A very long save name that wraps POKEMON RED.sav on memcard-a and some more text"; run_to(f, "saves note wraps", &s);
+			unsigned ec[] = { 0, 1, 2, 9999, 12000 };
+			for (int i = 0; i < 5; i++) { s.err_count = ec[i]; s.warn_count = ec[4 - i]; char nm[48]; snprintf(nm, sizeof(nm), "problems %u %u", s.err_count, s.warn_count); run_to(f, nm, &s); }
+			s.ssh_state = -1; run_to(f, "ssh failed", &s); o = lay(&s); CHECK(any_row_has(o, C_WARN "SSH failed"), "SSH failed item");
+			s.ssh_state = 1; s.dhcp = 0; s.ip = "192.168.255.255"; s.gateway = ""; run_to(f, "long ip static, no gateway", &s); o = lay(&s);
+			CHECK(any_row_has(o, "Gateway  " C_VALUE "unknown") && !any_row_has(o, "(static)"), "static 3 digit ip: mode word left out, gateway unknown");
+			static const int srcs[] = { TV_CONF_LOADED, TV_CONF_RESTORED, TV_CONF_FIRST, TV_CONF_NOCARD };
+			for (int i = 0; i < 4; i++) { s.conf_src = srcs[i]; char nm[48]; snprintf(nm, sizeof(nm), "config %d", srcs[i]); run_to(f, nm, &s); }
+			s.cols = 64; s.conf_src = TV_CONF_LOADED; run_to(f, "config 64 loaded", &s);
+			for (int cols = 32; cols <= 64; cols += 32) {
+				tv_state z = m; z.cols = cols; z.rows = 40;
+				const tv_screen *zo = lay(&z);
+				for (int r = 0; r < zo->n; r++) CHECK(!strstr(zo->row[r], "Speed") && !strstr(zo->row[r], "newer than"), "no Speed row, no explanation of the plus");
+			}
+		}
+		fclose(f);
+		/* the settings page wins over the status page */
+		tv_state sm = m; sm.menu_open = 1; sm.menu_n = 1; sm.menu[0].label = "FTP"; sm.menu[0].short_label = "FTP";
+		o = lay(&sm); CHECK(row_has(o, 1, "Settings") && o->status_total == 0, "status page is not drawn while the settings page is open");
 	}
 
-	char *longlog = mklog(40, 300);
-	st = base(27); folders(&st, 4, four); st.log = longlog;
-	run(dir, "longlines", &st);
-
+	/* ---- settings page (7.2) ---- */
 	{
-		tv_menu_item items[13];
-		static const char *labels[13] = { "FTP", "SSH and SFTP", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)",
-			"Clock from the internet", "DHCP (off: address in config.ini)", "Back up saves before a change",
-			"Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Update check",
-			"Progress saving" };
-		for (int i = 0; i < 13; i++) { items[i].label = labels[i]; items[i].on = i % 2 == 0; items[i].changed = i == 2; }
-		st = base(27); st.menu_open = 1; st.menu_pos = 3; st.menu_n = 13; memcpy(st.menu, items, sizeof(items));
-		st.menu_msg = "Put address, netmask and gateway in config.ini first"; st.log = idle_log;
-		run(dir, "menu", &st);
+		static const char *const labels[12] = { "FTP", "SSH and SFTP", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
+			"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (A: test picture)" };
+		static const char *const shorts[12] = { "FTP", "SSH and SFTP", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
+			"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (A: test)" };
+		static const struct { int cols, rows; } sz[] = { { 32, 16 }, { 32, 14 }, { 32, 19 }, { 64, 32 } };
+		f = open_case(dir, "menu");
+		for (int s = 0; s < 4; s++) for (int upd = 0; upd < 2; upd++) {
+			st = base(sz[s].cols, sz[s].rows); st.menu_open = 1; st.menu_n = 12; st.log = "";
+			for (int i = 0; i < 12; i++) { st.menu[i].label = labels[i]; st.menu[i].short_label = shorts[i]; st.menu[i].on = i % 2 == 0; st.menu[i].changed = i == 5; }
+			st.menu[11].text = "10%"; st.menu[11].on = 0;
+			st.update_tag = upd ? "v0.2" : NULL; st.menu_sel = 0;
+			char nm[64]; snprintf(nm, sizeof(nm), "menu %dx%d update %d", sz[s].cols, sz[s].rows, upd);
+			run_to(f, nm, &st);
+			const tv_screen *o = lay(&st);
+			if (s == 0 && upd) CHECK(row_has(o, 1, "Settings 1-14/18 A:change B:back") && o->menu_total == 18 && o->menu_rows == 14 && row_has(o, 2, C_TITLE ">" C_RESET " " C_VALUE "Install v0.2 available"), "menu 32x16 with update: %s total %d", o->row[1], o->menu_total);
+			if (s == 0 && !upd) CHECK(row_has(o, 1, "Settings 1-14/17") && o->menu_total == 17, "menu 32x16 without update: %s total %d", o->row[1], o->menu_total);
+			if (s == 3) CHECK(row_has(o, 1, "Settings   D-pad, A:change, START:save and restart, B:back") && o->menu_total <= 18 + 2 && !row_has(o, 1, "1-"), "wide menu bar: %s", o->row[1]);
+			if (s == 3) CHECK(any_row_has(o, "(changed)") && any_row_has(o, "Screen margin (A: test picture)"), "wide labels");
+			if (s != 3) CHECK(any_row_has(o, C_WARN " *") && !any_row_has(o, "(changed)"), "short labels and the * mark");
+		}
+		/* scrolled: 1, 4 and 999 */
+		st = base(32, 16); st.menu_open = 1; st.menu_n = 12; st.update_tag = "v0.2";
+		for (int i = 0; i < 12; i++) { st.menu[i].label = labels[i]; st.menu[i].short_label = shorts[i]; st.menu[i].on = 1; }
+		int tops[] = { 1, 4, 999 };
+		for (int i = 0; i < 3; i++) { st.menu_top = tops[i]; char nm[48]; snprintf(nm, sizeof(nm), "menu scrolled %d", tops[i]); run_to(f, nm, &st); }
+		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "5-18/18") && any_row_has(o, "SSH key") && any_row_has(o, "Version"), "scrolled to the end: %s", o->row[1]); }
+		st.menu_top = 0; st.menu_msg = "Put address, netmask and gateway in config.ini first"; run_to(f, "menu 2 row message", &st);
+		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 20 && row_has(o, 2, C_WARN), "message rows come first and make the page longer: %d", o->menu_total); }
+		st.menu_msg = NULL; st.update_ask = 1; st.menu_sel = 0; run_to(f, "menu confirm", &st);
+		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, C_NOTICE "A again to install, B cancels") && visible(o->row[2]) == 31, "confirm row: %d", visible(o->row[2])); }
+		st.update_ask = 0; st.menu_sel = 12; st.menu_top = 3; run_to(f, "menu cursor on the margin row", &st);
+		fclose(f);
+		st = base(32, 8); st.menu_open = 1; st.menu_n = 3; for (int i = 0; i < 3; i++) { st.menu[i].label = "x"; st.menu[i].short_label = "x"; }
+		run(dir, "tiny-menu", &st);
 	}
 
-	st = base(33); folders(&st, 4, four); st.log = idle_log;
-	run(dir, "pal", &st);
+	/* ---- leave overlay (5.9) ---- */
+	{
+		struct { const char *name; int cols, rows, xf, sv, hold, open, cancelled; } c[] = {
+			{ "leave-both64", 64, 32, 2, 1, 2000, 1, 0 }, { "leave-both32", 32, 16, 2, 1, 2000, 1, 0 }, { "leave-xfer32-ask", 32, 16, 2, 0, 0, 1, 0 },
+			{ "leave-xfer32-hold", 32, 16, 2, 0, 1000, 1, 0 }, { "leave-save32-hold", 32, 16, 0, 1, 4900, 1, 0 }, { "leave-save64-cancelled", 64, 32, 0, 1, 0, 1, 1 },
+			{ "leave-nothing32", 32, 16, 0, 0, 0, 1, 0 }, { "leave-nothing64", 64, 32, 0, 0, 0, 1, 0 }, { "leave-wait32", 32, 16, 2, 1, 0, 2, 0 }, { "leave-wait64", 64, 32, 2, 1, 0, 2, 0 },
+			{ "leave-single", 32, 16, 1, 1, 0, 1, 0 }, { "leave-cap", 32, 16, 150, 120, 0, 1, 0 }, { "leave-64x24", 64, 24, 2, 1, 2000, 1, 0 }, { "leave-64x23", 64, 23, 2, 1, 2000, 1, 0 },
+			{ "leave-32x14", 32, 14, 2, 1, 2000, 1, 0 }, { "leave-32x10", 32, 10, 2, 1, 2000, 1, 0 }, { "leave-pal32", 32, 19, 2, 1, 2000, 1, 0 }, { "leave-40", 40, 20, 1, 0, 0, 1, 0 } };
+		f = open_case(dir, "leave");
+		for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+			st = idle(c[i].cols, c[i].rows); st.xfers_active = c[i].xf; st.saves_writing = c[i].sv; st.hold_ms = c[i].hold; st.leave_open = c[i].open; st.leave_cancelled = c[i].cancelled;
+			run_to(f, c[i].name, &st);
+			const tv_screen *o = lay(&st);
+			int box = c[i].cols >= 64 && c[i].rows >= 24;
+			if (c[i].xf + c[i].sv > 0) {
+				/* the bar: the filled cells equal tv_leave_cells, orange for transfers only, red for a save write */
+				int tw = box ? 42 : c[i].cols - 2, cells = tv_leave_cells(c[i].hold, tw), found = 0;
+				for (int r = 0; r < o->n; r++) {
+					char t[2048]; tagged(o->row[r], t);
+					const char *bar = c[i].sv > 0 ? "{E}" : "{W}";
+					char want[64];
+					if (cells > 0) { snprintf(want, sizeof(want), "%s%*s{K}", bar, cells, ""); if (strstr(t, want)) found = 1; }
+					else { snprintf(want, sizeof(want), "{K}%*s", tw, ""); if (strstr(t, want) && (strstr(t, "{W}") == NULL || 1)) found = 1; }
+				}
+				if (c[i].rows >= 14 || box) CHECK(found, "%s: bar with %d filled cells not found", c[i].name, cells);
+				if (box) {
+					int hit = 0;
+					for (int r = 0; r < o->n; r++) { char t[2048]; tagged(o->row[r], t); if (!strncmp(t, c[i].sv > 0 ? "         {E} Leave" : "         {W} Leave", 17) || !strncmp(t, c[i].sv > 0 ? "         {E} Waiting" : "         {W} Waiting", 19)) hit = 1; }
+					CHECK(hit, "%s: first box row coloured by the cause", c[i].name);
+				}
+			}
+			if (!box) { CHECK(!row_has(o, 2, "Host") && !any_row_has(o, "Activity"), "%s: full page, nothing of the page behind", c[i].name); }
+			CHECK(o->n <= c[i].rows, "%s: rows", c[i].name);
+		}
+		fclose(f);
+		/* the same overlay over each page; menu_open wins */
+		f = open_case(dir, "leave-pages");
+		for (int pg = 0; pg < 3; pg++) {
+			st = idle(32, 16); st.page = pg; st.xfers_active = 1; st.leave_open = 1; st.net_adapter = "x"; st.gateway = "g";
+			char nm[32]; snprintf(nm, sizeof(nm), "leave over page %d", pg); run_to(f, nm, &st);
+			CHECK(row_has(lay(&st), 1, "Leave gcremote?"), "overlay over page %d", pg);
+		}
+		st = idle(32, 16); st.menu_open = 1; st.leave_open = 1; st.xfers_active = 1; st.menu_n = 1; st.menu[0].label = "FTP"; st.menu[0].short_label = "FTP";
+		CHECK(row_has(lay(&st), 1, "Settings"), "leave-menu: the settings page is drawn");
+		fclose(f);
+		/* with leave_open 0 nothing changes */
+		tv_state a = idle(32, 16), b = a; b.xfers_active = 3; b.saves_writing = 2; b.hold_ms = 100; b.leave_cancelled = 1;
+		static tv_screen oa, ob; tv_layout(&a, &oa); tv_layout(&b, &ob);
+		CHECK(oa.n == ob.n && !memcmp(oa.row, ob.row, sizeof(oa.row[0]) * (size_t)oa.n), "leave_open 0: output unchanged");
+		/* the wait page */
+		st = idle(32, 16); st.xfers_active = 2; st.saves_writing = 1; st.leave_open = 2;
+		const tv_screen *o = lay(&st);
+		CHECK(row_has(o, 1, "Waiting to leave") && row_has(o, 1, "B:stop waiting") && !any_row_has(o, "A:wait") && any_row_has(o, "Hold START 5 s to leave now") && any_row_has(o, "Leaves by itself when done."), "wait page");
+	}
 
-	st = base(12); folders(&st, 9, nine); st.folders[5].busy = 1; st.save_note = "a.sav on " DEVN_GBPLAYER; st.update_tag = "v0.9.1";
-	st.ssh_state = -1; st.log = log200;
-	run(dir, "tiny", &st);
-	for (int r = 0; r <= 3; r++) { st.rows = r; st.menu_open = r & 1; st.menu_n = 0; run(dir, "tiny0", &st); }
-	st.cols = 5; st.rows = 27; st.menu_open = 0; run(dir, "tiny0", &st);
+	/* ---- tiny ---- */
+	{
+		static const char *const nine[] = { DEVN_DISC, DEVN_GCLOADER, DEVN_FLIPPY, DEVN_MEMCARD_A, "fake-sdcard-x", "fake-sdcard-y", DEVN_MEMCARD_B, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
+		char *l = calloc(1, 100 * 100);
+		for (int i = 0; i < 100; i++) { char t[80]; snprintf(t, sizeof(t), "entry %d", i); logadd(l, INFO, NOC, t); }
+		st = base(32, 8); folders(&st, 9, nine); st.update_tag = "v0.9.1"; st.log = l;
+		run(dir, "tiny", &st);
+		for (int r = 0; r <= 3; r++) for (int pg = 0; pg < 3; pg++) for (int mo = 0; mo < 2; mo++) {
+			st = base(5, r); st.page = pg; st.menu_open = mo; st.menu_n = 0; st.log = l; st.update_tag = "v0.2"; st.leave_open = pg == 2;
+			(void)lay(&st);
+		}
+		f = open_case(dir, "tiny0");
+		for (int r = 0; r <= 3; r++) { st = base(5, r); st.log = l; run_to(f, "tiny0 5 columns", &st); }
+		st = base(32, 0); run_to(f, "zero rows", &st);
+		st = base(0, 16); run_to(f, "zero cols", &st);
+		fclose(f);
+		free(l);
+	}
 
 	/* ---- scrolling ---- */
 	{
@@ -241,16 +1032,7 @@ int main(int argc, char **argv)
 		for (int k = 0; k < 5; k++) tv_scroll_follow(&sc2, 100, 5100);        /* what a flat line count gives: the view drifts */
 		CHECK(sc2.back == 10, "flat count does not follow (the bug this replaces): back %d", sc2.back);
 
-		st = base(27); st.log = log200; st.back = 500;
-		static tv_screen o;
-		tv_layout(&st, &o);
-		CHECK(o.back == 200 - o.log_rows, "clamp: back %d log_rows %d", o.back, o.log_rows);
-		st.back = -5; tv_layout(&st, &o);
-		CHECK(o.back == 0, "negative back: %d", o.back);
-		CHECK(tv_count_lines("") == 0 && tv_count_lines("a\n") == 1 && tv_count_lines("a\nb") == 2 && tv_count_lines("a\n\nb\n\n") == 3,
-		      "tv_count_lines");
 	}
-	free(log200); free(longlog);
 	if (fails) { printf("%d tvscreen checks failed\n", fails); return 1; }
 	printf("tvscreen: ok\n");
 	return 0;

@@ -1,0 +1,674 @@
+# update mode 0 check -1 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 0 check 0 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 0 check 1 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 1 check -1 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}prompt, check failed|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 1 check 0 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}prompt, not checked yet|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 1 check 1 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}prompt, latest v0.1|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 2 check -1 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, check failed|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 2 check 0 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, not checked yet|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update mode 2 check 1 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, latest v0.1|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update auto pending 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# update offered, hidden 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+{D}Update   {V}v0.2 available|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# saves writing 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {O}writing now|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# saves none 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# saves note wraps 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# problems 0 12000 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {V}0 errors{V}, {O}9999+ warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# problems 1 9999 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}1 error{V}, {O}9999 warnings|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# problems 2 2 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}2 errors{V}, {O}2 warnings|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# problems 9999 1 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}9999 errors{V}, {O}1 warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# problems 12000 0 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}9999+ errors{V}, {V}0 warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# ssh failed 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}9999+ errors{V}, {V}0 warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {O}SSH failed|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}192.168.1.1|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# long ip static, no gateway 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}9999+ errors{V}, {V}0 warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.255.255|
+{D}Gateway  {V}unknown|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# config 1 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}9999+ errors{V}, {V}0 warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.255.255|
+{D}Gateway  {V}unknown|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# config 3 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}9999+ errors{V}, {V}0 warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.255.255|
+{D}Gateway  {V}unknown|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}restored, on sdcard-sp2|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# config 2 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}9999+ errors{V}, {V}0 warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.255.255|
+{D}Gateway  {V}unknown|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}defaults, first start|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# config 0 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log B:back Y:settings|
+{D}Problems {E}9999+ errors{V}, {V}0 warning|
+{D}Saves    {O}unfinished: A very long|
+         {O}save name that wraps|
+         {O}POKEMON RED.sav on|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
+{D}         {G}gbplayer   {V}ok Metroid F|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.255.255|
+{D}Gateway  {V}unknown|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {O}defaults, no card|
+# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# config 64 loaded 64x40
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Status                                   X:log B:back Y:settings|
+{D}Problems {E}9999+ errors{V}, {V}0 warnings{V} since start|
+{D}Saves    {O}unfinished: A very long save name that wraps POKEMON|
+         {O}RED.sav on memcard-a and some more text|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy     {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {O}sdcard-b   not formatted|
+{D}         {G}sdcard-sp2 {V}ok 29.7 GB free|
+{D}         {G}gbplayer   {V}ok Metroid Fusion [AMTE01]|
+|
+{D}Services {L}FTP on 2/3{D}  {S}SSH/SFTP/SCP on 1/2{D}  {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}auto, v0.2 pending|
+|
+{D}Network  {V}Broadband Adapter|
+{D}Address  {V}192.168.255.255{D} (static)|
+{D}Gateway  {V}unknown|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}3d 03:12:09|
+{D}Config   {V}config.ini on sdcard-sp2|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0

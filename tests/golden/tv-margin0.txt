@@ -1,0 +1,40 @@
+# margin0-40x20 40x20
+{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit          |
+{N}Update v0.2 available                   |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a {G}sdcard-sp2|
+        {G}gbplayer|
+{D}Clients {Q:h}1/2{S} SSH{D} {Q:s}1/4{G} SMB{D} {Q:f}2/3{L} FTP|
+{K}Activity                                |
+ {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
+ {D}>{V} memcard-a: card remounted|
+ {O}>{W} SSH: password rejected{D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+# rows=15 log_rows=9 back=0 status=0/0 menu=0/0
+# margin0-80x40 80x40
+{T}gcremote v0.1+                                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                                  |
+{N}Update v0.2 available                                                           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}1/2{S} SSH{D} {Q:s}1/4{G} SMB{D} {Q:f}2/3{L} FTP|
+{K}Activity                                                                        |
+ {D}>{V} gcremote v0.1+ (a1b2c3d) started, network up on 192.168.1.23|
+ {Q:s}1{D} {V}opened /games/GameCube/Metroid Prime (USA) (v1.02)/game.iso from flippy|
+ {Q:f}2{D} {V}STOR /sdcard-sp2/saves/zelda-wind-waker-save-slot-1-2026-12-03.gci finished|
+   {V}OK|
+ {O}>{W} SSH: password rejected for gamecube from 192.168.1.40 (retry){D}|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-b: card found, but it is not formatted|
+ {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
+ {D}>{V} memcard-a: card remounted|
+ {O}>{W} SSH: password rejected{D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+# rows=21 log_rows=30 back=0 status=0/0 menu=0/0

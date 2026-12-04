@@ -1,46 +1,124 @@
-/* tvscreen.h - what the TV shows, as text rows, from a state (no hardware here: tested on Linux) */
+/* tvscreen.h - what the TV shows, as text rows, from a state (no hardware here: tested on Linux).
+   The rows carry colour codes that tvdraw.c understands (local/PLAN-crt-video.md, sections 5 and 6). */
 #ifndef TVSCREEN_H
 #define TVSCREEN_H
 
-#define C_TITLE   "\x1b[44m\x1b[37;1m"     /* white on blue */
-#define C_LABEL   "\x1b[40m\x1b[36;1m"     /* bright cyan */
-#define C_VALUE   "\x1b[40m\x1b[37;1m"     /* bright white */
-#define C_DIM     "\x1b[40m\x1b[37m"       /* grey */
-#define C_GOOD    "\x1b[40m\x1b[32;1m"     /* bright green */
-#define C_WARN    "\x1b[40m\x1b[33;1m"     /* bright yellow */
-#define C_RESET   "\x1b[40m\x1b[37m"
+/* colours: bars and bands (background set, text white), text colours on black */
+#define C_TITLE      "\x1b[108m\x1b[37;1m"     /* bright white on the darkest navy (0,16,80): the title bar */
+#define C_KEY        "\x1b[109m\x1b[37;1m"     /* bright white on the medium dark blue (28,76,180): page bars, Activity bar */
+#define C_ACT        C_KEY
+#define C_NOTICE     "\x1b[110m\x1b[30m"       /* black on light grey (200,200,200): the update notice */
+#define C_LABEL      "\x1b[40m\x1b[36;1m"      /* bright cyan (also FTP) */
+#define C_FTP        C_LABEL
+#define C_VALUE      "\x1b[40m\x1b[37;1m"      /* bright white */
+#define C_DIM        "\x1b[40m\x1b[37m"        /* grey */
+#define C_GOOD       "\x1b[40m\x1b[32;1m"      /* bright green (also SMB) */
+#define C_SMB        C_GOOD
+#define C_SSH        "\x1b[40m\x1b[35;1m"      /* bright magenta */
+#define C_WARN       "\x1b[40m\x1b[112m"       /* ORANGE text (224,96,0) on black */
+#define C_WARNBAR    "\x1b[37;1m\x1b[111m"     /* white on orange: warning band, warning box */
+#define C_ERRBAR     "\x1b[41m\x1b[37;1m"      /* white on red: error band, error box */
+#define C_MARK_WARN  C_WARN                    /* the > of a warning entry */
+#define C_MARK_ERR   "\x1b[40m\x1b[31;1m"      /* the > of an error entry: bright red text */
+#define C_FRAME_ERR  C_ERRBAR
+#define C_FRAME_WARN C_WARNBAR
+#define C_SQ_SMB     "\x1b[30m\x1b[102m"       /* number squares: black digit on the protocol colour */
+#define C_SQ_FTP     "\x1b[30m\x1b[106m"
+#define C_SQ_SSH     "\x1b[30m\x1b[105m"
+#define C_RESET      "\x1b[40m\x1b[37m"
 
-#define TV_MAX_ROWS     40
+#define TV_UP   "\x01"                         /* the two triangle glyphs of the title bar */
+#define TV_DOWN "\x02"
+
+#ifndef TV_MAX_ROWS
+#define TV_MAX_ROWS     48
+#endif
 #define TV_ROW_BYTES    512
 #define TV_MAX_FOLDERS  16
 #define TV_MENU_MAX     16
 
-typedef struct { const char *name; int busy; } tv_folder;
-typedef struct { const char *label; int on, changed; } tv_menu_item;
+enum { TV_PAGE_MAIN, TV_PAGE_STATUS, TV_PAGE_LOG };
+enum { TV_KEY_OTHER, TV_KEY_X, TV_KEY_B, TV_KEY_A };
+enum { TV_CONF_NOCARD, TV_CONF_LOADED, TV_CONF_FIRST, TV_CONF_RESTORED };      /* where the settings came from */
+
+/* the two prefix bytes of a log ring entry (5.1) */
+enum { TV_LV_INFO = 1, TV_LV_WARN = 2, TV_LV_ERR = 3 };
+#define TV_CL_NONE 0x04                        /* client byte: a system line; else tv_client_byte() */
+#define TV_PROTO_SMB 1
+#define TV_PROTO_FTP 2
+#define TV_PROTO_SSH 3
 
 typedef struct {
-	int cols, rows;                       /* CON_GetMetrics */
-	const char *version, *build;
-	int net_ready; const char *status;    /* server_ready, status_text */
+	const char *name; int busy;
+	long long free_bytes;                      /* -1 unknown */
+	const char *note;                          /* cartridge game name or NULL */
+	int unformatted;                           /* a card that cannot be mounted: the status page only */
+} tv_folder;
+typedef struct { const char *label, *short_label, *text; int on, changed; } tv_menu_item;    /* text NULL = an on/off item */
+
+typedef struct {
+	int cols, rows;                            /* the grid of tv_geometry */
+	const char *version, *build_mark, *git_hash;   /* "0.1", "" or "+", "a1b2c3d" */
+	int page;                                  /* TV_PAGE_* */
+	int net_ready; const char *status;         /* server_ready, status_text */
 	const char *ip, *host; int dhcp, netbios, smb, ftp, ssh, ssh_state;
 	int nfolders; tv_folder folders[TV_MAX_FOLDERS];
-	int ftp_n, ftp_max, ssh_n, ssh_max, smb_n;
-	const char *save_note;                /* NULL or "" = none */
-	const char *update_tag;               /* NULL = not shown */
-	const char *log;                      /* whole log, oldest first, '\n' between lines */
-	int back;                             /* lines scrolled back, 0 = newest */
-	int menu_open, menu_pos, menu_n; tv_menu_item menu[TV_MENU_MAX]; const char *menu_msg;
+	int ftp_n, ftp_max, ssh_n, ssh_max, smb_n, smb_max;
+	unsigned up_bps, down_bps;                 /* bits per second sent / received over the last second */
+	const char *log;                           /* whole log, oldest first, '\n' between entries, two prefix bytes each */
+	int back;                                  /* entries scrolled back on the log page */
+	int err_new, warn_new, blink;              /* the box behind X:status (5.8) */
+	/* update */
+	const char *update_tag;                    /* NULL = no update offered */
+	int update_hidden, update_ask;
+	int update_mode, update_check, update_newer; const char *update_latest;
+	/* status page */
+	unsigned uptime_s; const char *net_adapter, *gateway;
+	const char *save_note; int saves_writing; unsigned err_count, warn_count;
+	int conf_src; const char *conf_card;
+	int top;                                   /* status page: rows scrolled */
+	/* settings page */
+	int menu_open, menu_sel, menu_top, menu_n; tv_menu_item menu[TV_MENU_MAX]; const char *menu_msg;
 	const char *ssh_key;
+	/* leave overlay */
+	int xfers_active, hold_ms, leave_open, leave_cancelled;      /* leave_open: 0 closed, 1 ask or hold, 2 waiting after A */
 } tv_state;
 
 typedef struct {
-	int n;                                /* rows filled, 0..rows-1 (the last row is never used) */
-	int log_rows;                         /* rows the activity got (for the page step) */
-	int back;                             /* st->back clamped to what the log holds */
-	char row[TV_MAX_ROWS][TV_ROW_BYTES];  /* colour codes included, cut at cols - 1 visible chars */
+	int n;                                     /* rows filled */
+	int log_rows;                              /* log rows of the page (for the page step) */
+	int back;                                  /* st->back clamped to what the log holds */
+	int status_rows, status_total;             /* status page: rows shown, rows in all (0 when it is not drawn) */
+	int menu_rows, menu_total;                 /* settings page */
+	char row[TV_MAX_ROWS][TV_ROW_BYTES];       /* colour codes included, exactly cols visible characters at most */
 } tv_screen;
 
 void tv_layout(const tv_state *st, tv_screen *out);
+
+/* ---- pure helpers (tested) ---- */
+void tv_fmt_bits(char *out, unsigned long long bps, int spaced);     /* "880Kbps", spaced "880 Kbps"; out at least 12 bytes */
+void tv_fmt_uptime(char *out, unsigned secs);                        /* "3d 03:12:09" or "1:01:01"; out at least 16 */
+void tv_fmt_size(char *out, long long bytes);                        /* "830 MB", "12.4 GB", "" when unknown; out at least 16 */
+const char *tv_adapter_name(const char *ifname);
+int tv_log_level(const char *line);                                  /* TV_LV_*, from the words of 5.1 */
+int tv_service(const char *line, int *tag_len);                      /* 0 system, TV_PROTO_*; tag_len = bytes of "TAG: " */
+int tv_client_byte(int proto, int num);                              /* proto 1..3, num 1..4 */
+int tv_client_decode(int byte, int *proto, int *num);                /* 1 when it names a client */
+int tv_page_key(int page, int key);                                  /* the new page for TV_KEY_X / TV_KEY_B */
+void tv_title_row(char *out, size_t n, const tv_state *st, int w);
+
+enum { TV_UPD_MAIN, TV_UPD_ROW, TV_UPD_MENU, TV_UPD_OTHER };
+enum { TV_UPD_PASS, TV_UPD_CONSUMED, TV_UPD_INSTALL };
+int tv_update_key(int *ask, int *hidden, int offer, int where, int key);
+int tv_menu_top(int sel_row, int top, int rows_shown, int total);    /* the smallest scroll that keeps the cursor row visible */
+
+#define TV_LEAVE_HOLD_MS 5000
+typedef enum { TV_LEAVE_NOW, TV_LEAVE_ASK, TV_LEAVE_HOLD, TV_LEAVE_GO } tv_leave_state;
+tv_leave_state tv_leave_step(int held_ms, int xfers, int saves);
+int tv_leave_secs(int held_ms);
+int tv_leave_cells(int held_ms, int width);
+void tv_leave_counts(char *out, int n, int xfers, int saves, int with_running);
+void tv_busy_text(char *out, int n, int xfers, int saves);
 
 /* scrolling: held keys in, lines to move out; repeat and the C-stick speed live here */
 typedef struct { int up, down, left, right, stick_y; } tv_input;

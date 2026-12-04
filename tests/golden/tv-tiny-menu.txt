@@ -1,0 +1,10 @@
+# tiny-menu 32x8
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Settings 1-6/8 A:change B:back  |
+{T}>{D} {L}x                        {D}off|
+  {L}x                        {D}off|
+  {L}x                        {D}off|
+  {V}Save and restart|
+{L} Version   {V}v0.1+{D} (a1b2c3d)|
+{L} SSH key|
+# rows=8 log_rows=0 back=0 status=0/0 menu=6/8

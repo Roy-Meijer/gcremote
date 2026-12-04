@@ -1,8 +1,11 @@
-# nonet 72x27
-{T} gcremote 0.1                   Y: settings  START: back to the loader |
-{L} Network   {W}No answer from the router (cable?), try 12|
-{L} Folders   {G}flippy  {G}memcard-a|
-{D} Activity -------------------------------------------------------------|
-{D} Cards checked|
-{D} Network: No answer from the router (cable?), try 1|
-# rows=6 log_rows=22 back=0
+# nonet 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Network {O}No answer from the|
+        {O}router (cable?), try 12|
+{D}Devices {G}flippy {G}memcard-a|
+{K}Activity                        |
+ {D}>{V} Cards checked|
+ {D}>{V} Network: No answer from the|
+   {V}router (cable?), try 1|
+# rows=9 log_rows=10 back=0 status=0/0 menu=0/0

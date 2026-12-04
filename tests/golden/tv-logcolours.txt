@@ -1,0 +1,59 @@
+# logcolours 32 32x60
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Log a1b2c3d 1-21/21       B:back|
+ {Q:s}1{D} {V}opened /games/a.iso|
+ {Q:f}2{D} {V}STOR /x OK|
+ {Q:h}1{D} {V}gamecube logged in|
+ {Q:h}2{D} {V}get /x|
+ {Q:h}1{D} {V}put y|
+ {Q:h}2{D} {V}ls|
+ {D}>{V} SSH: ready|
+ {D}>{V} SMB: out of memory|
+ {D}>{V} Update v0.2 available|
+ {D}>{V} sdcard-b: SD card removed|
+ {D}>{V} no tag at all|
+ {D}>{V} memcard-a: card taken out|
+ {D}>{V} memcard-a: card remounted|
+ {D}>{V} sdcard-b: card found, but it|
+   {V}is not formatted|
+ {O}>{W} SSH: password rejected{D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+ {O}>{W} SSH: password rejected for{D}|
+  {W} gamecube{D}|
+ {R}>{E} FTP: write failed{D}|
+ {O}>{W} SSH: password rejected for{D}|
+  {W} gamecube from 192.168.1.40 ({D}|
+  {W} key accepted later, retry{D}|
+  {W} now){D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+  {E} while copying /saves/zelda-{D}|
+  {E} wind-waker.gci{D}|
+ {D}>{V} bytes ??? done|
+# rows=30 log_rows=46 back=0 status=0/0 menu=0/0
+# logcolours 64 64x40
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Log a1b2c3d  lines 1-21 of 21       D-pad:lines L/R:pages B:back|
+ {Q:s}1{D} {V}opened /games/a.iso|
+ {Q:f}2{D} {V}STOR /x OK|
+ {Q:h}1{D} {V}gamecube logged in|
+ {Q:h}2{D} {V}get /x|
+ {Q:h}1{D} {V}put y|
+ {Q:h}2{D} {V}ls|
+ {D}>{V} SSH: ready|
+ {D}>{V} SMB: out of memory|
+ {D}>{V} Update v0.2 available|
+ {D}>{V} sdcard-b: SD card removed|
+ {D}>{V} no tag at all|
+ {D}>{V} memcard-a: card taken out|
+ {D}>{V} memcard-a: card remounted|
+ {D}>{V} sdcard-b: card found, but it is not formatted|
+ {O}>{W} SSH: password rejected{D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+ {O}>{W} SSH: password rejected for gamecube{D}|
+ {R}>{E} FTP: write failed{D}|
+ {O}>{W} SSH: password rejected for gamecube from 192.168.1.40 (key{D}|
+  {W} accepted later, retry now){D}|
+ {R}>{E} sdcard-sp2: write failed while copying /saves/zelda-wind-{D}|
+  {E} waker.gci{D}|
+ {D}>{V} bytes ??? done|
+# rows=25 log_rows=38 back=0 status=0/0 menu=0/0
