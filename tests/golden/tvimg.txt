@@ -18,3 +18,8 @@ leave-both-480i-ntsc 640x480 cols=32 rows=16 crc=f49ea35c
 leave-xfer-480i-ntsc 640x480 cols=32 rows=16 crc=2df4745a
 worst-480i-ntsc 640x480 cols=32 rows=16 crc=607c2972
 nonotice-480i-ntsc 640x480 cols=32 rows=16 crc=ce0d6074
+testpic-480i-m10 640x480 cols=32 rows=16 crc=8911b42e
+testpic-480p-m10 640x480 cols=64 rows=32 crc=0ed82b25
+testpic-240p-m5 640x240 cols=36 rows=18 crc=3e60ed50
+testpic-576i-m15 640x576 cols=28 rows=16 crc=2728acd0
+testpic-480p-m0 640x480 cols=80 rows=40 crc=aa0d7a72

@@ -493,6 +493,36 @@ static void test_images(const char *dir)
 		}
 		free(fb);
 	}
+	/* the test picture (7.3): 480 lines at margin 10, 240p at margin 5, 576i at margin 15, 480p at margin 0 */
+	{
+		static const struct { const char *name; tv_video v; } tp[] = {
+			{ "testpic-480i-m10", { 640, 480, 640, 480, NTSC_INT, 10 } }, { "testpic-480p-m10", { 640, 480, 640, 480, NTSC_PROG, 10 } },
+			{ "testpic-240p-m5", { 640, 240, 640, 480, NTSC_DS, 5 } }, { "testpic-576i-m15", { 640, 576, 640, 576, PAL_INT, 15 } }, { "testpic-480p-m0", { 640, 480, 640, 480, NTSC_PROG, 0 } } };
+		for (unsigned i = 0; i < sizeof(tp) / sizeof(tp[0]); i++) {
+			tv_geometry(&tp[i].v, &g);
+			size_t size = (size_t)g.stride * g.height;
+			fb = new_fb(&g);
+			tv_draw_test(fb, &tp[i].v, &g);
+			fprintf(imgf, "%s %dx%d cols=%d rows=%d crc=%08x\n", tp[i].name, g.width, g.height, g.cols, g.rows, crc32_of(fb, size));
+			write_ppm(tp[i].name, fb, &g);
+			/* the four corner markers are bright red, the green frame sits on the text box, the picture has no stray word outside the palette */
+			CHECK(word_at(fb, &g, 0, 0) == 0x515A51F0u && word_at(fb, &g, g.width - 2, 0) == 0x515A51F0u && word_at(fb, &g, 0, g.height - 1) == 0x515A51F0u &&
+			      word_at(fb, &g, g.width - 2, g.height - 1) == 0x515A51F0u, "%s: corner markers", tp[i].name);
+			if (g.cols > 0) CHECK(word_at(fb, &g, g.x0, g.y0 + 2 * g.ch) == tv_colour[10] && word_at(fb, &g, g.x0 + g.cols * g.cw - 2, g.y0 + 2 * g.ch) == tv_colour[10], "%s: green frame on the text box edges", tp[i].name);
+			int bad = 0;
+			for (int line = 0; line < g.height; line++) for (int x = 0; x < g.width; x += 2) {
+				unsigned w = word_at(fb, &g, x, line); int ok = 0;
+				for (int k = 0; k < 20; k++) if (w == tv_colour[k]) ok = 1;
+				if (!ok) bad++;
+			}
+			if (g.cw == 16 && g.ch == 24) CHECK(bad == 0, "%s: %d words outside the palette", tp[i].name, bad);       /* the 1.5x rows of the other modes blend */
+			/* the margin number is in the text: "Margin: N%" is drawn, so the middle rows are not empty */
+			int lit = 0;
+			for (int x = g.width / 4; x < 3 * g.width / 4; x += 2) if (word_at(fb, &g, x, g.height / 2 - 3 * g.ch + g.ch / 2) == tv_colour[15]) lit = 1;
+			CHECK(lit, "%s: title text drawn", tp[i].name);
+			free(fb);
+		}
+	}
 	fclose(imgf);
 }
 

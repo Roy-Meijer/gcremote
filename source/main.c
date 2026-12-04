@@ -2045,6 +2045,7 @@ static const menu_item menu_items[] = {
 static int menu_open, menu_pos, menu_top, menu_val[MENU_N];
 static const char *menu_msg = "";
 static u32 tv_update_ask_since;                 /* when the first A on the Install row was pressed */
+static int test_open, test_dirty;               /* the test picture is on the screen / has to be drawn again */
 
 /* the margin in percent per side: the value being changed while the settings page is open, else the saved one */
 static int margin_in_use(void)
@@ -2065,6 +2066,14 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		menu_top = 0;
 		menu_msg = "";
 		tv_update_ask = 0;
+		return;
+	}
+	if (test_open) {                                                            /* the test picture: Left and Right change the margin, A, B or START go back to the settings */
+		for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) {
+			if ((down & PAD_BUTTON_LEFT) && menu_val[i] > 0) { menu_val[i]--; test_dirty = 1; }
+			if ((down & PAD_BUTTON_RIGHT) && menu_val[i] < 15) { menu_val[i]++; test_dirty = 1; }
+		}
+		if (down & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_START)) test_open = 0;
 		return;
 	}
 	if (!down) return;
@@ -2088,6 +2097,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 	if (it >= 0 && it < MENU_N && menu_items[it].kind == MENU_MARGIN) {
 		if ((down & PAD_BUTTON_LEFT) && menu_val[it] > 0) menu_val[it]--;
 		if ((down & PAD_BUTTON_RIGHT) && menu_val[it] < 15) menu_val[it]++;
+		if (down & PAD_BUTTON_A) { test_open = 1; test_dirty = 1; return; }       /* A on the margin row: the test picture */
 	}
 	if ((down & PAD_BUTTON_A) && it >= 0 && it < MENU_N && menu_items[it].kind == MENU_BOOL) {
 		if (menu_items[it].val == &cfg.dhcp && menu_val[it] && !conf_ip(cfg.address))
@@ -2123,6 +2133,7 @@ static tv_screen tv_cur, tv_old;
 static tv_scroll tv_sc;
 static int tv_page;                             /* TV_PAGE_MAIN, TV_PAGE_STATUS or TV_PAGE_LOG; the settings page is drawn over any of them */
 static tv_geom tv_g, tv_g_last;                 /* the text grid of the video mode in use, and the one the screen was last drawn with */
+static int tv_was_test;                         /* the test picture was the last thing drawn: the text rows have to be drawn again */
 
 #endif
 
@@ -2137,6 +2148,16 @@ static void draw_screen(void)
 		DCFlushRange(fb, tv_g.stride * tv_g.height);
 		memset(&tv_old, 0, sizeof(tv_old));
 		tv_g_last = tv_g;
+	}
+	if (test_open) {                                          /* the test picture owns the screen */
+		if (test_dirty || memcmp(&tv_g, &tv_g_last, sizeof(tv_g))) { tv_draw_test(fb, &v, &tv_g); DCFlushRange(fb, tv_g.stride * tv_g.height); test_dirty = 0; tv_was_test = 1; }
+		return;                                               /* before the log copy: log_dirty stays set, that is fine */
+	}
+	if (tv_was_test) {                                        /* back from the test picture: black, then every row again */
+		tv_clear(fb, &tv_g);
+		DCFlushRange(fb, tv_g.stride * tv_g.height);
+		memset(&tv_old, 0, sizeof(tv_old));
+		tv_was_test = 0;
 	}
 	char *copy = malloc(LOG_SIZE + 1);
 	if (!copy) return;
