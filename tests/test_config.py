@@ -226,6 +226,23 @@ s = Server(ini="", files={"config.ini.new": "[security]\npassword = secret88\n",
 check("empty config.ini with .new and .bak: the .new is used", "restored from config.ini.new" in s.text() and "password = secret88" in s.ini(), (s.text()[-400:], s.ini()[:200]))
 s.stop()
 
+# a .new beside a good config.ini is stale (a crash before the replace finished): removed at start, never used later
+s = Server(ini="[ftp]\nenabled = on\n", files={"config.ini.new": "[security]\npassword = stale99\n", "config.ini.bak": "[security]\npassword = secret77\n"})
+gcd = os.path.join(s.run, "flippyroot", ".gcremote")
+check("a stale config.ini.new next to a good config.ini is removed", not os.path.exists(os.path.join(gcd, "config.ini.new")) and "leftover config.ini.new" in s.text(), (os.listdir(gcd), s.text()[-300:]))
+check("... config.ini is untouched, the stale password is not in it", "stale99" not in s.ini() and "enabled = on" in s.ini(), s.ini()[:200])
+s.stop()
+
+# a half written .new (no final newline) with config.ini deleted: not used, the defaults come, no stale password
+s = Server(files={"config.ini.new": "[security]\npassword = stale9"})
+check("missing config.ini with a cut-off .new: not used", "cut off" in s.text() and "stale9" not in s.ini() and "nothing to restore" in s.text(), (s.text()[-400:], s.ini()[:200]))
+s.stop()
+
+# an empty config.ini with a cut-off .new: the .bak is the next best
+s = Server(ini="", files={"config.ini.new": "[security]\npassword = stale9", "config.ini.bak": "[security]\npassword = secret77\n"})
+check("empty config.ini with a cut-off .new: restored from the .bak", "restored from config.ini.bak" in s.text() and "password = secret77" in s.ini(), (s.text()[-400:], s.ini()[:200]))
+s.stop()
+
 print("\nconfig: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
 sys.exit(1 if fails else 0)
