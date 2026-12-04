@@ -34,6 +34,7 @@ FTP_PORT=$PORT python3 "$HERE/test_sftp.py" "$RUN" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_memcard.py" "$RUN" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_net.py" "$RUN" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_smb.py" "$RUN" || RC=1
+"$HERE/check_tvscreen.sh" "$PARENT" || RC=1
 kill $NTP 2>/dev/null
 kill -TERM $SRV 2>/dev/null
 for i in $(seq 50); do kill -0 $SRV 2>/dev/null || break; sleep 0.1; done

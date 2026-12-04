@@ -1,0 +1,32 @@
+# smb-only-no-netbios 72x27
+{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{L} Connect   {V}\\192.168.1.23\gc{D} (DHCP)|
+{L} Folders   {G}flippy  {G}sd-slot-b|
+{L} Clients   {D}none|
+{D} Activity -------------------------------------------------------------|
+{D} x|
+# rows=6 log_rows=21 back=0
+# ftp-ssh-only 72x27
+{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{L} Connect   {V}192.168.1.23{D} (DHCP)|
+{L} Folders   {G}flippy  {G}sd-slot-b|
+{L} Clients   {D}none|
+{D} Activity -------------------------------------------------------------|
+{D} x|
+# rows=6 log_rows=21 back=0
+# all-off 72x27
+{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{L} Connect   {V}192.168.1.23{D} (DHCP){W}   all services are off (Y: settings)|
+{L} Folders   {G}flippy  {G}sd-slot-b|
+{L} Clients   {D}none|
+{D} Activity -------------------------------------------------------------|
+{D} x|
+# rows=6 log_rows=21 back=0
+# fixed-address 72x27
+{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{L} Connect   {V}\\gamecube\gc   {V}192.168.1.23{D} (fixed)|
+{L} Folders   {G}flippy  {G}sd-slot-b|
+{L} Clients   {D}none|
+{D} Activity -------------------------------------------------------------|
+{D} x|
+# rows=6 log_rows=21 back=0

@@ -1,0 +1,28 @@
+# longlines 72x27
+{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{L} Connect   {V}\\gamecube\gc   {V}192.168.1.23{D} (DHCP)|
+{L} Folders   {G}flippy  {G}sd-slot-b  {G}memcard-a  {G}gb-player|
+{L} Clients   {D}none|
+{D} Activity -------------------------------------------------------------|
+{D} SMB: line 20 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} Shell: line 21 pqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} FTP: line 22 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} SMB: line 23 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} Shell: line 24 pqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} FTP: line 25 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} SMB: line 26 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} Shell: line 27 pqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} FTP: line 28 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} SMB: line 29 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} Shell: line 30 pqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} FTP: line 31 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} SMB: line 32 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} Shell: line 33 pqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} FTP: line 34 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} SMB: line 35 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} Shell: line 36 pqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} FTP: line 37 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} SMB: line 38 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} Shell: line 39 pqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+{D} FTP: line 40 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|
+# rows=26 log_rows=21 back=0

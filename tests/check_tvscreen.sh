@@ -1,0 +1,19 @@
+#!/bin/bash
+# Golden-text tests of the TV layout (source/tvscreen.c). UPDATE_GOLDEN=1 rewrites tests/golden/tv-*.txt.
+# usage: check_tvscreen.sh <scratch dir>
+HERE=$(cd "$(dirname "$0")" && pwd); S=${1:?scratch dir}; rc=0
+gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -I "$HERE/../source" \
+    "$HERE/../source/tvscreen.c" "$HERE/test_tvscreen.c" -o "$HERE/test_tvscreen" || exit 2
+OUT=$(mktemp -d "$S/tvgolden.XXXXXX") || exit 2
+"$HERE/test_tvscreen" "$OUT" || rc=1
+if [ -n "${UPDATE_GOLDEN:-}" ]; then
+	mkdir -p "$HERE/golden"; cp "$OUT"/tv-*.txt "$HERE/golden/"; echo "golden files written"
+else
+	for f in "$OUT"/tv-*.txt; do
+		g="$HERE/golden/$(basename "$f")"
+		[ -f "$g" ] || { echo "no golden file for $(basename "$f")"; rc=1; continue; }
+		diff -u "$g" "$f" || rc=1
+	done
+fi
+rm -rf "$OUT"
+exit $rc

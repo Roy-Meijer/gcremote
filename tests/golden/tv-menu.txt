@@ -1,0 +1,24 @@
+# menu 72x27
+{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{T} Settings   D-pad, A: change, START: save and restart, B: back|
+|
+{L}  FTP                                  {G}on|
+{L}  SSH and SFTP                         {D}off|
+{L}  SMB (Windows file sharing)           {G}on{W}  (changed)|
+{L}{T}> SMB guests                           {D}off|
+{L}  Network name (NetBIOS)               {G}on|
+{L}  Clock from the internet              {D}off|
+{L}  DHCP (off: address in config.ini)    {G}on|
+{L}  Back up saves before a change        {D}off|
+{L}  Keep cartridge ROMs on the card      {G}on|
+{L}  Uploads replace saves                {D}off|
+{L}  GBA on the link cable                {G}on|
+{L}  Faster network driver (test)         {D}off|
+{L}  Progress saving                      {G}on|
+{V}  Save and restart|
+|
+{L} Version   {V}0.9.0{D}  (build 2026-12-04a)|
+{L} SSH key   {D}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
+|
+{W} Put address, netmask and gateway in config.ini first|
+# rows=22 log_rows=0 back=0
