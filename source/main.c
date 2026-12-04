@@ -128,6 +128,12 @@ static u32 log_pos, log_fill;
 static int log_dirty = 1;
 static u32 log_lines;                 /* every line ever said: once the ring is full the lines in it stay flat, the scrolled-back view follows this */
 
+/* Network totals for the speeds in the title bar (PLAN-crt-video.md 5.3): bytes the services sent (tx) and received (rx). 32 bit, wrap safe because only
+ * differences are used (libogc2 on PowerPC has no lock free 64 bit atomics). FTP counts in send_all() and at its two receive sites, SSH in ssh_io_send/recv, SMB by payload. */
+static atomic_uint net_tx_bytes, net_rx_bytes;
+static inline void net_count_tx(unsigned n) { atomic_fetch_add_explicit(&net_tx_bytes, n, memory_order_relaxed); }
+static inline void net_count_rx(unsigned n) { atomic_fetch_add_explicit(&net_rx_bytes, n, memory_order_relaxed); }
+
 static atomic_uint log_err_count, log_warn_count;     /* errors and warnings said since start (the status page and the blinking box, PLAN-crt-video.md 5.7 and 5.8) */
 
 /* One log line. The ring stores TWO prefix bytes in front of every line (they can not occur in the text: control characters become '?'):
@@ -1113,6 +1119,7 @@ static int send_all(s32 sock, const void *data, int len)
 	while (len > 0) {
 		int n = net_send(sock, p, len > 32768 ? 32768 : len, 0);
 		if (n <= 0) return -1;
+		net_count_tx((unsigned)n);
 		p += n;
 		len -= n;
 	}
@@ -1170,6 +1177,7 @@ static int read_cmd(session *s, char *out, int max)
 		}
 		int r = net_recv(s->ctrl, s->rbuf + s->rlen, sizeof(s->rbuf) - 1 - s->rlen, 0);
 		if (r <= 0) return 0;
+		net_count_rx((unsigned)r);
 		s->rlen += r;
 	}
 }
@@ -1426,6 +1434,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 		int n = net_recv(d, b[cur] + fill, IO_SIZE - fill, 0);
 		if (n < 0) { fail = 1; break; }
 		if (n == 0) break;
+		net_count_rx((unsigned)n);
 		fill += n;
 		if (fill == IO_SIZE) {                      /* written while the next block arrives */
 			if (pending) {
@@ -2098,6 +2107,19 @@ static void draw_screen(void)
 	st->save_note = tv_save_note;
 	st->update_tag = update_offer[0] && !update_tv_later ? update_offer : NULL;
 	st->log = copy;
+	{                                                                /* the speeds: the average of the last second, worked out once a second (5.3) */
+		static u32 net_t0, net_tx0, net_rx0;
+		static unsigned up_bps, down_bps;
+		u32 t = now_ms(), tx = atomic_load(&net_tx_bytes), rx = atomic_load(&net_rx_bytes);
+		if (!net_t0) { net_t0 = t ? t : 1; net_tx0 = tx; net_rx0 = rx; }
+		else if (t - net_t0 >= 1000) {
+			u32 dt = t - net_t0;
+			up_bps = (unsigned)((u64)(tx - net_tx0) * 8000 / dt);
+			down_bps = (unsigned)((u64)(rx - net_rx0) * 8000 / dt);
+			net_t0 = t; net_tx0 = tx; net_rx0 = rx;
+		}
+		st->up_bps = up_bps; st->down_bps = down_bps;
+	}
 	st->menu_open = menu_open; st->menu_sel = menu_pos; st->menu_msg = menu_msg;
 	st->menu_n = MENU_N < TV_MENU_MAX ? MENU_N : TV_MENU_MAX;
 	for (int i = 0; i < st->menu_n; i++) {
