@@ -78,6 +78,8 @@ static u64 boot_time;
 static int launch_dev = -1;               /* card gcremote was started from, if known */
 static char ssh_password[64];             /* one password for every service; "" = none (config.ini) */
 
+enum { UPD_OFF, UPD_PROMPT, UPD_AUTO };
+
 typedef struct {                          /* config.ini, see config_impl.h */
 	int dhcp;
 	char address[16], netmask[16], gateway[16], dns[16];
@@ -89,15 +91,19 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int fast_driver;
 	int gb_player, rom_cache;             /* [gameboy] player: GBPL_OFF / GBPL_GBA / GBPL_GB; [backup] cache_roms */
 	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all */
+	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 0, 20 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 0, 20, 1 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
 static int sockets_in_use(void);
 static char ssh_fingerprint[64] = "(no key yet)";
 static int ssh_ready;                     /* 0 not (yet) started, 1 running, -1 failed */
+static char update_offer[48];             /* tag of a newer release waiting for an answer (prompt mode), "" = none */
+static atomic_int update_go;              /* the TV said yes to the offer */
+static int update_tv_later;               /* the TV said later: it stops showing the offer (shells still ask) */
 static char launch_path[128] = "unknown";
 
 static const char *months[] = {"Jan","Feb","Mar","Apr","May","Jun",
@@ -1403,6 +1409,7 @@ static void site_info(session *s)
 	reply(s, " cards%s", cards);
 	reply(s, " started from %s", launch_path);
 	reply(s, " ssh %s", ssh_ready > 0 ? ssh_fingerprint : "off");
+	if (update_offer[0]) reply(s, " update %s is available (this is %s)", update_offer, VERSION);
 	reply(s, " sessions %d of %d, you are %d", n, MAX_SESSIONS, s->id);
 	reply(s, " free memory %u KB", (u32)SYS_GetArena1Size() / 1024);
 	reply(s, "211 End");
@@ -2000,6 +2007,8 @@ static void draw_screen(void)
 
 	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 1 - (int)strlen(" gcremote " BUILD), "Y: settings  START: back to the loader ");
 
+	if (update_offer[0] && !update_tv_later) scr_row(1, C_WARN, " Update %s available: A install, B later", update_offer);
+	else scr_row(1, "", "");
 	if (server_ready) scr_row(2, C_LABEL, " Address   " C_VALUE "%s" C_DIM " (%s)   name " C_VALUE "%s", localip, cfg.dhcp ? "DHCP" : "fixed", host_name);
 	else scr_row(2, C_LABEL, " Status    " C_WARN "%s", status_text);
 
@@ -2163,6 +2172,7 @@ static void *background_thread(void *arg)
 	while (!quitting) {
 		if (cfg.clock_sync && (s32)(now_ms() - next_clock) >= 0)
 			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
+		update_poll();
 		if (pcb_due || (s32)(now_ms() - next_pcb) >= 0) {
 			pcb_due = 0;
 			pcb_run();
@@ -2279,6 +2289,12 @@ int main(int argc, char **argv)
 		else
 #endif
 		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
+#ifndef GCREMOTE_HOST
+		if (!menu_open && update_offer[0] && !update_tv_later) {              /* the offer of a newer release */
+			if (down & PAD_BUTTON_A) update_go = 1;
+			else if (down & PAD_BUTTON_B) { update_tv_later = 1; draw_screen(); }
+		}
+#endif
 		update_tick();
 		di_idle_tick();
 		if (diff_msec(last_rescan, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {

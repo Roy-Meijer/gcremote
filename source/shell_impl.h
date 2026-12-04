@@ -1046,6 +1046,7 @@ static void cmd_bench(cmdctx *c)
 }
 static void cmd_wget(cmdctx *c);
 static void cmd_update(cmdctx *c);
+static void update_ask(term *t);
 static void cmd_unzip(cmdctx *c);
 static void cmd_zip(cmdctx *c);
 static void cmd_git(cmdctx *c);
@@ -1534,6 +1535,7 @@ static void shell_loop(term *t)
 {
 	session *s = t->s;
 	term_printf(t, "gcremote " BUILD " shell on GameCube %s. Type help for commands.\n", localip);
+	update_ask(t);
 	char line[LINE_MAX_LEN], prompt[PATH_MAX_LEN + 64];
 	for (;;) {
 		snprintf(prompt, sizeof(prompt), "\x1b[36;1mgc\x1b[37m:\x1b[33;1m%s\x1b[37;0m$ ", s->cwd);

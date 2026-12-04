@@ -461,6 +461,64 @@ static const char *update_check(release_info *ri)
 	return NULL;
 }
 
+/* a line to a shell (t), or to the log */
+static void update_note(term *t, const char *fmt, ...)
+{
+	char buf[200];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	if (t) term_puts(t, buf);
+	else say("Update: %s", buf);
+}
+
+/* Downloads the release, checks it, saves it next to the running file, notes it and starts it. NULL when the
+ * new build is on its way, else why not. Used by the update command, the answer to an offer and auto mode. */
+static const char *update_install(const release_info *ri, flippyfileinfo *fi, term *t)
+{
+	static char why[160];
+	static atomic_int busy;
+	if (!ri->url[0]) return "the release has no " UPDATE_ASSET;
+	char target[PATH_MAX_LEN], next[PATH_MAX_LEN];
+	if (own_path(target)) return "gcremote does not know which file it was started from";
+	if (atomic_exchange(&busy, 1)) return "an update is already being installed";
+	snprintf(next, sizeof(next), "%.*s-next.dol", (int)(strlen(target) > 4 ? strlen(target) - 4 : strlen(target)), target);
+	update_note(t, "Downloading %s ...\n", ri->url);
+	const char *err = NULL;
+	mem_sink m = { memalign(32, MAX_DOL_SIZE), 0, MAX_DOL_SIZE };
+	if (!m.buf) err = "out of memory";
+	else if ((err = http_get(ri->url, NULL, mem_sink_fn, &m))) { snprintf(why, sizeof(why), "%s", err); err = why; }
+	if (!err && !strncmp(ri->digest, "sha256:", 7)) {
+		u8 h[32];
+		char hex[65];
+		wc_Sha256Hash(m.buf, m.len, h);
+		for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
+		if (strcasecmp(hex, ri->digest + 7)) err = "the download does not match GitHub's checksum, not installed";
+	}
+	if (!err && (err = dol_check(m.buf, m.len))) { snprintf(why, sizeof(why), "%s", err); err = why; }
+	vfile vf;
+	int r = 0;
+	if (!err) {
+		r = v_open(next, &vf, fi, 1, 0);
+		for (u32 off = 0; !r && off < m.len; off += IO_SIZE) r = v_write(&vf, m.buf + off, m.len - off > IO_SIZE ? IO_SIZE : m.len - off, off);
+		if (!r && v_close(&vf)) r = 1;
+		if (r || v_filesize(next) != (s64)m.len) { snprintf(why, sizeof(why), "could not write %s", next); err = why; }
+	}
+	free(m.buf);
+	char marker[2 * PATH_MAX_LEN + 4];
+	int n = snprintf(marker, sizeof(marker), "%s\n%s\n", next, target);
+	if (!err && conf_write("update", (const u8 *)marker, n)) err = "could not save the update note";
+	if (!err) {
+		say("Update %s saved as %s\n", ri->tag, next);
+		update_note(t, "Starting %s. It replaces %s once it has run for a minute.\n", ri->tag, target);
+		u32 len;
+		err = start_dol(next, fi, &len);
+	}
+	atomic_store(&busy, 0);
+	return err;
+}
+
 static void cmd_update(cmdctx *c)
 {
 	term *t = c->t;
@@ -476,36 +534,67 @@ static void cmd_update(cmdctx *c)
 		return;
 	}
 	if (!newer && !force) { term_puts(t, "Nothing to install (update install -f installs it anyway).\n"); return; }
-	if (!ri.url[0]) { term_err(t, "update: the release has no %s\n", UPDATE_ASSET); return; }
-	char target[PATH_MAX_LEN], next[PATH_MAX_LEN];
-	if (own_path(target)) { term_err(t, "%s", "update: gcremote does not know which file it was started from\n"); return; }
-	snprintf(next, sizeof(next), "%.*s-next.dol", (int)(strlen(target) > 4 ? strlen(target) - 4 : strlen(target)), target);
-	term_printf(t, "Downloading %s ...\n", ri.url);
-	mem_sink m = { memalign(32, MAX_DOL_SIZE), 0, MAX_DOL_SIZE };
-	if (!m.buf) { term_err(t, "%s", "update: out of memory\n"); return; }
-	if ((err = http_get(ri.url, NULL, mem_sink_fn, &m))) { free(m.buf); term_err(t, "update: %s\n", err); return; }
-	if (!strncmp(ri.digest, "sha256:", 7)) {
-		u8 h[32];
-		char hex[65];
-		wc_Sha256Hash(m.buf, m.len, h);
-		for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
-		if (strcasecmp(hex, ri.digest + 7)) { free(m.buf); term_err(t, "%s", "update: the download does not match GitHub's checksum, not installed\n"); return; }
+	if ((err = update_install(&ri, c->s->fi, t))) term_err(t, "update: %s\n", err);
+}
+
+/* ---------- looking for updates by itself: [update] mode = off | prompt | auto ---------- */
+
+static release_info update_ri;                 /* the release behind update_offer */
+
+/* At the start of an SSH or telnet session: a newer release waits for an answer (prompt mode). */
+static void update_ask(term *t)
+{
+	char line[LINE_MAX_LEN];
+	if (!update_offer[0]) return;
+	term_printf(t, "gcremote %s is available (this is %s). Install it now? [y/N]\n", update_offer, VERSION);
+	if (shell_readline(t, "", line) < 0 || (line[0] != 'y' && line[0] != 'Y')) return;
+	const char *err = update_install(&update_ri, t->s->fi, t);
+	if (err) term_err(t, "update: %s\n", err);
+	else update_offer[0] = 0;
+}
+
+/* Called from the background thread: the first look about a minute after the start, then every 24 hours;
+ * a look that fails (no internet) is tried again in an hour. */
+static void update_poll(void)
+{
+	static u32 next;
+	static int scheduled;
+	static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
+	if (cfg.update_mode == UPD_OFF || !server_ready) return;
+	u32 now = now_ms();
+	if (!scheduled) {
+		u32 first = 60000;
+#ifdef GCREMOTE_HOST
+		if (getenv("GCREMOTE_TEST_UPDATE_MS")) first = atoi(getenv("GCREMOTE_TEST_UPDATE_MS"));
+#endif
+		next = now + first;
+		scheduled = 1;
 	}
-	const char *bad = dol_check(m.buf, m.len);
-	if (bad) { free(m.buf); term_err(t, "update: %s\n", bad); return; }
-	vfile vf;
-	int r = v_open(next, &vf, c->s->fi, 1, 0);
-	for (u32 off = 0; !r && off < m.len; off += IO_SIZE) r = v_write(&vf, m.buf + off, m.len - off > IO_SIZE ? IO_SIZE : m.len - off, off);
-	if (!r && v_close(&vf)) r = 1;
-	free(m.buf);
-	if (r || v_filesize(next) != (s64)m.len) { term_err(t, "update: could not write %s\n", next); return; }
-	char marker[2 * PATH_MAX_LEN + 4];
-	int n = snprintf(marker, sizeof(marker), "%s\n%s\n", next, target);
-	if (conf_write("update", (const u8 *)marker, n)) { term_err(t, "%s", "update: could not save the update note\n"); return; }
-	say("Update %s saved as %s\n", ri.tag, next);
-	term_printf(t, "Starting %s. It replaces %s once it has run for a minute.\n", ri.tag, target);
-	u32 len;
-	if ((err = start_dol(next, c->s->fi, &len))) term_err(t, "update: %s\n", err);
+	if (update_go && update_offer[0]) {                           /* A on the TV */
+		update_go = 0;
+		const char *err = update_install(&update_ri, &fi, NULL);
+		if (err) say("Update: %s\n", err);
+		else update_offer[0] = 0;
+		return;
+	}
+	if ((s32)(now - next) < 0) return;
+	release_info ri;
+	const char *err = update_check(&ri);
+	if (err) {
+		say("Update: could not check (no internet?)\n");
+		next = now_ms() + 3600000;
+		return;
+	}
+	next = now_ms() + 24 * 3600000;
+	if (version_cmp(ri.tag, VERSION) <= 0) { update_offer[0] = 0; return; }
+	if (cfg.update_mode == UPD_AUTO) {
+		say("Update: %s is available (this is %s), installing it\n", ri.tag, VERSION);
+		if ((err = update_install(&ri, &fi, NULL))) say("Update: %s\n", err);
+		return;
+	}
+	update_ri = ri;
+	if (strcmp(update_offer, ri.tag)) say("Update: %s is available (this is %s)\n", ri.tag, VERSION);
+	snprintf(update_offer, sizeof(update_offer), "%s", ri.tag);
 }
 
 /* A build started by update copies itself over the old file once it has run properly */

@@ -34,6 +34,7 @@ def mkzip(top, readme, extra=()):
         for n, d in extra: z.writestr(n, d)
     return b.getvalue()
 repo = {"readme": b"# version 1\n" * 50}
+hits = {"api": 0}                                                            # how often the release API was asked
 
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -54,6 +55,7 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/nolen":
             self.send_response(200); self.send_header("Connection", "close"); self.end_headers(); self.wfile.write(blob[:100000]); self.close_connection = True
         elif p == "/api/latest":
+            hits["api"] += 1
             asset = {"name": "gcremote.dol", "browser_download_url": "https://localhost:%d/dl/gcremote.dol" % HTTPS, "digest": "sha256:" + digest["good"]}
             self.send(200, json.dumps({"tag_name": "v9.9.9", "assets": [{"name": "gcremote.zip", "browser_download_url": "x"}, asset]}, indent=2).encode())
         elif p == "/dl/gcremote.dol": self.send(200, newdol)
@@ -73,12 +75,13 @@ def serve(port, cert=None):
 serve(HTTP); serve(HTTPS, "srv"); serve(BADTLS, "bad")
 
 class Server:
-    def __init__(self, argv0, run=None, env=None):
+    def __init__(self, argv0, run=None, env=None, ini=None):
         self.run = run or tempfile.mkdtemp(prefix="websrv.", dir=PARENT)
         os.makedirs(os.path.join(self.run, "flippyroot", "apps", "gcremote"), exist_ok=True)
         os.makedirs(os.path.join(self.run, "flippyroot", ".gcremote"), exist_ok=True)
         os.makedirs(os.path.join(self.run, "sda:"), exist_ok=True)
         shutil.copy(os.path.join(W, "ca.pem"), os.path.join(self.run, "flippyroot", ".gcremote", "cacert.pem"))
+        if ini is not None: open(os.path.join(self.run, "flippyroot", ".gcremote", "config.ini"), "w").write(ini)
         e = dict(os.environ, TZ="UTC", GCREMOTE_TEST_UPDATE_API="https://localhost:%d/api/latest" % HTTPS,
                  GCREMOTE_TEST_GITHUB="https://localhost:%d" % HTTPS,
                  LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"))
@@ -171,6 +174,75 @@ s2 = Server("flippy:/apps/gcremote/default-next.dol", run=s.run, env={"GCREMOTE_
 time.sleep(3)
 check("the new build replaces the old file after running a while", rd("apps", "gcremote", "default.dol") == newdol and not os.path.exists(fl(".gcremote", "update")))
 s2.stop()
+
+# ---- [update] mode: off never looks, prompt asks at an SSH login, auto installs by itself ----
+import select, ftplib
+def shell(answer, wait=8):
+    """An interactive SSH session: the greeting (and the update question, if any), then the answer to it; the output."""
+    p = subprocess.Popen(["ssh", "-tt", "-p", str(PORT + 1), "-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "LogLevel=ERROR",
+                          "-o", "BatchMode=yes", "-o", "PubkeyAuthentication=no", "gc@127.0.0.1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = b""
+    def read_until(marker):
+        nonlocal out
+        end = time.time() + wait
+        while marker not in out and time.time() < end:
+            if select.select([p.stdout], [], [], 0.3)[0]:
+                d = os.read(p.stdout.fileno(), 4096)
+                if not d: break
+                out += d
+    read_until(b"Type help for commands.")
+    time.sleep(0.5)
+    read_until(b"[y/N]")
+    if answer is not None:
+        p.stdin.write(answer.encode() + b"\r"); p.stdin.flush()
+        time.sleep(1.5)
+    try:
+        p.stdin.write(b"exit\r"); p.stdin.flush()
+    except OSError: pass
+    try: p.wait(10)
+    except subprocess.TimeoutExpired: p.kill()
+    out += p.stdout.read() if p.poll() is not None else b""
+    return out.decode(errors="replace")
+
+fast = {"GCREMOTE_TEST_UPDATE_MS": "500"}
+before = hits["api"]
+so = Server("flippy:/apps/gcremote/default.dol", env=fast, ini="[update]\nmode = off\n")
+time.sleep(3)
+check("mode = off: GitHub is not asked", hits["api"] == before, hits)
+check("mode = off: no question at an SSH login", "[y/N]" not in shell(None, wait=4))
+so.stop()
+
+before = hits["api"]
+sp = Server("flippy:/apps/gcremote/default.dol", env=fast, ini="[update]\nmode = prompt\n")
+time.sleep(3)
+check("mode = prompt: GitHub is asked after the start", hits["api"] > before, hits)
+check("mode = prompt: the log says a release is available", "v9.9.9 is available" in open(os.path.join(sp.run, "server.log"), errors="replace").read())
+ftp = ftplib.FTP(); ftp.connect("127.0.0.1", PORT, timeout=20); ftp.login("a", "b")
+info = ftp.sendcmd("SITE INFO"); ftp.quit()
+check("mode = prompt: SITE INFO tells about it", "update v9.9.9 is available" in info, info)
+out = shell("n")
+check("mode = prompt: an SSH login asks", "v9.9.9 is available" in out and "Install it now? [y/N]" in out, out)
+check("mode = prompt: n installs nothing", not os.path.exists(os.path.join(sp.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and sp.p.poll() is None, out)
+out = shell(None)
+check("mode = prompt: it asks again at the next login", "Install it now? [y/N]" in out, out)
+open(os.path.join(sp.run, "flippyroot", "apps", "gcremote", "default.dol"), "wb").write(dol)
+out = shell("y")
+code = sp.p.wait(15) if sp.p.poll() is None else sp.p.returncode
+check("mode = prompt: y installs and starts the new build", os.path.exists(os.path.join(sp.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and code == 77, (out, code))
+sp.stop()
+
+sa = Server("flippy:/apps/gcremote/default.dol", env=fast, ini="[update]\nmode = auto\n")
+time.sleep(4)
+code = sa.p.wait(15) if sa.p.poll() is None else sa.p.returncode
+check("mode = auto: the new build is installed without asking", os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and code == 77, code)
+sa.stop()
+
+so = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
+time.sleep(4)
+check("no internet: it says so once and keeps running", "could not check (no internet?)" in open(os.path.join(so.run, "server.log"), errors="replace").read() and so.p.poll() is None)
+ftp = ftplib.FTP(); ftp.connect("127.0.0.1", PORT, timeout=20); ftp.login("a", "b"); ftp.quit()
+check("no internet: FTP still answers and the shell does not ask", "[y/N]" not in shell(None, wait=4))
+so.stop()
 
 print("\nweb: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
