@@ -182,6 +182,8 @@ void tv_menu_offer_sync(int *pos, int *ask, int had, int has)
 	if (*pos < 0) *pos = 0;                                  /* the cursor was on the Install row that went away: the first item */
 }
 
+int tv_netbios_on(int configured, int state) { return configured && state >= 0; }
+
 int tv_menu_top(int sel_row, int top, int rows_shown, int total)
 {
 	int max = total > rows_shown ? total - rows_shown : 0;
