@@ -357,6 +357,41 @@ def test_robustness():
     check("server alive after abandoned download", f.voidcmd("NOOP").startswith("200"))
     f.quit()
 
+    # a client that drops its own transfer (the data connection is reset in the middle of a download and of an upload) is NOT an error and NOT a warning: the log says
+    # "transfer cancelled by the client" as a plain client line (tv_line_level: a client line without a level is plain), and "transfer aborted" (an error) is not used for it
+    import struct
+    f = connect()
+    big = ("/" + D.SDCARD_A + "/t1/cancelme.bin")
+    put(f, big, bytes(range(256)) * 16384)                                  # 4 MB
+    f.quit()
+    log0 = open(os.path.join(RUN, "server.log"), "rb").read()
+    s, cmd, close = raw_session()
+    port = pasv_port(cmd("PASV"))
+    check("cancel: retr 150", cmd("RETR " + big).startswith("150"))
+    d = socket.create_connection((HOST, port), timeout=10)
+    d.recv(1000)
+    d.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))   # close sends a reset, as a client that gives up
+    d.close()
+    close()
+    s, cmd, close = raw_session()
+    port = pasv_port(cmd("PASV"))
+    check("cancel: stor 150", cmd("STOR " + big + ".up").startswith("150"))
+    d = socket.create_connection((HOST, port), timeout=10)
+    d.sendall(b"x" * 300000)
+    d.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    d.close()
+    close()
+    time.sleep(1.0)
+    f = connect()
+    check("cancel: server alive", f.voidcmd("NOOP").startswith("200"))
+    for n in (big, big + ".up"):
+        try: f.delete(n)
+        except ftplib.Error: pass
+    f.quit()
+    new = open(os.path.join(RUN, "server.log"), "rb").read()[len(log0):].decode(errors="replace")
+    check("cancel: the log says 'transfer cancelled by the client'", "FTP: transfer cancelled by the client" in new, new[-400:])
+    check("cancel: not logged as an aborted transfer (an error)", "transfer aborted" not in new, new[-400:])
+
     # PASV, then the client never opens the data connection: 15 s timeout, then recovery
     s, cmd, close = raw_session()
     cmd("PASV")

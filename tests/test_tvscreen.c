@@ -286,6 +286,10 @@ static void test_pure(void)
 			CHECK(tv_line_level(0, FTPC(1), words[i]) == TV_LV_INFO && tv_line_level(0, SMBC(2), words[i]) == TV_LV_INFO && tv_line_level(0, SSHC(1), words[i]) == TV_LV_INFO, "client line stays plain: %s", words[i]);
 			CHECK(tv_line_level(TV_LV_ERR, FTPC(1), words[i]) == TV_LV_ERR && tv_line_level(TV_LV_WARN, SSHC(2), words[i]) == TV_LV_WARN && tv_line_level(TV_LV_INFO, NOC, words[i]) == TV_LV_INFO, "an explicit level always wins: %s", words[i]);
 		}
+		/* a client that cancels or drops its own transfer, or sends a packet that is refused, is not an error and not a warning: plain, so no band, no blink, not counted (item 5) */
+		static const char *const theirs[] = { "FTP: transfer cancelled by the client after 1048576 bytes", "SFTP: packet of 99999999 bytes refused" };
+		for (unsigned i = 0; i < sizeof(theirs) / sizeof(theirs[0]); i++)
+			CHECK(tv_line_level(0, FTPC(1), theirs[i]) == TV_LV_INFO && tv_line_level(0, SSHC(2), theirs[i]) == TV_LV_INFO && tv_line_level(0, SMBC(1), theirs[i]) == TV_LV_INFO, "client's own cancel is plain: %s", theirs[i]);
 		CHECK(tv_line_level(0, NOC, "write failed") == TV_LV_ERR && tv_line_level(0, NOC, "wrong password") == TV_LV_WARN && tv_line_level(0, NOC, "card remounted") == TV_LV_INFO &&
 		      tv_line_level(0, NOC, "Update: could not check") == TV_LV_INFO, "a line without a client keeps the word rule");
 	}

@@ -1441,7 +1441,7 @@ static void transfer_done(session *s, int fail, const char *what, u64 bytes, u64
 {
 	u32 ms = diff_msec(t0, gettime());
 	if (fail == 2) say_c_err(s, "%s: %s error on card after %llu bytes (%d)\n", svc(s), what, (unsigned long long)bytes, x_last);
-	else if (fail) say_c_err(s, "%s: transfer aborted after %llu bytes\n", svc(s), (unsigned long long)bytes);
+	else if (fail) say_c(s, "%s: transfer cancelled by the client after %llu bytes\n", svc(s), (unsigned long long)bytes);       /* the client dropped its data connection: its own doing, a plain line (no band, no blink, not counted) */
 	if (fail == 2) reply(s, "451 %s error on card", what);
 	else if (fail) reply(s, "426 Transfer aborted");
 	else reply(s, "226 Transfer complete: %llu bytes in %u ms (card %u ms), %u KB/s",
