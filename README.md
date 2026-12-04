@@ -120,6 +120,8 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 Also in `.gcremote/`: `config-example.ini` (every setting with its explanation, always the current one), the SSH host key and `backups/`.
 When gcremote is updated, settings that are new are added to your `config.ini` with their explanation; your own values are kept.
 
+The version shows in the title bar of the TV, on the status page and in the first log line. A version with a plus (v0.1+) is a build that is newer than the release it is named after or has changes of its own; a plain v0.1 is the release.
+
 ## Not tested on real hardware yet
 
 These work in the emulated test setup but have not run on a console yet:

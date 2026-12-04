@@ -42,7 +42,20 @@ WOLF_FLAGS = -O2 -g $(MACHDEP) -ffunction-sections -fdata-sections $(DEFS) -I$(S
 
 .PHONY: all clean dist
 
-all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s $(BUILD)/gbdump.s $(BUILD)/config_example.s
+# The build marker (PLAN-crt-video.md 5.6): GIT_HASH is the short commit, BUILD_MARK is empty for a release build (the commit is exactly the tag v<VERSION> and the tree is
+# clean) and "+" for every other build, also when there is no git at all (a zip of the sources). Both can be given from outside (local/build.sh does, the chroot has no git).
+# They go into build/buildinfo.h, which only changes when the text changes, so main.c is recompiled exactly when the hash or the mark changed.
+GIT_HASH   ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+BUILD_MARK ?= $(shell if [ "$$(git describe --exact-match --tags HEAD 2>/dev/null)" = "v$(VERSION)" ] && [ -z "$$(git status --porcelain 2>/dev/null)" ]; then :; else printf '+'; fi)
+
+$(BUILD)/buildinfo.h: FORCE
+	@mkdir -p $(BUILD)
+	@printf '#define GIT_HASH "%s"\n#define BUILD_MARK "%s"\n' '$(GIT_HASH)' '$(BUILD_MARK)' > $@.new
+	@cmp -s $@.new $@ || mv $@.new $@
+.PHONY: FORCE
+FORCE:
+
+all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s $(BUILD)/gbdump.s $(BUILD)/config_example.s $(BUILD)/buildinfo.h
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 $(BUILD)/wolf/crypt_%.o: $(WOLFSSL)/wolfcrypt/src/%.c $(SOURCES)/user_settings.h

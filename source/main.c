@@ -56,6 +56,17 @@ static void di_take_back(void);
 
 #define BUILD         "2026-12-04a"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
+#if defined(__has_include)
+#if __has_include("buildinfo.h")
+#include "buildinfo.h"                   /* GIT_HASH and BUILD_MARK, written by the Makefile */
+#endif
+#endif
+#ifndef GIT_HASH
+#define GIT_HASH      "0000000"          /* host tests and other builds without the Makefile */
+#endif
+#ifndef BUILD_MARK
+#define BUILD_MARK    "+"                /* "" = a release build; anything else is newer than the release or modified */
+#endif
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
@@ -1508,6 +1519,7 @@ static void site_info(session *s)
 	int n = 0;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
 	reply(s, "211-gcremote " BUILD);
+	reply(s, " build v%s%s (%s)", VERSION, BUILD_MARK, GIT_HASH);
 	reply(s, " version %s", VERSION);
 	reply(s, " ip %s", localip);
 	reply(s, " uptime %u s", now_ms() / 1000);
@@ -2095,7 +2107,7 @@ static void draw_screen(void)
 	tv_state *st = &tv_st;
 	memset(st, 0, sizeof(*st));
 	st->cols = tv_g.cols; st->rows = tv_g.rows;
-	st->version = VERSION; st->build_mark = ""; st->git_hash = BUILD;     /* step 3e fills the real build mark and git hash */
+	st->version = VERSION; st->build_mark = BUILD_MARK; st->git_hash = GIT_HASH;
 	st->net_ready = server_ready; st->status = status_text; st->net_adapter = net_adapter; st->gateway = net_gateway;
 	st->ip = localip; st->host = host_name;
 	st->dhcp = cfg.dhcp; st->netbios = cfg.netbios; st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
@@ -2339,7 +2351,7 @@ int main(int argc, char **argv)
 	LWP_SemInit(&aio_wake, 0, 64);
 	{ lwp_t th; start_thread(&th, aio_thread, NULL, 64 * 1024, "the card worker"); }
 	init_video();
-	say("gcremote %s (build %s)\n", VERSION, BUILD);
+	say("gcremote v%s%s (%s) started\n", VERSION, BUILD_MARK, GIT_HASH);
 	boot_time = gettime();
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
