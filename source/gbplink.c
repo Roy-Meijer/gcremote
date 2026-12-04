@@ -557,7 +557,7 @@ static int gb_wait_state(int want, u32 blk, u32 ms)
 static int gb_write_block(u32 blk, const u8 *data, u32 len)
 {
 	gb_key(GB_KEYS_WRITE);
-	if (gb_wait_state(7, 0, 8000)) { gb_key(0); return -1; }
+	if (gb_wait_state(7, 0, 20000)) { gb_key(0); return -1; }      /* keys did not reach the Game Boy for ~80 s after a cartridge went in (hardware test 3 Dec) */
 	gb_stream(blk, len, data, gb_steps(len));
 	if (!gb_wait_state(8, blk, 3500)) return 0;
 	if (gb.st.state == 9) return -1;                                 /* it gave up: ask again */
@@ -586,7 +586,7 @@ int gbpl_gb_save_write(const u8 *save, u32 size)
 	for (u32 b = 0; b < nblocks; b++) {
 		u32 len = size - b * 2048 > 2048 ? 2048 : size - b * 2048;
 		int ok = 0;
-		for (int t = 0; t < 3 && !ok && !stopping; t++) ok = !gb_write_block(b, save + b * 2048, len);
+		for (int t = 0; t < 4 && !ok && !stopping; t++) ok = !gb_write_block(b, save + b * 2048, len);
 		if (!ok) { snprintf(gbpl_note, sizeof(gbpl_note), "the Game Boy did not take block %u of the save", (unsigned)b); return -1; }
 	}
 	return 0;
