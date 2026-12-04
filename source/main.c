@@ -112,6 +112,8 @@ static int update_tv_later;               /* the TV said later: it stops showing
 static char tv_save_note[80];             /* "<save> on <folder>" while a save write is unfinished (hot-swap work fills it), "" = none */
 #endif
 static char launch_path[128] = "unknown";
+static char net_adapter[24] = "Network adapter";   /* which adapter came up (tv_adapter_name), set once after network_up() */
+static char net_gateway[16];                      /* the gateway network_up() found, "" = unknown */
 
 static const char *months[] = {"Jan","Feb","Mar","Apr","May","Jun",
                                "Jul","Aug","Sep","Oct","Nov","Dec"};
@@ -2085,7 +2087,7 @@ static void draw_screen(void)
 	memset(st, 0, sizeof(*st));
 	st->cols = tv_g.cols; st->rows = tv_g.rows;
 	st->version = VERSION; st->build_mark = ""; st->git_hash = BUILD;     /* step 3e fills the real build mark and git hash */
-	st->net_ready = server_ready; st->status = status_text;
+	st->net_ready = server_ready; st->status = status_text; st->net_adapter = net_adapter; st->gateway = net_gateway;
 	st->ip = localip; st->host = host_name;
 	st->dhcp = cfg.dhcp; st->netbios = cfg.netbios; st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
 	for (int k = 0; k < NDEV && st->nfolders < TV_MAX_FOLDERS; k++)
@@ -2368,7 +2370,13 @@ int main(int argc, char **argv)
 		snprintf(gateway, sizeof(gateway), "%s", cfg.gateway);
 	}
 	network_up(netmask, gateway);
+	for (unsigned i = 1; i <= 4; i++) {                                        /* the first interface that is not the loopback */
+		char nm[8];
+		if (if_indextoname(i, nm) && strncmp(nm, "lo", 2)) { snprintf(net_adapter, sizeof(net_adapter), "%s", tv_adapter_name(nm)); break; }
+	}
+	snprintf(net_gateway, sizeof(net_gateway), "%s", gateway);
 	say("Network up: %s, gateway %s\n", localip, gateway);
+	say("Network: %s\n", net_adapter);
 	say("Started from: %s\n", launch_path);
 
 	for (int i = 0; i < MAX_SESSIONS && cfg.ftp; i++) {
