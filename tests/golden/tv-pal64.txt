@@ -1,13 +1,13 @@
 # pal64 64x38
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {G}disc {G}flippy {G}memcard-a {G}sdcard-sp2 {G}gbplayer|
-{D}Clients {Q:h}1/2{S} SSH{D} {Q:s}1/4{G} SMB{D} {Q:f}2/3{L} FTP|
+{D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
+{D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
  {D}>{V} gcremote v0.1+ (a1b2c3d) started, network up on 192.168.1.23|
  {Q:s}1{D} {V}opened /games/GameCube/Metroid Prime (USA) (v1.02)/game.iso|

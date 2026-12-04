@@ -18,13 +18,13 @@
 # rows=16 log_rows=7 back=0 status=0/0 menu=0/0
 # longlines 64x16 64x16
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
    {V}zabcdefghijklmnopqrstuvwxyzabcdefghijklmn|
  {Q:h}1{D} {V}line 40|

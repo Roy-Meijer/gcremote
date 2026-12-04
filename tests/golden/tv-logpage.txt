@@ -72,7 +72,7 @@
 # rows=16 log_rows=14 back=0 status=0/0 menu=0/0
 # log 64x32 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 171-200 of 200   D-pad:lines L/R:pages B:back|
+{K}Log a1b2c3d  lines 171-200 of 200 D-pad:lines  L/R:pages  B:back|
  {Q:f}2{D} {V}entry 171|
  {D}>{V} FTP: entry 172|
  {Q:f}2{D} {V}entry 173|

@@ -1,6 +1,6 @@
 # status 64x32 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                                   X:log B:back Y:settings|
+{K}Status                                 X:log  B:back  Y:settings|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
 {D}Saves    {O}unfinished: POKEMON RED.sav on memcard-a|
 {D}Update   {V}v0.2 available|
