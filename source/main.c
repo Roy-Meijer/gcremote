@@ -917,12 +917,7 @@ static int save_write_begin(void)
 }
 static void save_write_end(void) { atomic_fetch_sub(&saves_writing, 1); }
 
-/* File transfers running right now, for the Leave overlay and the refusal of remote exits (PLAN-crt-video.md 5.9): one xfer_begin and exactly one xfer_end each, on every
- * exit path. FTP RETR and STOR, copies, SCP, SFTP file handles and SMB file handles count; no slot table, no speed, no per-client data. */
-static atomic_int xfers_running;
 static atomic_int leave_force;            /* leaving on purpose with something running (the START hold, or a FORCE command): do_action does not wait for a save write. Set only together with the accepted action (request_action_f) */
-static void xfer_begin(void) { atomic_fetch_add(&xfers_running, 1); }
-static void xfer_end(void) { atomic_fetch_sub(&xfers_running, 1); }
 static u8 *run_image;
 static u32 run_len;
 static char run_name[PATH_MAX_LEN];
@@ -951,6 +946,45 @@ static int start_thread(lwp_t *th, void *(*fn)(void *), void *arg, u32 stack, co
 static u32 now_ms(void)
 {
 	return diff_msec(boot_time, gettime());
+}
+
+/* File transfers for the Leave overlay, the refusal of remote exits and the update (PLAN-crt-video.md 5.9): one xfer_begin and exactly one xfer_end each, on every exit path,
+ * which keep a slot of the table. FTP RETR and STOR, copies, SCP, SFTP file handles and SMB file handles have one. Only a transfer that moved data in the last
+ * XFER_WINDOW_MS counts (xfers_active): a client that vanished in the middle (FTP STOR waits in net_recv without a timeout, an SMB connection without FIN stays until all
+ * client slots are full) or an Explorer window that keeps a read handle open does not keep the count up, so START leaves at once. Every block sent, received, read or
+ * written calls xfer_touch. */
+#define XFER_SLOTS 96
+#define XFER_WINDOW_MS TV_XFER_WINDOW_MS
+static atomic_int xfer_used[XFER_SLOTS];
+static atomic_uint xfer_last[XFER_SLOTS];       /* now_ms() of the last data (never 0 while the slot is used) */
+static atomic_int xfer_overflow;                /* transfers that found no slot: always counted until they end */
+static u32 xfer_stamp(void) { u32 t = now_ms(); return t ? t : 1; }
+/* the slot to hand to xfer_touch and xfer_end (-1: the table was full, counted as always active) */
+static int xfer_begin(void)
+{
+	for (int i = 0; i < XFER_SLOTS; i++) {
+		int zero = 0;
+		if (atomic_compare_exchange_strong(&xfer_used[i], &zero, 1)) { atomic_store(&xfer_last[i], xfer_stamp()); return i; }
+	}
+	atomic_fetch_add(&xfer_overflow, 1);
+	return -1;
+}
+static void xfer_touch(int id) { if (id >= 0) atomic_store(&xfer_last[id], xfer_stamp()); }
+static void xfer_end(int id)
+{
+	if (id < 0) { atomic_fetch_sub(&xfer_overflow, 1); return; }
+	atomic_store(&xfer_last[id], 0);
+	atomic_store(&xfer_used[id], 0);
+}
+static int xfers_active(void)
+{
+	unsigned stamp[XFER_SLOTS];
+	unsigned window = XFER_WINDOW_MS;
+#ifdef GCREMOTE_HOST
+	if (getenv("GCREMOTE_TEST_XFER_MS")) window = (unsigned)atoi(getenv("GCREMOTE_TEST_XFER_MS"));
+#endif
+	for (int i = 0; i < XFER_SLOTS; i++) stamp[i] = atomic_load(&xfer_used[i]) ? atomic_load(&xfer_last[i]) : 0;
+	return tv_xfers_active(stamp, XFER_SLOTS, now_ms(), window) + atomic_load(&xfer_overflow);
 }
 
 #include "gba_impl.h"
@@ -1032,7 +1066,7 @@ static int aio_finish(aio_req *r)
 
 /* ---------- move across cards (copy + delete) ---------- */
 
-static int copy_file_run(session *s, const char *from, const char *to)
+static int copy_file_run(session *s, const char *from, const char *to, int xf)
 {
 	vfile in, out;
 	char fr[PATH_MAX_LEN], tr[PATH_MAX_LEN];
@@ -1046,6 +1080,7 @@ static int copy_file_run(session *s, const char *from, const char *to)
 		for (u64 off = 0; !r && off < in.size; off += 1 << 20) {
 			u32 n = in.size - off > (1 << 20) ? 1 << 20 : (u32)(in.size - off);
 			if (v_read(&in, big, n, (u32)off)) { r = FLIPPY_RESULT_DISK_ERR; break; }
+			xfer_touch(xf);
 			r = v_open(to, &out, s->fi2, 1, (u32)off);
 			if (r) break;
 			if (v_write(&out, big, n, (u32)off)) r = FLIPPY_RESULT_DISK_ERR;
@@ -1068,6 +1103,7 @@ static int copy_file_run(session *s, const char *from, const char *to)
 			say_c(s, "%s: copy: writing %s at %llu failed (%d)\n", svc(s), to, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		}
+		xfer_touch(xf);
 		off += n;
 	}
 	v_close(&in);
@@ -1083,9 +1119,9 @@ static int copy_file_run(session *s, const char *from, const char *to)
 
 static int copy_file(session *s, const char *from, const char *to)
 {
-	xfer_begin();                                  /* one copy, whatever way out copy_file_run takes */
-	int r = copy_file_run(s, from, to);
-	xfer_end();
+	int xf = xfer_begin();                         /* one copy, whatever way out copy_file_run takes */
+	int r = copy_file_run(s, from, to, xf);
+	xfer_end(xf);
 	return r;
 }
 
@@ -1417,7 +1453,7 @@ static void cmd_retr(session *s, const char *arg)
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
 	say_c(s, "%s: RETR %s\n", svc(s), path);
-	xfer_begin();
+	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
 	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
@@ -1442,13 +1478,14 @@ static void cmd_retr(session *s, const char *arg)
 			pending = 1;
 		}
 		if (send_all(d, b[cur], got) < 0) { fail = 1; break; }
+		xfer_touch(xf);
 		off = next;
 		cur ^= 1;
 	}
 	if (pending) aio_finish(&rq);
 	v_close(&vf);
 	net_close(d);
-	xfer_end();
+	xfer_end(xf);
 	transfer_done(s, fail, "Read", off > start ? off - start : 0, t0, card_ms);
 }
 
@@ -1471,7 +1508,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
 	say_c(s, "%s: STOR %s\n", svc(s), path);
-	xfer_begin();
+	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u32 fill = 0, start = off, card_ms = 0, done_to = off;
 	u64 t0 = gettime(), c0;
@@ -1482,6 +1519,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 		if (n < 0) { fail = 1; break; }
 		if (n == 0) break;
 		net_count_rx((unsigned)n);
+		xfer_touch(xf);
 		fill += n;
 		if (fill == IO_SIZE) {                      /* written while the next block arrives */
 			if (pending) {
@@ -1516,7 +1554,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 	int cr = v_close(&vf);
 	card_ms += diff_msec(c0, gettime());
 	net_close(d);
-	xfer_end();
+	xfer_end(xf);
 	if (cr > 0 && !fail) { reply(s, "550 %s", refusal_text(cr)); return; }
 	if (cr && !fail) fail = 2;
 	transfer_done(s, fail, "Write", off - start, t0, card_ms);
@@ -1641,7 +1679,7 @@ static int exit_gate(const char *peer, const char *cmd, int force, int upper, ch
 	char busy[96];
 	note[0] = 0;
 	ef->on = 0; ef->warn[0] = 0;
-	tv_busy_text(busy, sizeof(busy), xfers_running, saves_writing);
+	tv_busy_text(busy, sizeof(busy), xfers_active(), saves_writing);
 	if (!busy[0]) return 0;
 	if (!force) {
 		snprintf(msg, n, "busy: %s; add %s to do it anyway (%s %s)", busy, upper ? "FORCE" : "force", cmd, upper ? "FORCE" : "force");
@@ -2239,7 +2277,7 @@ static void draw_screen(void);
 static void leave_counts_text(char *out, int n)
 {
 	char b[96];
-	tv_busy_text(b, sizeof(b), xfers_running, saves_writing);
+	tv_busy_text(b, sizeof(b), xfers_active(), saves_writing);
 	char *p = strstr(b, " is running");
 	if (!p) p = strstr(b, " are running");
 	int plural = p && p[1] == 'a';
@@ -2251,7 +2289,7 @@ static void leave_counts_text(char *out, int n)
  * A waits for everything to finish and then leaves; any other button closes the overlay. */
 static void leave_key(u32 down, u32 held)
 {
-	int xf = xfers_running, sv = saves_writing;
+	int xf = xfers_active(), sv = saves_writing;
 	if (!leave_open) {
 		if (!(down & PAD_BUTTON_START)) return;
 		if (tv_leave_step(0, xf, sv) == TV_LEAVE_NOW) { request_action(ACT_EXIT, NULL, 0, NULL); return; }
@@ -2362,7 +2400,7 @@ static void draw_screen(void)
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
 	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
 	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns; st->smb_max = SMB_MAX_CLIENTS;
-	st->save_note = tv_save_note; st->saves_writing = saves_writing; st->xfers_active = xfers_running;
+	st->save_note = tv_save_note; st->saves_writing = saves_writing; st->xfers_active = xfers_active();
 	st->hold_ms = leave_since ? (int)(now_ms() - leave_since) : 0; st->leave_open = leave_open ? (leave_wait ? 2 : 1) : 0; st->leave_cancelled = leave_cancel_until > now_ms();
 	st->err_count = atomic_load(&log_err_count); st->warn_count = atomic_load(&log_warn_count);
 	if (tv_page == TV_PAGE_STATUS) { err_seen = st->err_count; warn_seen = st->warn_count; }          /* looking at the status page: nothing is unseen */
@@ -2750,8 +2788,8 @@ int main(int argc, char **argv)
 		if (leave_open) {                                                     /* the overlay: redraw ten times a second while START is held, when a count changes, and while "Cancelled" is shown */
 			static u32 leave_drawn;
 			static int last_x = -1, last_s = -1;
-			if (xfers_running != last_x || saves_writing != last_s || (leave_since && now_ms() - leave_drawn >= 100) || (leave_cancel_until && now_ms() - leave_drawn >= 250)) {
-				last_x = xfers_running; last_s = saves_writing; leave_drawn = now_ms();
+			if (xfers_active() != last_x || saves_writing != last_s || (leave_since && now_ms() - leave_drawn >= 100) || (leave_cancel_until && now_ms() - leave_drawn >= 250)) {
+				last_x = xfers_active(); last_s = saves_writing; leave_drawn = now_ms();
 				draw_screen();
 			}
 		}

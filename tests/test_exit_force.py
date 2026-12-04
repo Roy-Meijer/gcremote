@@ -3,7 +3,7 @@
 reboot, restart, run are refused while a transfer or a save write runs, and FORCE goes ahead. Each case starts its own server.
 usage: test_exit_force.py <host binary> <parent dir>"""
 import devnames as D
-import ftplib, os, re, socket, subprocess, sys, tempfile, time
+import ftplib, os, re, socket, subprocess, sys, tempfile, threading, time
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 passes, fails = 0, []
@@ -28,7 +28,7 @@ class Server:
             open(os.path.join(self.run, "gba.rom"), "wb").write(rom); open(os.path.join(self.run, "gba.sav"), "wb").write(save)
         self.log = open(os.path.join(self.run, "server.log"), "wb")
         self.p = subprocess.Popen([BIN], cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT,
-                                  env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"), **(env or {})))
+                                  env=dict(dict(os.environ, TZ="UTC", GCREMOTE_TEST_XFER_MS="120000", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")), **(env or {})))
         self.socks = []
         time.sleep(3)
     def text(self): self.log.flush(); return open(os.path.join(self.run, "server.log"), errors="replace").read()
@@ -147,6 +147,40 @@ th.join(30)
 time.sleep(1)
 r = g.sendcmd("SITE EXIT")
 check("after the save write SITE EXIT works", r.startswith("200 Leaving gcremote") and s.waitexit(), r)
+s.stop()
+
+# (f) only a transfer that moved data lately counts (review finding 5; the window is 2.5 s here, 30 s on the console)
+s = Server(env={"GCREMOTE_TEST_XFER_MS": "2500"}); g = s.ftp()
+f = s.ftp(); f.voidcmd("TYPE I")
+c = f.transfercmd("STOR /" + D.FLIPPY + "/idle.bin")                # the data connection is open and nothing is ever sent: a client that vanished
+s.socks.append((f, c))
+deadline = time.time() + 10
+while time.time() < deadline and "STOR /" not in s.text(): time.sleep(0.1)
+r = refused(g, "SITE EXIT")
+check("a transfer that just began counts", r is not None and r.startswith("450 busy: 1 transfer is running"), r)
+time.sleep(3.5)
+r = g.sendcmd("SITE EXIT")
+check("a transfer idle for longer than the window no longer blocks SITE EXIT", r.startswith("200 Leaving gcremote. This connection will close.") and s.waitexit(), r)
+s.stop()
+s = Server(env={"GCREMOTE_TEST_XFER_MS": "2500"}); g = s.ftp()
+f = s.ftp(); f.voidcmd("TYPE I")
+c = f.transfercmd("STOR /" + D.FLIPPY + "/moving.bin")
+s.socks.append((f, c))
+stop_send = [False]
+def feed():
+    try:
+        for _ in range(12):
+            if stop_send[0]: break
+            c.sendall(b"x" * 1000); time.sleep(0.6)
+    except OSError: pass
+th = threading.Thread(target=feed); th.start()
+time.sleep(5.0)                                                     # twice the window with data going all the time
+r = refused(g, "SITE EXIT")
+check("a transfer that keeps moving data still counts", r is not None and r.startswith("450 busy: 1 transfer is running"), r)
+stop_send[0] = True; th.join(10)
+time.sleep(3.5)
+r = g.sendcmd("SITE EXIT")
+check("... and stops counting when the data stops", r.startswith("200 Leaving gcremote") and s.waitexit(), r)
 s.stop()
 
 print("lifecycle: %d passed, %d failed" % (passes, len(fails)))

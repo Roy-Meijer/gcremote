@@ -279,6 +279,21 @@ static void test_pure(void)
 	for (unsigned i = 0; i < sizeof(info) / sizeof(info[0]); i++) CHECK(tv_log_level(info[i]) == TV_LV_INFO, "info line: %s", info[i]);
 	CHECK(tv_log_level("Write FAILED, password rejected") == TV_LV_ERR, "error wins over warning");
 	CHECK(tv_log_level(NULL) == TV_LV_INFO, "NULL");
+	/* the transfers that count (review finding 5): moved data in the last 30 seconds, free slots (0) never */
+	{
+		unsigned last[6] = { 0, 0, 0, 0, 0, 0 };
+		CHECK(tv_xfers_active(last, 6, 100000, TV_XFER_WINDOW_MS) == 0 && tv_xfers_active(last, 0, 5, 30000) == 0, "no slot used: nothing counts");
+		last[1] = 100000; last[3] = 71000; last[4] = 70000;
+		CHECK(tv_xfers_active(last, 6, 100000, 30000) == 2, "29 s old counts, exactly 30 s old does not");
+		CHECK(tv_xfers_active(last, 6, 101000, 30000) == 1, "30 s old is out, the fresh one stays");
+		CHECK(tv_xfers_active(last, 6, 129999, 30000) == 1 && tv_xfers_active(last, 6, 130000, 30000) == 0, "all idle after 30 s");
+		last[0] = 100050;                                              /* a stamp a little ahead of now (another thread wrote it) counts as just now */
+		CHECK(tv_xfers_active(last, 6, 100000, 30000) == 3, "a stamp ahead of now counts");
+		unsigned w[3] = { 4294967290u, 5, 0 };                         /* the millisecond counter wraps after 49 days */
+		CHECK(tv_xfers_active(w, 3, 10, 30000) == 2 && tv_xfers_active(w, 3, 29990, 30000) == 2 && tv_xfers_active(w, 3, 29995, 30000) == 1 && tv_xfers_active(w, 3, 40000, 30000) == 0, "wrap safe");
+		unsigned one[1] = { 1 };
+		CHECK(tv_xfers_active(one, 1, 2, 30000) == 1, "stamp 1 is the smallest real stamp");
+	}
 }
 
 static FILE *open_case(const char *dir, const char *name)

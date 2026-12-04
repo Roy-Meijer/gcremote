@@ -29,6 +29,7 @@ typedef struct {
 	int isdir;
 	int want_write;           /* opened with write access */
 	int mode;                 /* 0 closed, 1 reading, 2 writing */
+	int xfer;                 /* its slot in the transfer table while mode is not 0 */
 	vfile vf;
 	flippyfileinfo *fi;
 	u64 size;
@@ -169,7 +170,7 @@ static int smb_io_close(smb_open *h)
 {
 	int r = 0;
 	smb_ra_drop(h);
-	if (h->mode) { r = v_close(&h->vf); xfer_end(); }
+	if (h->mode) { r = v_close(&h->vf); xfer_end(h->xfer); }
 	if (h->mode == 2) atomic_fetch_sub(&smb_write_open, 1);
 	h->mode = 0;
 	return r;
@@ -183,7 +184,7 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 	int r = v_open(h->path, &h->vf, h->fi, write, write && !truncate);
 	if (r) return r;
 	h->mode = write ? 2 : 1;
-	xfer_begin();                                             /* a file open for reading or writing; the srvsvc pipe and folders never get here */
+	h->xfer = xfer_begin();                                   /* a file open for reading or writing; the srvsvc pipe and folders never get here */
 	if (write) atomic_fetch_add(&smb_write_open, 1);
 	if (!write || truncate) h->size = h->vf.size;
 	return 0;
@@ -567,6 +568,7 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 	}
 	rep->data = buf;
 	rep->data_length = len;
+	xfer_touch(h->xfer);
 	net_count_tx(len);                                        /* the payload only: the small SMB control traffic is not counted, so the number is about 1 to 2 percent low */
 	return 0;
 }
@@ -594,6 +596,7 @@ static int smb_write_run(struct smb2_server *srv, struct smb2_context *smb2, str
 	h->mtime = time(NULL);
 	smb_dc_forget();
 	rep->count = req->length;
+	xfer_touch(h->xfer);
 	net_count_rx(req->length);
 	return 0;
 }

@@ -86,17 +86,18 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 	int r = v_open(path, &vf, t->s->fi, 1, 0);
 	if (r) { scp_error(t, r == GBA_RESULT_INUSE ? refusal_text(r) : "cannot create that file"); return 1; }
 	scp_ok(t);                                           /* the go-ahead only now that the file is open */
-	xfer_begin();
+	int xf = xfer_begin();
 	u64 off = 0;
 	int bad = 0;
 	while (off < size) {
 		u32 n = size - off > IO_SIZE ? IO_SIZE : (u32)(size - off);
-		if (scp_read(t, c->buf, n)) { v_close(&vf); xfer_end(); return -1; }
+		if (scp_read(t, c->buf, n)) { v_close(&vf); xfer_end(xf); return -1; }
+		xfer_touch(xf);
 		if (!bad && v_write(&vf, c->buf, n, (u32)off)) bad = 1;
 		off += n;
 	}
 	r = v_close(&vf);
-	xfer_end();
+	xfer_end(xf);
 	if (scp_byte(t) != 0) return -1;                     /* the 0 behind the data */
 	if (bad || r < 0) { scp_error(t, "write error on card"); return 1; }
 	if (r > 0) { scp_error(t, refusal_text(r)); return 1; }
@@ -183,15 +184,16 @@ static int scp_send_path(scp_ctx *c, const char *path, const char *name, int top
 	int n = snprintf(head, sizeof(head), "C0644 %llu %s\n", (unsigned long long)vf.size, name);
 	term_write(t, head, n);
 	int r = scp_ack(t);
-	xfer_begin();
+	int xf = xfer_begin();
 	for (u64 off = 0; !r && off < vf.size && !t->closed; ) {
 		u32 k = vf.size - off > IO_SIZE ? IO_SIZE : (u32)(vf.size - off);
 		if (v_read(&vf, c->buf, k, (u32)off)) { r = -1; break; }
 		term_write(t, c->buf, k);
+		xfer_touch(xf);
 		off += k;
 	}
 	v_close(&vf);
-	xfer_end();
+	xfer_end(xf);
 	if (r || t->closed) return -1;
 	scp_ok(t);
 	if (scp_ack(t)) return -1;
