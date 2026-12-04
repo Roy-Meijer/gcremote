@@ -541,11 +541,21 @@ static void cmd_update(cmdctx *c)
 
 static release_info update_ri;                 /* the release behind update_offer */
 
+/* a save write or any open connection: an update of its own accord waits */
+static int update_busy(void)
+{
+	int n = saves_writing + smb_conns;
+	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
+	for (int i = 0; i < MAX_SSH; i++) n += sshs[i].active;
+	return n > 0;
+}
+
 /* At the start of an SSH session: a newer release waits for an answer (prompt mode). */
 static void update_ask(term *t)
 {
 	char line[LINE_MAX_LEN];
 	if (!update_offer[0]) return;
+	if (saves_writing) { term_printf(t, "gcremote %s is available, but a save is being written: ask again when that is done\n", update_offer); return; }
 	term_printf(t, "gcremote %s is available (this is %s). Install it now? [y/N]\n", update_offer, VERSION);
 	if (shell_readline(t, "", line) < 0 || (line[0] != 'y' && line[0] != 'Y')) return;
 	const char *err = update_install(&update_ri, t->s->fi, t);
@@ -571,6 +581,7 @@ static void update_poll(void)
 		scheduled = 1;
 	}
 	if (update_go && update_offer[0]) {                           /* A on the TV */
+		if (saves_writing) return;                                /* waits for the write; the answer stays */
 		update_go = 0;
 		const char *err = update_install(&update_ri, &fi, NULL);
 		if (err) say("Update: %s\n", err);
@@ -588,6 +599,13 @@ static void update_poll(void)
 	next = now_ms() + 24 * 3600000;
 	if (version_cmp(ri.tag, VERSION) <= 0) { update_offer[0] = 0; return; }
 	if (cfg.update_mode == UPD_AUTO) {
+		if (update_busy()) {                                      /* not while someone is connected or a save is written */
+			static char told[48];
+			if (strcmp(told, ri.tag)) say("Update: %s is available, installing it when no save is being written and nobody is connected\n", ri.tag);
+			snprintf(told, sizeof(told), "%s", ri.tag);
+			next = now_ms() + 300000;
+			return;
+		}
 		say("Update: %s is available (this is %s), installing it\n", ri.tag, VERSION);
 		if ((err = update_install(&ri, &fi, NULL))) say("Update: %s\n", err);
 		return;

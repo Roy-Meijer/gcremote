@@ -77,6 +77,21 @@ try:
 except ftplib.error_perm:
     check("a file that is not a .sav is refused", True)
 f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
+cur = open(os.path.join(run, "gba.sav"), "rb").read()
+open(os.path.join(run, "gba.failwrite"), "w").write("1\n")                    # the write fails half way: the old save goes back
+try:
+    f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(other)); check("GBA: a write that fails half way: an error", False)
+except ftplib.error_perm as e:
+    check("GBA: a failed write says the old save was put back", "put back" in str(e), str(e))
+check("GBA: the cartridge holds the old save again, whole", open(os.path.join(run, "gba.sav"), "rb").read() == cur)
+open(os.path.join(run, "gba.failwrite"), "w").write("3\n")                    # the write and both tries to put the old save back fail: say so
+try:
+    f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(other)); check("GBA: write and restore failing: an error", False)
+except ftplib.error_perm as e:
+    check("GBA: says the cartridge may hold a mix and where the backup is", "mix" in str(e) and "backups folder" in str(e), str(e))
+open(os.path.join(run, "gba.failwrite"), "w").write("0\n")
+f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
+check("GBA: writing works again afterwards", open(os.path.join(run, "gba.sav"), "rb").read() == new)
 
 os.remove(os.path.join(run, "gba.rom")); os.remove(os.path.join(run, "gba.sav"))
 open(os.path.join(run, "gba.link"), "w").close(); time.sleep(3.5)

@@ -26,6 +26,9 @@ static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c
 #define GBA_RESULT_LINK 93       /* the GBA did not answer */
 #define GBA_RESULT_TYPE 95       /* a Game Boy cartridge whose save cannot be written (only read) */
 #define GBA_RESULT_VERIFY 94     /* the save did not read back right; the old one was put back */
+#define GBA_RESULT_WRITE 96      /* the write failed; the old save was put back and checked */
+#define GBA_RESULT_HALF 97       /* the write failed and the old save could not be put back: the cartridge may hold a mix; the old save is in the backups folder */
+#define GBA_RESULT_HALF_LOST 98  /* the same, and no backup of the old save could be made either */
 #define GBA_CHUNK       65536
 #define GBA_BIOS_SIZE   0x4000
 #define GBA_BIOS_NAME   "gba_bios.bin"
@@ -47,7 +50,7 @@ static atomic_uint gba_dumped;             /* bytes of the running dump in the .
 static atomic_int gba_dump_failed;
 
 enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS, GREQ_SAVE_VERIFY };   /* verify: the save as the cartridge holds it now */
-static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_req;   /* state: 0 free, 1 asked, 2 done */
+static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_req;   /* state: 0 free, 1 asked, 2 done, 3 running (the worker uses buf: nobody may free it) */
 static mutex_t gba_req_lock;
 
 /* the cartridge's save, read when it went in (Game Boy and GBA alike); under gba_state */
@@ -524,6 +527,8 @@ static void gba_dump(void)
 
 static void gba_serve_request(void)
 {
+	int asked = 1;
+	if (!atomic_compare_exchange_strong(&gba_req.state, &asked, 3)) return;   /* the caller gave up before the worker took it */
 	gba_info_t g;
 	gba_snapshot(&g);
 	int r = -1;
@@ -580,6 +585,16 @@ static void *gba_thread(void *arg)
 	return NULL;
 }
 
+/* How long a request may wait for the worker to TAKE it (it may be busy with a poll). Once the worker has taken
+ * it nothing gives up: the caller's buffers are in use until it is done (a Game Boy save takes minutes). */
+static u32 gba_req_wait_ms(void)
+{
+#ifdef GCREMOTE_HOST
+	if (getenv("GCREMOTE_TEST_REQ_WAIT_MS")) return atoi(getenv("GCREMOTE_TEST_REQ_WAIT_MS"));
+#endif
+	return 120000;
+}
+
 /* runs one request in the worker; never with st_lock held */
 static int gba_request(int op, u8 *buf, u32 size)
 {
@@ -589,9 +604,18 @@ static int gba_request(int op, u8 *buf, u32 size)
 	gba_req.buf = buf;
 	gba_req.size = size;
 	gba_req.state = 1;
-	int waits = gb_live && (op == GREQ_SAVE_WRITE || op == GREQ_SAVE_CLEAR || op == GREQ_SAVE_VERIFY) ? 36000 : 6000;   /* a Game Boy save goes in slowly */
-	for (int i = 0; gba_req.state != 2 && i < waits; i++) usleep(20000);
-	int r = gba_req.state == 2 ? gba_req.result : GBA_RESULT_LINK;
+	u32 t0 = now_ms(), limit = gba_req_wait_ms();
+	for (;;) {
+		int st = gba_req.state;
+		if (st == 2) break;
+		if (st == 1 && (quitting || now_ms() - t0 > limit)) {              /* not taken yet: it may be withdrawn */
+			int asked = 1;
+			if (atomic_compare_exchange_strong(&gba_req.state, &asked, 0)) { LWP_MutexUnlock(gba_req_lock); return GBA_RESULT_LINK; }
+			continue;                                                    /* the worker took it just now */
+		}
+		usleep(20000);
+	}
+	int r = gba_req.result;
 	gba_req.state = 0;
 	LWP_MutexUnlock(gba_req_lock);
 	return r;
@@ -818,8 +842,20 @@ static int save_same(const gba_info_t *g, const u8 *a, const u8 *b, u32 n)
 	return 1;
 }
 
-/* a save on the cartridge is replaced or cleared only after a backup of the old one */
+static int gba_change_save_run(const gba_info_t *g, const u8 *data);
+
+/* a save on the cartridge is replaced or cleared only after a backup of the old one; counted as a save write
+ * in progress, so a stop, restart or update waits for it */
 static int gba_change_save(const gba_info_t *g, const u8 *data)
+{
+	int r = save_write_begin();
+	if (r) return r;
+	r = gba_change_save_run(g, data);
+	save_write_end();
+	return r;
+}
+
+static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 {
 	if (g->gb && !gbpl_gb_writable(g->hdr)) return GBA_RESULT_TYPE;      /* before anything is backed up */
 	u8 *old = memalign(32, g->savesize);
@@ -843,20 +879,35 @@ static int gba_change_save(const gba_info_t *g, const u8 *data)
 	for (int t = 0; t < 2 && !ok && !r; t++) {
 		known = 0;
 		r = gba_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
-		if (!r) r = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
+		if (r) break;                                            /* the write itself failed: no second try, the old save goes back */
+		r = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
 		if (!r) {                                                /* written, then read back and compared */
 			known = 1;
 			ok = data ? save_same(g, back, data, g->savesize) : save_same(g, back, zero, g->savesize);
 		}
 	}
-	if (!r && !ok) {                                             /* still wrong: the old save back */
-		known = 0;
-		int r2 = gba_request(GREQ_SAVE_WRITE, old, g->savesize);
-		if (!r2) r2 = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
-		say("GBA: the save of %s did not read back right, the old one %s\n", g->name,
-		    !r2 && save_same(g, back, old, g->savesize) ? "was put back" : "could NOT be put back (it is in the backups folder)");
-		r = GBA_RESULT_VERIFY;
-		known = !r2;                                                 /* else nothing is known about what it holds */
+	if (!ok && r != GBA_RESULT_TYPE && r != FLIPPY_RESULT_NO_FILE) {   /* a failed write, or one that read back wrong: the old save goes back (old stays in RAM until that is checked) */
+		int bad = r;
+		int put_back = 0;
+		for (int t = 0; t < 2 && !put_back; t++) {
+			int r2 = gba_request(GREQ_SAVE_WRITE, old, g->savesize);
+			if (!r2) r2 = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
+			known = !r2;                                         /* else nothing is known about what it holds */
+			put_back = !r2 && save_same(g, back, old, g->savesize);
+		}
+		if (put_back) {
+			say("GBA: %s the save of %s, the old one was put back and checked\n", bad ? "writing failed for" : "reading back gave a wrong result for", g->name);
+			r = bad ? GBA_RESULT_WRITE : GBA_RESULT_VERIFY;
+		} else {
+			ST_LOCK();
+			int saved = cfg.save_backup || !backup_save(g->gb ? "gb" : "gba", n, old, g->savesize);   /* the old save must not exist only in RAM */
+			ST_UNLOCK();
+			say("GBA: the save of %s could NOT be written and the old one could NOT be put back: the cartridge may hold a mix of old and new. %s\n",
+			    g->name, saved ? "The old save is in the backups folder" : "No backup of the old save could be made either, it is lost when gcremote ends");
+			r = saved ? GBA_RESULT_HALF : GBA_RESULT_HALF_LOST;
+		}
+	} else if (!ok && r == FLIPPY_RESULT_NO_FILE) {
+		say("GBA: the cartridge changed while the save of %s was written\n", g->name);
 	}
 	ST_LOCK();
 	if (!r) {

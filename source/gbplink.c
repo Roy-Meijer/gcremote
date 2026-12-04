@@ -603,11 +603,12 @@ int gbpl_gb_save_fresh(u8 *save, u32 size)
 	LWP_MutexUnlock(lock);
 	gbpl_gb_t st;
 	u64 t0 = gettime();
+	u32 limit = gbpl_fresh_timeout_ms(gb.nrom, gb.nsave);
 	for (;;) {
 		gbpl_gb_collect(200, &st);
 		u32 of, n = gbpl_gb_save_got(&of);
 		if (of && n == of) break;
-		if (stopping || ms_since(t0) > 90000) return -1;
+		if (stopping || ms_since(t0) > limit) return -1;
 	}
 	LWP_MutexLock(lock);
 	memcpy(save, gb.save, size);
