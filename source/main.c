@@ -790,9 +790,11 @@ typedef struct {
 	char cpfr[PATH_MAX_LEN];
 	sem_t wake;
 	lwp_t thread;
+	const char *svc;         /* "FTP", "SSH", "Shell", "SFTP", "SCP", "SMB": shown in the log */
 } session;
 
 static session sessions[MAX_SESSIONS];
+static const char *svc(const session *s) { return s && s->svc ? s->svc : "SSH"; }
 static mutex_t sess_lock;
 static int pasv_next;
 static atomic_int quitting;
@@ -933,10 +935,10 @@ static int copy_file(session *s, const char *from, const char *to)
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
 		if (v_read(&in, s->buf, n, (u32)off)) {
-			say("[%d] copy: reading %s at %llu failed (%d)\n", s->id, from, (unsigned long long)off, x_last);
+			say("%s: copy: reading %s at %llu failed (%d)\n", svc(s), from, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		} else if (v_write(&out, s->buf, n, (u32)off)) {
-			say("[%d] copy: writing %s at %llu failed (%d)\n", s->id, to, (unsigned long long)off, x_last);
+			say("%s: copy: writing %s at %llu failed (%d)\n", svc(s), to, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		}
 		off += n;
@@ -956,7 +958,7 @@ static int copy_tree(session *s, const char *from, const char *to, int depth, in
 {
 	if (depth > 16) return FLIPPY_RESULT_DENIED;
 	if (!v_isdir(from)) {
-		say("[%d] %s %s -> %s\n", s->id, del ? "MOVE" : "COPY", from, to);
+		say("%s: %s %s -> %s\n", svc(s), del ? "MOVE" : "COPY", from, to);
 		int r = copy_file(s, from, to);
 		return r || !del ? r : v_delete(from);
 	}
@@ -1251,8 +1253,8 @@ static const char *refusal_text(int r)
 static void transfer_done(session *s, int fail, const char *what, u64 bytes, u64 t0, u32 card_ms)
 {
 	u32 ms = diff_msec(t0, gettime());
-	if (fail == 2) say("[%d] %s error on card after %llu bytes (%d)\n", s->id, what, (unsigned long long)bytes, x_last);
-	else if (fail) say("[%d] transfer aborted after %llu bytes\n", s->id, (unsigned long long)bytes);
+	if (fail == 2) say("%s: %s error on card after %llu bytes (%d)\n", svc(s), what, (unsigned long long)bytes, x_last);
+	else if (fail) say("%s: transfer aborted after %llu bytes\n", svc(s), (unsigned long long)bytes);
 	if (fail == 2) reply(s, "451 %s error on card", what);
 	else if (fail) reply(s, "426 Transfer aborted");
 	else reply(s, "226 Transfer complete: %llu bytes in %u ms (card %u ms), %u KB/s",
@@ -1272,7 +1274,7 @@ static void cmd_retr(session *s, const char *arg)
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
-	say("[%d] RETR %s\n", s->id, path);
+	say("%s: RETR %s\n", svc(s), path);
 	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
 	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
@@ -1324,7 +1326,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
-	say("[%d] STOR %s\n", s->id, path);
+	say("%s: STOR %s\n", svc(s), path);
 	int fail = 0, cur = 0, pending = 0;
 	u32 fill = 0, start = off, card_ms = 0, done_to = off;
 	u64 t0 = gettime(), c0;
@@ -1717,7 +1719,7 @@ static void handle_session(session *s)
 		else if (!strcmp(line, "PASS")) {
 			s->authed = !ssh_password[0] || !strcmp(arg, ssh_password);
 			if (s->authed) reply(s, "230 Logged in");
-			else { say("[%d] FTP wrong password from %s\n", s->id, s->peer); reply(s, "530 Wrong password"); }
+			else { say("%s: wrong password from %s\n", svc(s), s->peer); reply(s, "530 Wrong password"); }
 		}
 		else if (!strcmp(line, "SYST")) reply(s, "215 UNIX Type: L8");
 		else if (!strcmp(line, "QUIT")) { reply(s, "221 Bye"); s->in_cmd = 0; close_pasv(s); return; }
@@ -1768,13 +1770,13 @@ static void handle_session(session *s)
 		}
 		else if (!strcmp(line, "MKD") || !strcmp(line, "XMKD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_mkdir(path) : FLIPPY_RESULT_INVALID_NAME;
-			say("[%d] MKD %s -> %d\n", s->id, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			say("%s: MKD %s -> %d\n", svc(s), r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
 			if (r == 0) reply(s, "257 \"%s\" created", path);
 			else reply(s, "550 mkdir failed (%d)", r);
 		}
 		else if (!strcmp(line, "DELE") || !strcmp(line, "RMD") || !strcmp(line, "XRMD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_delete(path) : FLIPPY_RESULT_INVALID_NAME;
-			say("[%d] %s %s -> %d\n", s->id, line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			say("%s: %s %s -> %d\n", svc(s), line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
 			if (r == 0) reply(s, "250 Deleted");
 			else if (r == MC_RESULT_NO_BACKUP) reply(s, "550 Could not make a backup of the save, so it was not deleted");
 			else reply(s, "550 Delete failed (%d)", r);
@@ -1808,7 +1810,7 @@ static void *session_thread(void *arg)
 		LWP_SemWait(s->wake);
 		handle_session(s);
 		net_close(s->ctrl);
-		say("[%d] %s disconnected\n", s->id, s->peer);
+		say("%s: %s disconnected\n", svc(s), s->peer);
 		LWP_MutexLock(sess_lock);
 		s->active = 0;
 		LWP_MutexUnlock(sess_lock);
@@ -1885,7 +1887,7 @@ static void *accept_thread(void *arg)
 		LWP_MutexUnlock(sess_lock);
 
 		if (slot) {
-			say("[%d] %s connected\n", slot->id, slot->peer);
+			say("%s: %s connected\n", svc(slot), slot->peer);
 			LWP_SemPost(slot->wake);
 		} else {
 			static const char full[] = "421 All connections are in use, try again in a moment\r\n";
@@ -2237,6 +2239,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < MAX_SESSIONS && cfg.ftp; i++) {
 		session *s = &sessions[i];
 		s->id = i + 1;
+		s->svc = "FTP";
 		s->pasv = -1;
 		s->buf = memalign(32, IO_SIZE);
 		s->buf2 = memalign(32, IO_SIZE);

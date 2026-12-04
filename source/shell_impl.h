@@ -506,7 +506,7 @@ static void cmd_rm(cmdctx *c, int dirs_only)
 		if (dirs_only && !isdir) { term_err(c->t, "%s: not a folder\n", c->argv[i]); continue; }
 		if (!dirs_only && isdir && !recursive) { term_err(c->t, "%s: is a folder (use rm -r or rmdir)\n", c->argv[i]); continue; }
 		int r = recursive ? remove_tree(c, path, 0) : v_delete(path);
-		say("[%d] shell rm%s %s -> %d\n", c->s->id, recursive ? " -r" : "", path, r);
+		say("%s: rm%s %s -> %d\n", svc(c->s), recursive ? " -r" : "", path, r);
 		if (r) term_err(c->t, "%s: %s\n", c->argv[i], r == FLIPPY_RESULT_DENIED && isdir ? "folder is not empty" : errtext(r));
 	}
 	if (!n) term_puts(c->t, dirs_only ? "usage: rmdir <folder>...\n" : "usage: rm [-r] <file or folder>...\n");
@@ -535,7 +535,7 @@ static void cmd_mkdir(cmdctx *c)
 			int r = v_mkdir(path);
 			if (r) term_err(c->t, "mkdir: %s: %s\n", c->argv[i], errtext(r));
 		}
-		say("[%d] shell mkdir %s\n", c->s->id, path);
+		say("%s: mkdir %s\n", svc(c->s), path);
 	}
 	if (!n) term_err(c->t, "%s", "usage: mkdir [-p] <folder>...\n");
 }
@@ -564,7 +564,7 @@ static void cmd_cpmv(cmdctx *c, int move)
 		if (is_card_root(src)) { term_err(c->t, "%s: %s is a whole card\n", name, args[i]); continue; }
 		u64 t0 = gettime();
 		int r = move ? do_rename(c->s, src, to) : do_copy(c->s, src, to);
-		say("[%d] shell %s %s -> %s: %d\n", c->s->id, name, src, to, r);
+		say("%s: %s %s -> %s: %d\n", svc(c->s), name, src, to, r);
 		if (r) term_err(c->t, "%s: %s -> %s: %s\n", name, args[i], to, errtext(r));
 		else if (diff_msec(t0, gettime()) > 3000) term_printf(c->t, "%s: %s done in %u s\n", name, base_name(src), diff_msec(t0, gettime()) / 1000);
 	}

@@ -195,7 +195,7 @@ static int close_handle(sftp_ctx *c, sftp_handle *h)
 	if (!h->used) return 0;
 	if (h->isdir) free(h->dl.e);
 	else r = v_close(&h->vf);
-	if (h->write) say("[%d] SFTP wrote %s (%llu bytes)\n", c->s->id, h->path, (unsigned long long)h->vf.size);
+	if (h->write) say("%s: wrote %s (%llu bytes)\n", svc(c->s), h->path, (unsigned long long)h->vf.size);
 	free(h->fi);
 	memset(h, 0, sizeof(*h));
 	return r;
@@ -300,7 +300,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		h->used = 1;
 		h->write = write;
 		snprintf(h->path, sizeof(h->path), "%s", path);
-		if (write) say("[%d] SFTP open for writing: %s\n", c->s->id, path);
+		if (write) say("%s: open for writing: %s\n", svc(c->s), path);
 		return send_handle(c, id, i);
 	}
 
@@ -347,21 +347,21 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		if (type == SSH_FXP_REMOVE && d) return send_status(c, id, FX_FAILURE, "is a folder");
 		if (type == SSH_FXP_RMDIR && !d) return send_status(c, id, v_exists(path) ? FX_FAILURE : FX_NO_SUCH_FILE, "not a folder");
 		int res = v_delete(path);
-		say("[%d] SFTP %s %s -> %d\n", c->s->id, type == SSH_FXP_RMDIR ? "rmdir" : "remove", path, res);
+		say("%s: %s %s -> %d\n", svc(c->s), type == SSH_FXP_RMDIR ? "rmdir" : "remove", path, res);
 		return send_status(c, id, res ? (d && res == FLIPPY_RESULT_DENIED ? FX_FAILURE : fx_code(res)) : FX_OK, res ? (d ? "folder not empty or not removable" : res == MC_RESULT_NO_BACKUP ? "no backup could be made, save kept" : "cannot remove") : "");
 	}
 
 	case SSH_FXP_MKDIR: {
 		if (sftp_path(r, path)) return send_status(c, id, FX_BAD_MESSAGE, "bad path");
 		int res = v_mkdir(path);
-		say("[%d] SFTP mkdir %s -> %d\n", c->s->id, path, res);
+		say("%s: mkdir %s -> %d\n", svc(c->s), path, res);
 		return send_status(c, id, res ? fx_code(res) : FX_OK, res ? "cannot make folder" : "");
 	}
 
 	case SSH_FXP_RENAME: {
 		if (sftp_path(r, path) || sftp_path(r, path2)) return send_status(c, id, FX_BAD_MESSAGE, "bad path");
 		int res = do_rename(c->s, path, path2);
-		say("[%d] SFTP rename %s -> %s: %d\n", c->s->id, path, path2, res);
+		say("%s: rename %s -> %s: %d\n", svc(c->s), path, path2, res);
 		return send_status(c, id, res ? fx_code(res) : FX_OK, res == FLIPPY_RESULT_EXIST ? "target exists" : res ? "cannot rename" : "");
 	}
 
@@ -398,7 +398,7 @@ static void sftp_serve(term *t)
 		u8 hdr[4];
 		while (!sftp_recv_exact(t, hdr, 4)) {
 			u32 len = (u32)hdr[0] << 24 | hdr[1] << 16 | hdr[2] << 8 | hdr[3];
-			if (len < 1 || len > SFTP_MAX_PACKET) { say("[%d] SFTP: packet of %u bytes refused\n", c->s->id, len); break; }
+			if (len < 1 || len > SFTP_MAX_PACKET) { say("%s: packet of %u bytes refused\n", svc(c->s), len); break; }
 			if (sftp_recv_exact(t, c->in, len)) break;
 			rd r = { c->in + 1, len - 1, 0 };
 			c->s->in_cmd = 1;
