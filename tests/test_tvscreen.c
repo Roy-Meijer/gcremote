@@ -279,6 +279,51 @@ static void test_pure(void)
 	for (unsigned i = 0; i < sizeof(info) / sizeof(info[0]); i++) CHECK(tv_log_level(info[i]) == TV_LV_INFO, "info line: %s", info[i]);
 	CHECK(tv_log_level("Write FAILED, password rejected") == TV_LV_ERR, "error wins over warning");
 	CHECK(tv_log_level(NULL) == TV_LV_INFO, "NULL");
+	/* who owns the buttons of a frame (review finding 4): the overlay owns every button, the settings page owns Y and its own, else the pages */
+	CHECK(tv_key_owner(0, 0, 0) == TV_OWN_PAGE && tv_key_owner(0, 0, 1) == TV_OWN_MENU && tv_key_owner(0, 1, 0) == TV_OWN_MENU && tv_key_owner(0, 1, 1) == TV_OWN_MENU &&
+	      tv_key_owner(1, 0, 0) == TV_OWN_LEAVE && tv_key_owner(1, 0, 1) == TV_OWN_LEAVE && tv_key_owner(1, 1, 0) == TV_OWN_LEAVE && tv_key_owner(1, 1, 1) == TV_OWN_LEAVE, "tv_key_owner");
+	/* the START key state machine (5.9; leave_key of main.c) */
+	{
+		tv_leave_ctx c;
+		memset(&c, 0, sizeof(c));
+		/* nothing running: START leaves at once, other keys do nothing */
+		CHECK(tv_leave_key(&c, 0, 1, 1, 0, 1000, 0, 0) == TV_LK_NONE && !c.open, "closed: other keys do nothing");
+		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 1000, 0, 0) == TV_LK_EXIT && !c.open, "nothing running: START leaves");
+		/* a transfer: the opening press shows the overlay and never starts the hold, even if it is held on */
+		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 2000, 1, 0) == TV_LK_REDRAW && c.open && !c.armed, "START with a transfer opens the overlay");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 2100, 1, 0) == TV_LK_NONE && c.since == 0, "the opening START still held: no hold");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 8000, 1, 0) == TV_LK_NONE && c.since == 0 && c.open, "still held after 6 s: the press that opened it never leaves");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 8100, 1, 0) == TV_LK_NONE && c.armed && c.since == 0, "let go: armed");
+		/* a new press holds; letting go at 2 s cancels and says so for 2 s */
+		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 9000, 1, 0) == TV_LK_NONE && c.since == 9000, "new press starts the hold (the press itself does not leave)");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 10999, 1, 0) == TV_LK_NONE && c.open, "2 s: still holding");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 11000, 1, 0) == TV_LK_NONE && c.since == 0 && c.cancel_until == 13000 && c.open, "letting go early cancels: Cancelled for 2 s");
+		/* hold 5 s: leaves on purpose */
+		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 20000, 1, 1) == TV_LK_NONE && c.since == 20000, "second hold starts");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 24999, 1, 1) == TV_LK_NONE && c.open, "4.999 s: not yet");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 25000, 1, 1) == TV_LK_EXIT_FORCE && !c.open && c.since == 0, "5 s: leaves on purpose");
+		/* A waits, then leaves when everything is done; START does not need a hold then */
+		memset(&c, 0, sizeof(c));
+		tv_leave_key(&c, 1, 0, 0, 1, 1000, 2, 0);
+		CHECK(tv_leave_key(&c, 0, 1, 0, 0, 1100, 2, 0) == TV_LK_NONE && c.wait, "A starts the wait");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1200, 1, 0) == TV_LK_NONE && c.open && c.wait, "one transfer left: still waiting");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1300, 0, 0) == TV_LK_EXIT && !c.open, "everything done: leaves");
+		/* any other key closes it and returns REDRAW; the same press belongs to the overlay (owner), checked in tv_key_owner */
+		memset(&c, 0, sizeof(c));
+		tv_leave_key(&c, 1, 0, 0, 1, 1000, 1, 0);
+		tv_leave_key(&c, 0, 0, 0, 0, 1100, 1, 0);
+		tv_leave_key(&c, 1, 0, 0, 1, 1200, 1, 0);
+		CHECK(tv_leave_key(&c, 0, 0, 1, 0, 1300, 1, 0) == TV_LK_REDRAW && !c.open && !c.wait && c.since == 0, "another button closes the overlay");
+		/* A and another button together: A wins */
+		memset(&c, 0, sizeof(c));
+		tv_leave_key(&c, 1, 0, 0, 1, 1000, 1, 0);
+		CHECK(tv_leave_key(&c, 0, 1, 1, 0, 1100, 1, 0) == TV_LK_NONE && c.open && c.wait, "A with another button: A");
+		/* the count drops to nothing without A: the overlay stays until START */
+		memset(&c, 0, sizeof(c));
+		tv_leave_key(&c, 1, 0, 0, 1, 1000, 1, 0);
+		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1100, 0, 0) == TV_LK_NONE && c.open, "nothing running any more, no A: stays open");
+		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 1200, 0, 0) == TV_LK_EXIT && !c.open, "... and START leaves");
+	}
 	/* the transfers that count (review finding 5): moved data in the last 30 seconds, free slots (0) never */
 	{
 		unsigned last[6] = { 0, 0, 0, 0, 0, 0 };
