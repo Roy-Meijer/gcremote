@@ -141,6 +141,8 @@ Build instructions, the tests and the developer tools are in [DEVELOPING.md](DEV
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
+The ethernet icon in the banner is from Bootstrap Icons (https://icons.getbootstrap.com), Copyright (c) 2019-2024 The Bootstrap Authors, used under the MIT License. The icon was modified to a square frame (square corners instead of rounded ones).
+
 Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file API, GPL-2.0-or-later),
 [wolfSSL](https://github.com/wolfSSL/wolfssl) and [wolfSSH](https://github.com/wolfSSL/wolfssh) (GPL-3.0),
 [libsmb2](https://github.com/sahlberg/libsmb2) (LGPL-2.1).
