@@ -532,7 +532,11 @@ static void gba_serve_request(void)
 		case GREQ_SAVE_READ:
 			if (g.cart && g.gb) {                                  /* read when it went in; only our writes change it */
 				u8 *c = cart_save_copy(g.hdr, gba_req.size);
-				if (c) { memcpy(gba_req.buf, c, gba_req.size); free(c); r = 0; } else r = 1;
+				if (c) { memcpy(gba_req.buf, c, gba_req.size); free(c); r = 0; }
+				else {                                                 /* not known (after a failed write): look again */
+					r = gbpl_gb_save_fresh(gba_req.buf, gba_req.size);
+					if (!r) cart_save_set(g.hdr, gba_req.buf, gba_req.size);
+				}
 			} else r = g.cart ? link_save_read(gba_chn, g.hdr, gba_req.buf, gba_req.size) : 1;
 			break;
 		case GREQ_SAVE_VERIFY:
@@ -835,13 +839,18 @@ static int gba_change_save(const gba_info_t *g, const u8 *data)
 	u8 *back = memalign(32, g->savesize), *zero = calloc(1, g->savesize);
 	if (!back || !zero) { free(back); free(zero); free(old); return FLIPPY_RESULT_NOT_ENOUGH_CORE; }
 	ST_UNLOCK();
-	int ok = 0, known = 1;                                       /* written, then read back and compared */
+	int ok = 0, known = 0;                                       /* known: back holds what the cartridge holds now */
 	for (int t = 0; t < 2 && !ok && !r; t++) {
+		known = 0;
 		r = gba_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
 		if (!r) r = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
-		if (!r) ok = data ? save_same(g, back, data, g->savesize) : save_same(g, back, zero, g->savesize);
+		if (!r) {                                                /* written, then read back and compared */
+			known = 1;
+			ok = data ? save_same(g, back, data, g->savesize) : save_same(g, back, zero, g->savesize);
+		}
 	}
 	if (!r && !ok) {                                             /* still wrong: the old save back */
+		known = 0;
 		int r2 = gba_request(GREQ_SAVE_WRITE, old, g->savesize);
 		if (!r2) r2 = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
 		say("GBA: the save of %s did not read back right, the old one %s\n", g->name,
@@ -881,7 +890,7 @@ static int gba_close(vfile *vf)
 		gba_info_t g;
 		gba_snapshot(&g);
 		if (!g.cart || !g.savesize) r = FLIPPY_RESULT_NO_FILE;
-		else if (g.gb && vf->size > g.savesize && (vf->size - g.savesize == 44 || vf->size - g.savesize == 48)) {
+		else if (g.gb && g.hdr[0x47] >= 0x0F && g.hdr[0x47] <= 0x13 && vf->size > g.savesize && (vf->size - g.savesize == 44 || vf->size - g.savesize == 48)) {
 			vf->size = g.savesize;                                  /* an emulator's save with the clock of an MBC3 behind it */
 			r = gba_change_save(&g, vf->mem);
 		} else if (vf->size != g.savesize) r = GBA_RESULT_SIZE;

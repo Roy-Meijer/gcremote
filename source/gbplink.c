@@ -527,12 +527,12 @@ static void gb_key(u8 k)
 	gbp_dma(1, REG_KEYS, gb_keyblk);
 }
 
-/* sends steps [0, total) of the block; every key value stays for at least GB_STEP_US after it was written,
+/* sends steps [from, to) of the block; every key value stays for at least GB_STEP_US after it was written,
  * however long other threads took in between; the wait yields, so the network and the screen keep running */
-static void gb_stream(u32 blk, u32 len, const u8 *data, u32 total)
+static void gb_stream(u32 blk, u32 len, const u8 *data, u32 from, u32 to)
 {
 	u64 step = microsecs_to_ticks(GB_STEP_US);
-	for (u32 i = 0; i < total && !stopping; i++) {
+	for (u32 i = from; i < to && !stopping; i++) {
 		gb_key(gb_step_key(i, blk, len, data));
 		u64 until = gettime() + step;
 		while (diff_ticks(gettime(), until) > 0) LWP_YieldThread();
@@ -558,11 +558,12 @@ static int gb_write_block(u32 blk, const u8 *data, u32 len)
 {
 	gb_key(GB_KEYS_WRITE);
 	if (gb_wait_state(7, 0, 20000)) { gb_key(0); return -1; }      /* keys did not reach the Game Boy for ~80 s after a cartridge went in (hardware test 3 Dec) */
-	gb_stream(blk, len, data, gb_steps(len));
+	gb_stream(blk, len, data, 0, gb_steps(len));
 	if (!gb_wait_state(8, blk, 3500)) return 0;
 	if (gb.st.state == 9) return -1;                                 /* it gave up: ask again */
-	/* nothing came back: it may still wait for nibbles it missed; fill the block up and look again */
-	gb_stream(blk, len, data, gb_steps(len) + 600);
+	/* nothing came back: it may still wait for nibbles it missed; fill the block up with zeros and look again
+	 * (the block is read back and compared anyway) */
+	gb_stream(blk, len, data, gb_steps(len), gb_steps(len) + 600);
 	return gb_wait_state(8, blk, 3500);
 }
 

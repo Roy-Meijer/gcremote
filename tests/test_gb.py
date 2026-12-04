@@ -110,14 +110,19 @@ try:
 except ftplib.error_perm:
     check("rename refused", True)
 
-# an emulator save with the clock of an MBC3 behind it
-f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(48)))
-check("a save with an RTC trailer is taken without it", sav(run) == new)
+# a save with 48 extra bytes is only a clock trailer on an MBC3; on an MBC1 it is a wrong size
+try:
+    f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(48))); check("MBC1: a save 48 bytes too long is refused", False)
+except ftplib.error_perm as e:
+    check("MBC1: a save 48 bytes too long is refused", "size" in str(e), str(e))
 
-# delete = backup, then clear
+# delete = backup (unless the newest backup is this very save), then clear
+bk_dir = os.path.join(run, "flippyroot", ".gcremote", "backups", "gb")
+f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))                 # a save that has no backup yet
 n = len(backups(run))
 f.delete("/gb-player/TESTGB.sav")
-check("delete clears the save after a backup", sav(run) == bytes(0x8000) and len(backups(run)) == n + 1, (n, backups(run)))
+check("delete clears the save after a backup", sav(run) == bytes(0x8000) and len(backups(run)) == n + 1 and
+      any(open(os.path.join(bk_dir, b), "rb").read() == new for b in backups(run)), (n, backups(run)))
 check("a cleared save reads as zeros", get(f, "/gb-player/TESTGB.sav") == bytes(0x8000))
 stop(p, f, run)
 
@@ -137,6 +142,12 @@ stop(p, f, run)
 run, p, f = start(0x03, save, extra_ini="[backup]\nautobackup_saves = off\n")
 f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
 check("autobackup_saves = off: written, no backup", sav(run) == new and not backups(run), backups(run))
+stop(p, f, run)
+
+# ---- an MBC3 cartridge (with a clock): an emulator's save with the clock trailer is taken without it ----
+run, p, f = start(0x13, save, title=b"TESTMBC3")
+f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(48)))
+check("MBC3: a save with an RTC trailer is taken without it", sav(run) == new)
 stop(p, f, run)
 
 # ---- a cartridge type whose save is behind chip registers: read only ----
