@@ -184,3 +184,4 @@ int gbpl_gb_save_fresh(u8 *save, u32 size)
 	note("gb save verify");
 	return 0;
 }
+int gbpl_gb_writable(const u8 *hdr) { return hdr[0x47] != 0xFC; }

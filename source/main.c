@@ -1231,6 +1231,7 @@ static const char *refusal_text(int r)
 	case GBA_RESULT_BUSY: return "The GBA is busy dumping the game, try again when that is done";
 	case GBA_RESULT_SIZE: return "Wrong size: a save must be exactly as big as the cartridge's save";
 	case GBA_RESULT_LINK: return "The GBA did not answer";
+	case GBA_RESULT_TYPE: return "This Game Boy cartridge type can only be read: its save sits behind special chip registers";
 	case GBA_RESULT_VERIFY: return "The save did not read back right, so the old one was put back";
 	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
 	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
