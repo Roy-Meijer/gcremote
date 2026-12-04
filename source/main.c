@@ -118,6 +118,8 @@ static int sockets_in_use(void);
 static char ssh_fingerprint[64] = "(no key yet)";
 static int ssh_ready;                     /* 0 not (yet) started, 1 running, -1 failed */
 static char update_offer[48];             /* tag of a newer release waiting for an answer (prompt mode), "" = none */
+static char update_latest[48];            /* the newest release the last check saw (the status page), "" = none yet */
+static int update_checked;                /* 0 not checked yet, 1 the last check worked, -1 it failed */
 static atomic_int update_go;              /* the TV said yes to the offer */
 #ifndef GCREMOTE_HOST
 static int update_tv_later;               /* B on the home page hid the update notice until the next start */
@@ -288,10 +290,12 @@ static flippyfilestat g_ent   ATTRIBUTE_ALIGN(32);
 static flippyfileinfo g_probe ATTRIBUTE_ALIGN(32);
 static u64 last_rescan;
 static u8 fat_sick[NDEV];                  /* an SD card gave an I/O error: started again at the next look */
+static u8 fat_unformatted[NDEV];           /* the card answers, but no FAT or exFAT volume can be mounted on it (shown on the status page only) */
 
 static void fat_unmount_all(int dev)
 {
 	char name[16];
+	fat_unformatted[dev] = 0;
 	fatUnmount(devices[dev].name);
 	for (int p = 2; p <= 4; p++) {          /* further partitions the prober may have mounted */
 		snprintf(name, sizeof(name), "%s%d", devices[dev].name, p);
@@ -363,6 +367,7 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 /* Mount an SD card slot if a usable card is in it. Caller holds st_lock. */
 static int fat_try_mount(int dev)
 {
+	fat_unformatted[dev] = 0;
 	DISC_INTERFACE *io = devices[dev].iface();
 	if (!io) return 0;
 	if (dvmProbeMountDiscIface(devices[dev].name, io, SD_CACHE_PAGES, sd_page_sectors)) {
@@ -370,7 +375,7 @@ static int fat_try_mount(int dev)
 		fat_unmount_all(dev);               /* only an odd partition got mounted: not usable */
 	}
 #ifndef GCREMOTE_HOST
-	if (io->startup(io) && io->isInserted(io)) return fat_mount_manual(dev, io);
+	if (io->startup(io) && io->isInserted(io)) { int r = fat_mount_manual(dev, io); fat_unformatted[dev] = !r; return r; }
 #endif
 	return 0;
 }
@@ -422,9 +427,12 @@ static void x_rescan(int force)
 				say("%s: card gave an error, started again: %s\n", devices[i].label, devices[i].mounted ? "works" : "still not readable");
 			}
 			fat_sick[i] = 0;
-		} else if (!probe_block(i) && fat_try_mount(i)) {
-			devices[i].mounted = 1;
-			say("%s: card found\n", devices[i].label);
+		} else if (!probe_block(i)) {
+			u8 was = fat_unformatted[i];
+			if (fat_try_mount(i)) {
+				devices[i].mounted = 1;
+				say("%s: card found\n", devices[i].label);
+			} else if (!was && fat_unformatted[i]) say("%s: card found, but it is not formatted\n", devices[i].label);
 		}
 	}
 }
@@ -2132,6 +2140,28 @@ static tv_state tv_st;
 static tv_screen tv_cur, tv_old;
 static tv_scroll tv_sc;
 static int tv_page;                             /* TV_PAGE_MAIN, TV_PAGE_STATUS or TV_PAGE_LOG; the settings page is drawn over any of them */
+static int status_top;                          /* rows of the status page scrolled off the top */
+static unsigned err_seen, warn_seen;            /* the error and warning counts when the status page was last looked at (the blinking box, 5.8) */
+static long long dev_free[NDEV];                /* free bytes of each FAT device, refreshed one device per second while the status page is open; -1 unknown */
+
+/* one device per call: statvfs scans the FAT, so it never runs inside draw_screen; it only tries the lock, the transfers keep their speed */
+static void status_refresh(void)
+{
+	static int next;
+	for (int n = 0; n < NDEV; n++) {
+		int i = (next + n) % NDEV;
+		if (devices[i].kind != DEV_FAT || !devices[i].mounted || !strcmp(devices[i].folder, DEVN_GCLOADER)) { dev_free[i] = -1; continue; }
+		next = (i + 1) % NDEV;
+		if (LWP_MutexTryLock(st_lock) != 0) return;
+		struct statvfs sv;
+		char root[16];
+		snprintf(root, sizeof(root), "%s:/", devices[i].name);
+		int r = statvfs(root, &sv);
+		ST_UNLOCK();
+		dev_free[i] = r ? -1 : (long long)sv.f_bfree * (long long)sv.f_frsize;
+		return;
+	}
+}
 static tv_geom tv_g, tv_g_last;                 /* the text grid of the video mode in use, and the one the screen was last drawn with */
 static int tv_was_test;                         /* the test picture was the last thing drawn: the text rows have to be drawn again */
 
@@ -2175,12 +2205,31 @@ static void draw_screen(void)
 	st->net_ready = server_ready; st->status = status_text; st->net_adapter = net_adapter; st->gateway = net_gateway;
 	st->ip = localip; st->host = host_name;
 	st->dhcp = cfg.dhcp; st->netbios = cfg.netbios; st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
-	for (int k = 0; k < NDEV && st->nfolders < TV_MAX_FOLDERS; k++)
-		if (dev_shown(dev_order[k])) st->folders[st->nfolders++].name = devices[dev_order[k]].folder;
+	gba_info_t gba_now;
+	memset(&gba_now, 0, sizeof(gba_now));
+	if (tv_page == TV_PAGE_STATUS) gba_snapshot(&gba_now);
+	for (int k = 0; k < NDEV && st->nfolders < TV_MAX_FOLDERS; k++) {
+		int i = dev_order[k];
+		int un = devices[i].kind == DEV_FAT && !devices[i].mounted && fat_unformatted[i] && strcmp(devices[i].folder, DEVN_GCLOADER);
+		if (!dev_shown(i) && !un) continue;
+		tv_folder *f = &st->folders[st->nfolders++];
+		f->name = devices[i].folder; f->unformatted = un;
+		f->free_bytes = (devices[i].kind == DEV_FAT && !un && dev_free[i] > 0) ? dev_free[i] : -1;
+		if (devices[i].kind == DEV_GBA && gba_now.cart && gba_now.name[0]) f->note = gba_now.name;
+	}
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
 	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
 	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns; st->smb_max = SMB_MAX_CLIENTS;
-	st->save_note = tv_save_note;
+	st->save_note = tv_save_note; st->saves_writing = saves_writing;
+	st->err_count = atomic_load(&log_err_count); st->warn_count = atomic_load(&log_warn_count);
+	if (tv_page == TV_PAGE_STATUS) { err_seen = st->err_count; warn_seen = st->warn_count; }          /* looking at the status page: nothing is unseen */
+	st->err_new = st->err_count > err_seen; st->warn_new = st->warn_count > warn_seen;
+	st->blink = (now_ms() / 500) & 1;                                  /* the box behind X:status: half a second on, half a second off */
+	st->top = status_top;
+	st->uptime_s = (unsigned)(diff_msec(boot_time, gettime()) / 1000);
+	st->update_mode = cfg.update_mode; st->update_check = update_checked; st->update_latest = update_latest;
+	st->update_newer = update_latest[0] && version_cmp(update_latest, VERSION) > 0;
+	st->conf_src = conf_src; st->conf_card = conf_card;
 	st->update_tag = update_offer[0] ? update_offer : NULL; st->update_hidden = update_tv_later; st->update_ask = tv_update_ask; st->page = tv_page;
 	st->log = copy;
 	{                                                                /* the speeds: the average of the last second, worked out once a second (5.3) */
@@ -2522,9 +2571,28 @@ int main(int argc, char **argv)
 				if (np != tv_page) {
 					tv_page = np;
 					if (np == TV_PAGE_LOG) tv_sc.back = 0;                    /* the log page starts at the newest entries */
+					if (np == TV_PAGE_STATUS) { err_seen = atomic_load(&log_err_count); warn_seen = atomic_load(&log_warn_count); status_top = 0; }   /* the user looked: the box stops blinking */
 					draw_screen();
 				}
 			}
+		}
+		if (!menu_open && tv_page == TV_PAGE_STATUS) {                        /* the status page scrolls when it does not fit: D-pad one row, left and right one page, C-stick one row */
+			static u32 status_tick, stick_was;
+			int page = tv_cur.status_rows > 1 ? tv_cur.status_rows - 1 : 1, sy = PAD_SubStickY(0), move = 0;
+			if (down & PAD_BUTTON_UP) move -= 1;
+			if (down & PAD_BUTTON_DOWN) move += 1;
+			if (down & PAD_BUTTON_LEFT) move -= page;
+			if (down & PAD_BUTTON_RIGHT) move += page;
+			if (sy > 40 || sy < -40) { if (!stick_was || now_ms() - stick_was >= 150) { move += sy > 0 ? -1 : 1; stick_was = now_ms() ? now_ms() : 1; } }
+			else stick_was = 0;
+			if (move) {
+				int max = tv_cur.status_total > tv_cur.status_rows ? tv_cur.status_total - tv_cur.status_rows : 0;
+				status_top += move;
+				if (status_top > max) status_top = max;
+				if (status_top < 0) status_top = 0;
+				draw_screen();
+			}
+			if (now_ms() - status_tick >= 1000) { status_tick = now_ms(); status_refresh(); }
 		}
 		if (!menu_open && tv_page == TV_PAGE_LOG) {                           /* scroll back through the log: only on the log page */
 			u32 held = PAD_ButtonsHeld(0);

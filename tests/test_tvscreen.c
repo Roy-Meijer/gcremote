@@ -273,7 +273,7 @@ static void test_pure(void)
 	/* log levels (5.1) */
 	static const char *const err[] = { "write failed", "card taken out during a transfer", "could not open", "cannot read", "can't write", "does not work", "transfer aborted", "refused", "half written save", "an error", "FAIL" };
 	static const char *const warn[] = { "password rejected for x", "save write retried", "config recovered from backup", "config restored from backup", "card nearly full", "warning: x", "unfinished save write", "wrong password" };
-	static const char *const info[] = { "card taken out", "card remounted", "SD card inserted", "Update v0.2 available", "not supported", "too big", "waiting for a save", "mounted", "swapped", "card found, but it is not formatted", "" };
+	static const char *const info[] = { "card taken out", "card remounted", "SD card inserted", "Update v0.2 available", "not supported", "too big", "waiting for a save", "mounted", "swapped", "card found, but it is not formatted", "Update: could not check (no internet?)", "" };
 	for (unsigned i = 0; i < sizeof(err) / sizeof(err[0]); i++) CHECK(tv_log_level(err[i]) == TV_LV_ERR, "error word: %s", err[i]);
 	for (unsigned i = 0; i < sizeof(warn) / sizeof(warn[0]); i++) CHECK(tv_log_level(warn[i]) == TV_LV_WARN, "warning word: %s", warn[i]);
 	for (unsigned i = 0; i < sizeof(info) / sizeof(info[0]); i++) CHECK(tv_log_level(info[i]) == TV_LV_INFO, "info line: %s", info[i]);

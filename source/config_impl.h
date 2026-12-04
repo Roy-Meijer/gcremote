@@ -7,6 +7,7 @@
 #define SMB_DEFAULT_PW "gamecube"
 
 static char conf_card[16];               /* card that holds .gcremote/ */
+static int conf_src;                     /* where the settings came from: TV_CONF_NOCARD, _LOADED, _FIRST, _RESTORED (the status page) */
 static flippyfileinfo conf_fi ATTRIBUTE_ALIGN(32);
 static u8 conf_buf[CONF_MAX] ATTRIBUTE_ALIGN(32);
 
@@ -402,7 +403,7 @@ static void conf_recover(void)
 	else if (cut) n = 0;
 	if (n > 0) {
 		if (conf_write_ini((const u8 *)buf, n)) say("Settings: config.ini is %s and %s could not be put back\n", what, use);
-		else say("Settings: config.ini was %s, restored from %s\n", what, use);
+		else { say_warn("Settings: config.ini was %s, restored from %s\n", what, use); conf_src = TV_CONF_RESTORED; }
 	} else say("Settings: config.ini is %s and there is nothing to restore it from (config.ini.new): the defaults are used\n", what);
 	free(buf);
 }
@@ -528,8 +529,9 @@ static void conf_init(void)
 			conf_remove("ssh_password");
 			say("Settings: made %s/config.ini\n", conf_dir);
 		}
+		if (conf_src != TV_CONF_RESTORED) conf_src = TV_CONF_FIRST;
 	}
-	else conf_refresh(text);
+	else { conf_refresh(text); if (conf_src != TV_CONF_RESTORED) conf_src = TV_CONF_LOADED; }
 	conf_load(text);
 	free(text);
 }

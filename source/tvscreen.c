@@ -74,6 +74,7 @@ int tv_log_level(const char *line)
 	static const char *const warn[] = { "warning", "password rejected", "wrong password", "retried", "recovered from backup", "restored from backup", "nearly full", "unfinished" };
 	char low[TEXT_BYTES];
 	size_t i = 0;
+	if (line && !strncmp(line, "Update", 6)) return TV_LV_INFO;       /* update lines are never counted, whatever words they hold (5.1) */
 	for (; line && line[i] && i < sizeof(low) - 1; i++) low[i] = (char)lower((unsigned char)line[i]);
 	low[i] = 0;
 	for (unsigned k = 0; k < sizeof(err) / sizeof(err[0]); k++) if (has_word(low, err[k])) return TV_LV_ERR;
