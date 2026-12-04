@@ -2269,6 +2269,12 @@ int main(int argc, char **argv)
 			if (down & PAD_BUTTON_A) update_go = 1;
 			else if (down & PAD_BUTTON_B) { update_tv_later = 1; draw_screen(); }
 		}
+		if (!menu_open) {                                                     /* scroll back through the activity */
+			u32 held = PAD_ButtonsHeld(0);
+			tv_input in = { !!(held & PAD_BUTTON_UP), !!(held & PAD_BUTTON_DOWN), !!(held & PAD_BUTTON_LEFT),
+			                !!(held & PAD_BUTTON_RIGHT), PAD_SubStickY(0) };
+			if (tv_scroll_keys(&tv_sc, &in, now_ms(), tv_cur.log_rows > 1 ? tv_cur.log_rows - 1 : 1)) draw_screen();
+		}
 #endif
 		update_tick();
 		di_idle_tick();
