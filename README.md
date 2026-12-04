@@ -71,8 +71,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 - **Format SD cards** as FAT32 (never the card gcremote was started from)
 - **Remote restart and update:** upload a new `.dol` and start it with `run` or `SITE RUN`
 - **Clock** set from the internet, **network name** (NetBIOS), so Windows finds it as `gamecube`
-- **Internet:** `wget` (http and https, certificates checked), `zip`, `unzip`, `git clone`/`git pull` for GitHub repositories
-  (fetches the files, no history or pushing), and `update`, which installs the newest gcremote release
+- **Internet:** `wget` (http and https, certificates checked), `zip`, `unzip` and `update`, which installs the newest gcremote release
   from GitHub: checksum checked, the new build started, and the old file replaced only after the new one has run a minute
 - **Screenshots** of the TV picture as a 640x480 PNG (`screenshot`, or `SITE SCREENSHOT` over FTP)
 - **Game Boy Player** check (`gbp`)
@@ -136,7 +135,7 @@ These work in the emulated test setup but have not run on a console yet:
 - The settings menu on the TV, a fixed IP address, services switched off
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
-- `unzip`, `git` and `update` on the console (`wget` over https works)
+- `unzip` and `update` on the console (`wget` over https works)
 - Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
 - Network adapters other than the Broadband Adapter (W5500, W6100/W6300, ENC28J60): libogc2 looks for them, so they should work
 - The GBA link cable (`/gba-link-2` to `-4`, tested with an emulated GBA)

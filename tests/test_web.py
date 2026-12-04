@@ -34,7 +34,6 @@ def mkzip(top, readme, extra=()):
         z.writestr((top + "/" if top else "") + "sub/dir/x.txt", b"deep\n" * 1000, compress_type=zipfile.ZIP_DEFLATED)
         for n, d in extra: z.writestr(n, d)
     return b.getvalue()
-repo = {"readme": b"# version 1\n" * 50}
 hits = {"api": 0}                                                            # how often the release API was asked
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -66,8 +65,6 @@ class H(http.server.BaseHTTPRequestHandler):
             zipa = {"name": "gcremote.zip", "uploader": up, "digest": "sha256:" + "1" * 64, "browser_download_url": "x"}
             self.send(200, json.dumps({"tag_name": digest.get("tag", "v9.9.9"), "author": up, "assets": [zipa, asset]}, indent=2).encode())
         elif p == "/dl/gcremote.dol": self.send(200, newdol)
-        elif p == "/owner/repo/archive/HEAD.zip": self.send(200, mkzip("repo-HEAD", repo["readme"]))
-        elif p == "/owner/repo/archive/dev.zip": self.send(200, mkzip("repo-dev", b"# dev branch\n"))
         elif p == "/test.zip": self.send(200, mkzip("", b"plain zip\n"))
         elif p == "/evil.zip": self.send(200, mkzip("", b"ok\n", [("../evil.txt", b"x"), ("sub/../../evil2.txt", b"x")]))
         else: self.send(404, b"nope")
@@ -90,7 +87,6 @@ class Server:
         shutil.copy(os.path.join(W, "ca.pem"), os.path.join(self.run, "flippyroot", ".gcremote", "cacert.pem"))
         if ini is not None: open(os.path.join(self.run, "flippyroot", ".gcremote", "config.ini"), "w").write(ini)
         e = dict(os.environ, TZ="UTC", GCREMOTE_TEST_UPDATE_API="https://localhost:%d/api/latest" % HTTPS,
-                 GCREMOTE_TEST_GITHUB="https://localhost:%d" % HTTPS,
                  LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"))
         e.update(env or {})
         self.log = open(os.path.join(self.run, "server.log"), "ab")
@@ -130,7 +126,7 @@ check("wget refuses an untrusted certificate", "unknown authority" in out and rd
 out = ssh(("wget -q http://localhost:1/x -O /" + D.FLIPPY + "/x.bin"))
 check("wget reports a refused connection", "cannot connect" in out, out)
 
-# unzip and git
+# unzip and zip
 out = ssh(("wget -q https://localhost:%d/test.zip -O /" + D.FLIPPY + "/test.zip && unzip /" + D.FLIPPY + "/test.zip -d /" + D.FLIPPY + "/unz") % HTTPS)
 check("unzip -d (stored and deflated entries, folders)", rd("unz", "README.md") == b"plain zip\n" and rd("unz", "bin", "data.bin") == data
       and rd("unz", "sub", "dir", "x.txt") == b"deep\n" * 1000 and "3 files" in out, out)
@@ -148,20 +144,6 @@ except Exception as e:
 check("zip of a folder without -r is refused", "use -r" in out, out)
 out = ssh(("cd /" + D.FLIPPY + " && unzip packed.zip -d roundtrip"))
 check("zip, then unzip on the console gives the same files", rd("roundtrip", "unz", "bin", "data.bin") == data and rd("roundtrip", "unz", "sub", "dir", "x.txt") == b"deep\n" * 1000, out)
-out = ssh(("cd /" + D.FLIPPY + " && git clone https://github.com/owner/repo"))
-check("git clone (top folder of the archive dropped)", rd("repo", "README.md") == repo["readme"] and rd("repo", "bin", "data.bin") == data
-      and not os.path.exists(fl("repo.zip.part")), out)
-out = ssh(("cd /" + D.FLIPPY + " && git clone https://github.com/owner/repo"))
-check("git clone into an existing folder is refused", "exists" in out, out)
-out = ssh(("git clone owner/repo.git /" + D.FLIPPY + "/devcopy -b dev"))
-check("git clone owner/repo -b branch", rd("devcopy", "README.md") == b"# dev branch\n", out)
-out = ssh(("git clone https://github.com/owner/missing /" + D.FLIPPY + "/missing"))
-check("git clone of an unknown repository says so", "no such repository" in out, out)
-repo["readme"] = b"# version 2\n"
-out = ssh(("cd /" + D.FLIPPY + "/repo && git pull"))
-check("git pull fetches the new version", rd("repo", "README.md") == b"# version 2\n" and "updated" in out, out)
-out = ssh(("git clone https://gitlab.com/a/b /" + D.FLIPPY + "/gl"))
-check("other hosts are refused clearly", "only GitHub" in out, out)
 
 out = ssh("update")
 check("update shows the newer release", "v9.9.9 (newer)" in out and "update install" in out, out)
