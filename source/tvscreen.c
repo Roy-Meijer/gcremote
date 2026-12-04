@@ -82,6 +82,13 @@ int tv_log_level(const char *line)
 	return TV_LV_INFO;
 }
 
+int tv_line_level(int level, int client, const char *line)
+{
+	if (level) return level;
+	if (client != TV_CL_NONE) return TV_LV_INFO;
+	return tv_log_level(line);
+}
+
 int tv_service(const char *line, int *tag_len)
 {
 	static const struct { const char *tag; int proto; } tags[] = {

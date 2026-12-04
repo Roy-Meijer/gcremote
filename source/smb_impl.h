@@ -63,7 +63,7 @@ static void say_smb(const struct smb2_context *ctx, const char *fmt, ...)
 	for (int i = 0; i < SMB_MAX_CLIENTS && ctx; i++) if (smb_ctx[i] == ctx) client = tv_client_byte(TV_PROTO_SMB, i + 1);
 	va_list ap;
 	va_start(ap, fmt);
-	say_level(0, client, fmt, ap);
+	say_level(TV_LV_INFO, client, fmt, ap);         /* user and workstation names come from the client: plain, whatever words they hold */
 	va_end(ap);
 }
 
@@ -197,7 +197,7 @@ static void smb_release(smb_open *h)
 	if (h->delete_on_close) {
 		smb_dc_forget();
 		int d = v_delete(h->path);
-		say("SMB: delete %s -> %d\n", h->path, d);
+		say_plain("SMB: delete %s -> %d\n", h->path, d);
 	}
 	free(h->fi);
 	free(h->dl.e);
@@ -488,7 +488,7 @@ static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, st
 		} else r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
 		action = SMB_CREATED;
-		say("SMB: create %s\n", path);
+		say_plain("SMB: create %s\n", path);
 	} else if (!isdir && (disp == SMB2_FILE_SUPERSEDE || disp == SMB2_FILE_OVERWRITE || disp == SMB2_FILE_OVERWRITE_IF)) {
 		int r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
@@ -887,7 +887,7 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		}
 		smb_dc_forget();
 		int r = do_rename(&smb_sess, h->path, to);
-		say("SMB: rename %s -> %s: %d\n", h->path, to, r);
+		say_plain("SMB: rename %s -> %s: %d\n", h->path, to, r);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
 		snprintf(h->path, sizeof(h->path), "%s", to);
 		return 0;

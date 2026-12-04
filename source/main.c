@@ -169,7 +169,7 @@ static void say_level(int level, int client, const char *fmt, va_list ap)
 		else if ((ch < 0x20 && !(ch == '\n' && i == n - 1)) || ch == 0x7f) line[i] = '?';
 	}
 	line[n] = 0;
-	if (!level) level = tv_log_level(line);
+	level = tv_line_level(level, client, line);          /* words only for lines without a client; a client line is plain unless the site says warn or error */
 	if (level == TV_LV_ERR) atomic_fetch_add(&log_err_count, 1);
 	else if (level == TV_LV_WARN) atomic_fetch_add(&log_warn_count, 1);
 	LWP_MutexLock(log_lock);
@@ -197,6 +197,8 @@ static u32 log_plain(char *copy, u32 n)
 }
 
 static void say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(0, TV_CL_NONE, fmt, ap); va_end(ap); }
+/* a line that is plain whatever words it holds (it carries a file name from a client) */
+static void say_plain(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_INFO, TV_CL_NONE, fmt, ap); va_end(ap); }
 /* for the sites the hot-swap work adds (save write retried, card nearly full ...) */
 __attribute__((unused)) static void say_warn(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, TV_CL_NONE, fmt, ap); va_end(ap); }
 static void say_err(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, TV_CL_NONE, fmt, ap); va_end(ap); }
@@ -891,18 +893,20 @@ static session sessions[MAX_SESSIONS];
 static const char *svc(const session *s) { return s && s->svc ? s->svc : "SSH"; }
 
 /* a line that belongs to a client: FTP sessions have id 1 to MAX_SESSIONS, the SSH family MAX_SESSIONS + 1 and up (SFTP, SCP and the shell are SSH sessions) */
-static void say_c(const session *s, const char *fmt, ...)
+static int client_byte(const session *s)
 {
 	int client = TV_CL_NONE;
 	if (s && s->svc) {
 		if (!strcmp(s->svc, "FTP")) client = tv_client_byte(TV_PROTO_FTP, s->id);
 		else if (!strcmp(s->svc, "SSH") || !strcmp(s->svc, "SFTP") || !strcmp(s->svc, "SCP") || !strcmp(s->svc, "Shell")) client = tv_client_byte(TV_PROTO_SSH, s->id - MAX_SESSIONS);
 	}
-	va_list ap;
-	va_start(ap, fmt);
-	say_level(0, client, fmt, ap);
-	va_end(ap);
+	return client;
 }
+/* a plain line of a client: its words never make it a warning or an error (a file name may hold "error" or "fail") */
+static void say_c(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(0, client_byte(s), fmt, ap); va_end(ap); }
+/* a line of a client that is a real problem of gcremote: the site says so (red or orange band, counted) */
+static void say_c_err(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, client_byte(s), fmt, ap); va_end(ap); }
+static void say_c_warn(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, client_byte(s), fmt, ap); va_end(ap); }
 static mutex_t sess_lock;
 static int pasv_next;
 static atomic_int quitting;
@@ -1101,10 +1105,10 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
 		if (v_read(&in, s->buf, n, (u32)off)) {
-			say_c(s, "%s: copy: reading %s at %llu failed (%d)\n", svc(s), from, (unsigned long long)off, x_last);
+			say_c_err(s, "%s: copy: reading %s at %llu failed (%d)\n", svc(s), from, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		} else if (v_write(&out, s->buf, n, (u32)off)) {
-			say_c(s, "%s: copy: writing %s at %llu failed (%d)\n", svc(s), to, (unsigned long long)off, x_last);
+			say_c_err(s, "%s: copy: writing %s at %llu failed (%d)\n", svc(s), to, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		}
 		xfer_touch(xf);
@@ -1435,8 +1439,8 @@ static const char *refusal_text(int r)
 static void transfer_done(session *s, int fail, const char *what, u64 bytes, u64 t0, u32 card_ms)
 {
 	u32 ms = diff_msec(t0, gettime());
-	if (fail == 2) say_c(s, "%s: %s error on card after %llu bytes (%d)\n", svc(s), what, (unsigned long long)bytes, x_last);
-	else if (fail) say_c(s, "%s: transfer aborted after %llu bytes\n", svc(s), (unsigned long long)bytes);
+	if (fail == 2) say_c_err(s, "%s: %s error on card after %llu bytes (%d)\n", svc(s), what, (unsigned long long)bytes, x_last);
+	else if (fail) say_c_err(s, "%s: transfer aborted after %llu bytes\n", svc(s), (unsigned long long)bytes);
 	if (fail == 2) reply(s, "451 %s error on card", what);
 	else if (fail) reply(s, "426 Transfer aborted");
 	else reply(s, "226 Transfer complete: %llu bytes in %u ms (card %u ms), %u KB/s",
@@ -1973,7 +1977,7 @@ static void handle_session(session *s)
 		else if (!strcmp(line, "PASS")) {
 			s->authed = !ssh_password[0] || !strcmp(arg, ssh_password);
 			if (s->authed) reply(s, "230 Logged in");
-			else { say_c(s, "%s: wrong password from %s\n", svc(s), s->peer); reply(s, "530 Wrong password"); }
+			else { say_c_warn(s, "%s: wrong password from %s\n", svc(s), s->peer); reply(s, "530 Wrong password"); }
 		}
 		else if (!strcmp(line, "SYST")) reply(s, "215 UNIX Type: L8");
 		else if (!strcmp(line, "QUIT")) { reply(s, "221 Bye"); s->in_cmd = 0; close_pasv(s); return; }
