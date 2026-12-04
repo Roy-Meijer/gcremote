@@ -1,5 +1,6 @@
 /* tvdraw.c - the TV text drawer: geometry of the picture, the glyph scaler and the colour codes of the row text.
    Pure C (no libogc), so every mode is checked on Linux. See local/PLAN-crt-video.md, sections 2, 3 and 6. */
+#include <stdio.h>
 #include <string.h>
 #include "tvdraw.h"
 #include "tvfont.h"
@@ -206,9 +207,98 @@ void tv_text_at(unsigned char *fb, const tv_geom *g, int x, int y, const char *t
 	}
 }
 
-/* step 5 draws the real picture; until then it only clears */
+/* ---- the test picture (7.3): the whole TV raster, not the text box ---- */
+
+/* a filled rectangle of one colour, clipped to the framebuffer; x and the width are rounded to pixel pairs */
+static void fill(unsigned char *fb, const tv_geom *g, int x, int y, int w, int h, unsigned word)
+{
+	if (w <= 0 || h <= 0) return;
+	int x1 = (x + w + 1) & ~1, y1 = y + h;
+	x &= ~1;
+	if (x < 0) x = 0;
+	if (y < 0) y = 0;
+	if (x1 > g->width) x1 = g->width;
+	if (y1 > g->height) y1 = g->height;
+	for (int line = y; line < y1; line++)
+		for (int px = x; px < x1; px += 2) put32(fb + (size_t)line * g->stride + (size_t)px * 2, word);
+}
+
+typedef struct { const tv_video *v; const tv_geom *g; int b, bv, full_h, big, vi_w, vi_h; } testpic;
+
+static int fx(const testpic *t, int s) { return (s - t->b) * t->g->width / t->vi_w; }
+static int fy(const testpic *t, int l) { return (l - t->bv) * t->g->height / t->vi_h; }
+
+/* lines are 2 pixels across and one line (small modes) or two lines (big modes) down, so nothing flickers */
+static void vline(unsigned char *fb, const testpic *t, int x, int y0, int y1, unsigned word) { fill(fb, t->g, x, y0, 2, y1 - y0 + (t->big ? 2 : 1), word); }
+static void hline(unsigned char *fb, const testpic *t, int y, int x0, int x1, unsigned word) { fill(fb, t->g, x0, y, x1 - x0 + 2, t->big ? 2 : 1, word); }
+static void frame(unsigned char *fb, const testpic *t, int x0, int y0, int x1, int y1, unsigned word)
+{
+	vline(fb, t, x0, y0, y1, word); vline(fb, t, x1, y0, y1, word);
+	hline(fb, t, y0, x0, x1, word); hline(fb, t, y1, x0, x1, word);
+}
+
+static void number(unsigned char *fb, const testpic *t, int x, int y, int n)
+{
+	char s[8];
+	snprintf(s, sizeof(s), "%d", n);
+	tv_text_at(fb, t->g, x, y, s, tv_colour[15], BLACK);
+}
+
 void tv_draw_test(unsigned char *fb, const tv_video *v, const tv_geom *g)
 {
-	(void)v;
 	tv_clear(fb, g);
+	if (g->cw <= 0 || g->width <= 0) return;
+	testpic t;
+	int pal = (v->tvmode >> 2) == 1 || (v->tvmode >> 2) == 4;
+	t.v = v; t.g = g; t.full_h = pal ? 576 : 480; t.big = v->xfb_height >= 400;
+	t.vi_w = v->vi_width > 0 ? v->vi_width : g->width;
+	t.vi_h = v->vi_height > 0 ? v->vi_height : (t.big ? g->height : 2 * g->height);
+	t.b = (720 - t.vi_w) / 2; if (t.b < 0) t.b = 0;
+	t.bv = (t.full_h - t.vi_h) / 2; if (t.bv < 0) t.bv = 0;
+	/* 2. the grid: every 10 percent of the raster, dark grey */
+	for (int p = 10; p <= 90; p += 10) {
+		int x = fx(&t, 720 * p / 100), y = fy(&t, t.full_h * p / 100);
+		vline(fb, &t, x, 0, g->height - 1, tv_colour[8]);
+		hline(fb, &t, y, 0, g->width - 2, tv_colour[8]);
+	}
+	/* 3. frames: 93 percent cyan, 90 percent yellow, the text box green */
+	{
+		int sx = 720 * 35 / 1000, sy = t.full_h * 35 / 1000;
+		frame(fb, &t, fx(&t, sx), fy(&t, sy), fx(&t, 720 - sx), fy(&t, t.full_h - sy), tv_colour[14]);
+		sx = 720 * 5 / 100; sy = t.full_h * 5 / 100;
+		frame(fb, &t, fx(&t, sx), fy(&t, sy), fx(&t, 720 - sx), fy(&t, t.full_h - sy), tv_colour[11]);
+		if (g->cols > 0 && g->rows > 0) frame(fb, &t, g->x0, g->y0, g->x0 + g->cols * g->cw - 2, g->y0 + g->rows * g->ch - 1, tv_colour[10]);
+	}
+	/* 4. rulers through the middle, bright white: percent from every edge, numbers over the long ticks */
+	{
+		int ymid = g->height / 2, xmid = g->width / 2, lines = t.big ? 2 : 1;
+		for (int side = 0; side < 2; side++) for (int p = 0; p <= 20; p++) {
+			int lng = p % 5 == 0, sx = 720 * p / 100, sl = t.full_h * p / 100;
+			int x = side ? fx(&t, 720 - sx) : fx(&t, sx), y = side ? fy(&t, t.full_h - sl) : fy(&t, sl);
+			int th = lng ? g->ch : g->ch / 2, tw = lng ? g->cw : g->cw / 2;
+			fill(fb, g, x, ymid - th / 2, 2, th, tv_colour[15]);                          /* left / right ruler: ticks across the line */
+			fill(fb, g, xmid, y, tw, lines, tv_colour[15]);                               /* top / bottom ruler: ticks along the line */
+			if (lng && p > 0) {
+				int n = p > 9 ? 2 : 1;
+				int tx = x - n * g->cw / 2;
+				if (tx >= 0 && tx + n * g->cw <= g->width) number(fb, &t, tx, ymid - th / 2 - g->ch, p);
+				number(fb, &t, xmid + tw + 2, y - g->ch / 2, p);
+			}
+		}
+	}
+	/* 5. corner markers: all four visible = the TV shows everything */
+	fill(fb, g, 0, 0, g->cw, g->ch, tv_colour[9]);
+	fill(fb, g, g->width - g->cw, 0, g->cw, g->ch, tv_colour[9]);
+	fill(fb, g, 0, g->height - g->ch, g->cw, g->ch, tv_colour[9]);
+	fill(fb, g, g->width - g->cw, g->height - g->ch, g->cw, g->ch, tv_colour[9]);
+	/* 6. the text in the middle */
+	{
+		char line[24];
+		snprintf(line, sizeof(line), "Margin: %d%%", v->margin);
+		const char *text[5] = { "TEST PICTURE", line, "Left/Right: change", "A or B: back", "Green: the text area" };
+		for (int i = 0; i < 5; i++) {
+			int len = (int)strlen(text[i]);
+			tv_text_at(fb, g, (g->width - len * g->cw) / 2, g->height / 2 - 3 * g->ch + i * g->ch, text[i], tv_colour[15], BLACK);
+		}
+	}
 }
