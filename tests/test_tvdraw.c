@@ -42,6 +42,14 @@ static const struct { const char *name; tv_video v; int mx, my, sx, cw, ch, cols
 	{ "480p margin 15",   { 640, 480, 640, 480, NTSC_PROG, 15 }, 96, 72, 1, 8, 12, 56, 28, 96, 72 },
 	{ "240p margin 0",    { 640, 240, 640, 480, NTSC_DS, 0 },     0, 0, 2, 16, 12, 40, 20, 0, 0 },
 	{ "240p margin 15",   { 640, 240, 640, 480, NTSC_DS, 15 },   96, 36, 2, 16, 12, 28, 14, 96, 36 },
+	/* auto (margin -1): 1 percent in the progressive modes, 5 percent in the interlaced and the 240p / 288p modes */
+	{ "480p auto",        { 640, 480, 640, 480, NTSC_PROG, TV_MARGIN_AUTO }, 8, 6, 1, 8, 12, 78, 39, 8, 6 },
+	{ "576p auto",        { 640, 576, 640, 576, PAL_PROG, TV_MARGIN_AUTO },  8, 6, 1, 8, 12, 78, 47, 8, 6 },
+	{ "480i auto",        { 640, 480, 640, 480, NTSC_INT, TV_MARGIN_AUTO },  32, 24, 2, 16, 24, 36, 18, 32, 24 },
+	{ "480i PAL60 auto",  { 640, 480, 640, 480, EURGB60_INT, TV_MARGIN_AUTO }, 32, 24, 2, 16, 24, 36, 18, 32, 24 },
+	{ "576i auto",        { 640, 576, 640, 576, PAL_INT, TV_MARGIN_AUTO },   32, 30, 2, 16, 24, 36, 21, 32, 36 },
+	{ "240p auto",        { 640, 240, 640, 480, NTSC_DS, TV_MARGIN_AUTO },   32, 12, 2, 16, 12, 36, 18, 32, 12 },
+	{ "288p auto",        { 640, 288, 640, 576, PAL_DS, TV_MARGIN_AUTO },    32, 15, 2, 16, 12, 36, 21, 32, 18 },
 	{ "odd 640x525",      { 640, 525, 640, 525, NTSC_INT, 10 },  64, 54, 2, 16, 24, 32, 17, 64, 58 },
 };
 
@@ -86,7 +94,10 @@ static void test_geometry(void)
 	/* clamps: margin and an unknown mode */
 	tv_video m = { 640, 480, 640, 480, NTSC_INT, 99 }; tv_geom g; tv_geometry(&m, &g);
 	CHECK(g.mx == 96 && g.cols == 28, "margin 99 clamps to 15: mx %d cols %d", g.mx, g.cols);
-	m.margin = -3; tv_geometry(&m, &g); CHECK(g.mx == 0 && g.cols == 40, "margin -3 clamps to 0");
+	m.margin = -3; tv_geometry(&m, &g); CHECK(g.mx == 32 && g.cols == 36 && g.margin == 5, "a negative margin is auto (5 percent in 480i)");
+	m.margin = 7; tv_geometry(&m, &g); CHECK(g.margin == 7, "a number is used as it is: %d", g.margin);
+	m.tvmode = NTSC_PROG; m.margin = TV_MARGIN_AUTO; tv_geometry(&m, &g); CHECK(g.margin == 1 && g.cols == 78 && g.rows == 39, "auto in 480p: margin %d cols %d rows %d", g.margin, g.cols, g.rows);
+	m.margin = 10; tv_geometry(&m, &g); CHECK(g.margin == 10 && g.cols == 64, "a number overrides auto in 480p");
 	tv_video z = { 640, 480, 0, 0, NTSC_PROG, 10 }; tv_geometry(&z, &g);
 	CHECK(g.cw == 8 && g.cols == 64 && g.rows == 32, "vi size 0 uses the framebuffer size: cw %d cols %d rows %d", g.cw, g.cols, g.rows);
 	tv_video z2 = { 640, 240, 0, 0, NTSC_DS, 10 }; tv_geometry(&z2, &g);
@@ -364,9 +375,9 @@ static unsigned char *img_case(const char *name, const tv_video *v, const tv_sta
 static void mod_menu(tv_state *st)
 {
 	static const char *const labels[12] = { "FTP", "SSH and SFTP", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
-		"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (A: test picture)" };
+		"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test picture)" };
 	static const char *const shorts[12] = { "FTP", "SSH and SFTP", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
-		"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (A: test)" };
+		"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test)" };
 	st->menu_open = 1; st->menu_n = 12;
 	for (int i = 0; i < 12; i++) { st->menu[i].label = labels[i]; st->menu[i].short_label = shorts[i]; st->menu[i].on = i % 2 == 0; st->menu[i].changed = i == 5; }
 	st->menu[11].text = "10%"; st->menu[11].on = 0;
@@ -404,7 +415,10 @@ static void test_images(const char *dir)
 	static const struct { const char *name; tv_video v; } modes[] = {
 		{ "480i-ntsc", { 640, 480, 640, 480, NTSC_INT, 10 } }, { "480p-ntsc", { 640, 480, 640, 480, NTSC_PROG, 10 } }, { "576i-pal", { 640, 576, 640, 576, PAL_INT, 10 } },
 		{ "576p-pal", { 640, 576, 640, 576, PAL_PROG, 10 } }, { "240p-ntsc", { 640, 240, 640, 480, NTSC_DS, 10 } }, { "288p-pal", { 640, 288, 640, 576, PAL_DS, 10 } },
-		{ "264p-pal", { 640, 264, 640, 528, PAL_DS, 10 } } };
+		{ "264p-pal", { 640, 264, 640, 528, PAL_DS, 10 } },
+		/* auto: 1 percent in 480p and 576p (grids 78 x 39 and 78 x 47), 5 percent in 480i and 240p */
+		{ "480p-auto", { 640, 480, 640, 480, NTSC_PROG, TV_MARGIN_AUTO } }, { "576p-auto", { 640, 576, 640, 576, PAL_PROG, TV_MARGIN_AUTO } },
+		{ "480i-auto", { 640, 480, 640, 480, NTSC_INT, TV_MARGIN_AUTO } }, { "240p-auto", { 640, 240, 640, 480, NTSC_DS, TV_MARGIN_AUTO } } };
 	tv_geom g;
 	unsigned char *fb;
 	char name[96];
@@ -497,7 +511,8 @@ static void test_images(const char *dir)
 	{
 		static const struct { const char *name; tv_video v; } tp[] = {
 			{ "testpic-480i-m10", { 640, 480, 640, 480, NTSC_INT, 10 } }, { "testpic-480p-m10", { 640, 480, 640, 480, NTSC_PROG, 10 } },
-			{ "testpic-240p-m5", { 640, 240, 640, 480, NTSC_DS, 5 } }, { "testpic-576i-m15", { 640, 576, 640, 576, PAL_INT, 15 } }, { "testpic-480p-m0", { 640, 480, 640, 480, NTSC_PROG, 0 } } };
+			{ "testpic-240p-m5", { 640, 240, 640, 480, NTSC_DS, 5 } }, { "testpic-576i-m15", { 640, 576, 640, 576, PAL_INT, 15 } }, { "testpic-480p-m0", { 640, 480, 640, 480, NTSC_PROG, 0 } },
+			{ "testpic-480p-auto", { 640, 480, 640, 480, NTSC_PROG, TV_MARGIN_AUTO } }, { "testpic-480i-auto", { 640, 480, 640, 480, NTSC_INT, TV_MARGIN_AUTO } } };
 		for (unsigned i = 0; i < sizeof(tp) / sizeof(tp[0]); i++) {
 			tv_geometry(&tp[i].v, &g);
 			size_t size = (size_t)g.stride * g.height;

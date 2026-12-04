@@ -478,7 +478,7 @@ static void conf_load(const char *text)
 	}
 	if (!ini_get(text, "update", "mode", v, sizeof(v))) cfg.update_mode = !strcasecmp(v, "off") ? UPD_OFF : !strcasecmp(v, "auto") ? UPD_AUTO : UPD_PROMPT;
 	B("gba", "enabled", gba);
-	if (!ini_get(text, "screen", "margin", v, sizeof(v)) && isdigit((unsigned char)v[0])) { int n = atoi(v); if (n <= 15) cfg.margin = n; }
+	if (!ini_get(text, "screen", "margin", v, sizeof(v))) cfg.margin = tv_margin_parse(v, cfg.margin);       /* `auto` or a number 0..15; a number from an earlier build keeps meaning that number */
 	if (!ini_get(text, "gameboy", "player", v, sizeof(v))) cfg.gb_player = !strcasecmp(v, "off") ? 0 : !strcasecmp(v, "gba") ? 1 : 2;
 #undef B
 #undef IP

@@ -318,6 +318,21 @@ static void test_pure(void)
 	}
 	/* the name service in the SMB row (finding 12): configured and not known to have failed */
 	CHECK(tv_netbios_on(1, 0) == 1 && tv_netbios_on(1, 1) == 1 && tv_netbios_on(1, -1) == 0 && tv_netbios_on(0, 0) == 0 && tv_netbios_on(0, 1) == 0 && tv_netbios_on(0, -1) == 0, "tv_netbios_on");
+	/* the margin setting: auto or 0..15 in config.ini, A cycles auto, 0, 1, 5, 10, 15, Left and Right step by one through auto, 0 .. 15 */
+	CHECK(tv_margin_parse("auto", 7) == TV_MARGIN_AUTO && tv_margin_parse("AUTO", 7) == TV_MARGIN_AUTO && tv_margin_parse("Auto ; x", 7) == TV_MARGIN_AUTO && tv_margin_parse(" auto", 7) == TV_MARGIN_AUTO, "margin parse: auto");
+	CHECK(tv_margin_parse("10", 7) == 10 && tv_margin_parse("0", 7) == 0 && tv_margin_parse("15", 7) == 15 && tv_margin_parse("5 ; mine", 7) == 5, "margin parse: numbers (an old margin = 10 stays 10)");
+	CHECK(tv_margin_parse("16", 7) == 7 && tv_margin_parse("", 7) == 7 && tv_margin_parse("autumn", 7) == 7 && tv_margin_parse("-3", 7) == 7 && tv_margin_parse("x", 7) == 7 && tv_margin_parse(NULL, 7) == 7, "margin parse: a bad value changes nothing");
+	{
+		int v = TV_MARGIN_AUTO, want[] = { 0, 1, 5, 10, 15, TV_MARGIN_AUTO, 0 };
+		for (int k = 0; k < 7; k++) { v = tv_margin_a(v); CHECK(v == want[k], "margin A cycle step %d: %d", k, v); }
+		CHECK(tv_margin_a(3) == 5 && tv_margin_a(0) == 1 && tv_margin_a(1) == 5 && tv_margin_a(7) == 10 && tv_margin_a(12) == 15 && tv_margin_a(15) == TV_MARGIN_AUTO, "margin A from a number between two stops goes up");
+		CHECK(tv_margin_step(TV_MARGIN_AUTO, -1) == TV_MARGIN_AUTO && tv_margin_step(TV_MARGIN_AUTO, 1) == 0 && tv_margin_step(0, -1) == TV_MARGIN_AUTO && tv_margin_step(14, 1) == 15 && tv_margin_step(15, 1) == 15, "margin step");
+		char t[16];
+		tv_margin_text(t, sizeof(t), TV_MARGIN_AUTO, 1); CHECK(!strcmp(t, "auto"), "text auto");
+		tv_margin_text(t, sizeof(t), TV_MARGIN_AUTO, 0); CHECK(!strcmp(t, "auto"), "file auto");
+		tv_margin_text(t, sizeof(t), 10, 1); CHECK(!strcmp(t, "10%"), "text 10");
+		tv_margin_text(t, sizeof(t), 0, 0); CHECK(!strcmp(t, "0"), "file 0");
+	}
 	{
 		tv_state nb = base(64, 32);
 		nb.smb = 1; nb.net_ready = 1; nb.dhcp = 1; nb.ip = "192.168.1.50"; nb.host = "gamecube";
@@ -1049,15 +1064,15 @@ int main(int argc, char **argv)
 	/* ---- settings page (7.2) ---- */
 	{
 		static const char *const labels[12] = { "FTP", "SSH and SFTP", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
-			"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (A: test picture)" };
+			"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test picture)" };
 		static const char *const shorts[12] = { "FTP", "SSH and SFTP", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
-			"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (A: test)" };
+			"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test)" };
 		static const struct { int cols, rows; } sz[] = { { 32, 16 }, { 32, 14 }, { 32, 19 }, { 64, 32 } };
 		f = open_case(dir, "menu");
 		for (int s = 0; s < 4; s++) for (int upd = 0; upd < 2; upd++) {
 			st = base(sz[s].cols, sz[s].rows); st.menu_open = 1; st.menu_n = 12; st.log = "";
 			for (int i = 0; i < 12; i++) { st.menu[i].label = labels[i]; st.menu[i].short_label = shorts[i]; st.menu[i].on = i % 2 == 0; st.menu[i].changed = i == 5; }
-			st.menu[11].text = "10%"; st.menu[11].on = 0;
+			st.menu[11].text = upd ? "10%" : "auto"; st.menu[11].on = 0;
 			st.update_tag = upd ? "v0.2" : NULL; st.menu_sel = 0;
 			char nm[64]; snprintf(nm, sizeof(nm), "menu %dx%d update %d", sz[s].cols, sz[s].rows, upd);
 			run_to(f, nm, &st);
@@ -1065,7 +1080,7 @@ int main(int argc, char **argv)
 			if (s == 0 && upd) CHECK(row_has(o, 1, "Settings 1-14/18 A:change B:back") && o->menu_total == 18 && o->menu_rows == 14 && row_has(o, 2, C_TITLE ">" C_RESET " " C_VALUE "Install v0.2 available"), "menu 32x16 with update: %s total %d", o->row[1], o->menu_total);
 			if (s == 0 && !upd) CHECK(row_has(o, 1, "Settings 1-14/17") && o->menu_total == 17, "menu 32x16 without update: %s total %d", o->row[1], o->menu_total);
 			if (s == 3) CHECK(row_has(o, 1, "Settings   D-pad, A:change, START:save and restart, B:back") && o->menu_total <= 18 + 2 && !row_has(o, 1, "1-"), "wide menu bar: %s", o->row[1]);
-			if (s == 3) CHECK(any_row_has(o, "(changed)") && any_row_has(o, "Screen margin (A: test picture)"), "wide labels");
+			if (s == 3) CHECK(any_row_has(o, "(changed)") && any_row_has(o, "Screen margin (X: test picture)"), "wide labels");
 			if (s != 3) CHECK(any_row_has(o, C_WARN " *") && !any_row_has(o, "(changed)"), "short labels and the * mark");
 		}
 		/* scrolled: 1, 4 and 999 */
