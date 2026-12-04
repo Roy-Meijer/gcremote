@@ -28,14 +28,11 @@ static const char conf_default[] =
 	"fast_driver = off\n"
 	"\n"
 	"[security]\n"
-	"; one password for FTP, telnet, SSH, SFTP and SMB. Empty: FTP, telnet and SSH need none,\n"
+	"; one password for FTP, SSH, SFTP and SMB. Empty: FTP and SSH need none,\n"
 	"; SMB uses \"gamecube\" (Windows needs one). Also set with the passwd command.\n"
 	"password = \n"
 	"\n"
 	"[ftp]\n"
-	"enabled = on\n"
-	"\n"
-	"[telnet]\n"
 	"enabled = on\n"
 	"\n"
 	"[ssh]\n"
@@ -437,7 +434,6 @@ static void conf_load(const char *text)
 	IP("network", "gateway", gateway);
 	IP("network", "dns", dns);
 	B("ftp", "enabled", ftp);
-	B("telnet", "enabled", telnet);
 	B("ssh", "enabled", ssh);
 	B("smb", "enabled", smb);
 	B("smb", "guest", smb_guest);

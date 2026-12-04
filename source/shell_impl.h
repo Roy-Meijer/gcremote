@@ -1,10 +1,8 @@
 /*
- * shell_impl.h - interactive shell for gcremote (telnet on port 23, also used by SSH).
+ * shell_impl.h - the interactive shell of gcremote, used by SSH.
  * Included into main.c after the session code, so the Makefile does not build it alone.
  */
 
-#define SHELL_PORT      23
-#define MAX_SHELLS      1
 #define HIST_LEN        16
 #define LINE_MAX_LEN    512
 
@@ -14,7 +12,6 @@ typedef struct term {
 	session *s;
 	s32 sock;
 	int cols, rows;
-	int telnet;                  /* input needs telnet decoding */
 	int crlf;                    /* write "\r\n" for "\n" (a terminal); 0 for ssh exec without a pty */
 	/* transport: read up to n bytes, waiting at most ms (-1: until data); >0 bytes, 0 timeout, <0 closed */
 	int (*rawrecv)(struct term *t, u8 *buf, int n, int ms);
@@ -22,12 +19,6 @@ typedef struct term {
 	void *ssh;                   /* WOLFSSH* for ssh sessions */
 	int ssh_odd;                 /* unexpected read results in a row */
 	int io_wait;                 /* used by the ssh socket callback */
-	/* telnet input decoder */
-	u8 raw[512];
-	int rawlen, rawpos;
-	int tn_state, tn_cr;
-	u8 sb[16];
-	int sblen;
 	/* decoded bytes waiting to be read */
 	u8 in[512];
 	int inlen, inpos;
@@ -40,8 +31,6 @@ typedef struct term {
 	char hist[HIST_LEN][LINE_MAX_LEN];
 	int nhist;
 } term;
-
-static session shells[MAX_SHELLS];
 
 /* ---------- output ---------- */
 
@@ -100,60 +89,6 @@ static void term_line(term *t, const char *text)
 	term_puts(t, "\n");
 }
 
-/* ---------- telnet input ---------- */
-
-#define IAC  255
-#define DONT 254
-#define DO   253
-#define WONT 252
-#define WILL 251
-#define SB   250
-#define SE   240
-#define OPT_ECHO 1
-#define OPT_SGA  3
-#define OPT_NAWS 31
-
-static void tn_decode(term *t)
-{
-	while (t->rawpos < t->rawlen && t->inlen < (int)sizeof(t->in)) {
-		u8 c = t->raw[t->rawpos++];
-		switch (t->tn_state) {
-		case 0:
-			if (c == IAC) { t->tn_state = 1; break; }
-			if (t->tn_cr) { t->tn_cr = 0; if (c == '\n' || c == 0) break; }   /* CR LF / CR NUL = one Enter */
-			if (c == '\r') { t->tn_cr = 1; c = '\r'; }
-			t->in[t->inlen++] = c;
-			break;
-		case 1:                                   /* after IAC */
-			if (c == IAC) { t->in[t->inlen++] = IAC; t->tn_state = 0; }
-			else if (c >= WILL && c <= DONT) t->tn_state = 2;
-			else if (c == SB) { t->tn_state = 3; t->sblen = 0; }
-			else t->tn_state = 0;
-			break;
-		case 2:                                   /* option byte after WILL/WONT/DO/DONT */
-			t->tn_state = 0;
-			break;
-		case 3:                                   /* subnegotiation data */
-			if (c == IAC) t->tn_state = 4;
-			else if (t->sblen < (int)sizeof(t->sb)) t->sb[t->sblen++] = c;
-			break;
-		case 4:
-			if (c == SE) {
-				if (t->sblen >= 5 && t->sb[0] == OPT_NAWS) {
-					int w = t->sb[1] << 8 | t->sb[2], h = t->sb[3] << 8 | t->sb[4];
-					if (w >= 20 && w <= 400) t->cols = w;
-					if (h >= 5 && h <= 200) t->rows = h;
-				}
-				t->tn_state = 0;
-			} else {
-				if (t->sblen < (int)sizeof(t->sb)) t->sb[t->sblen++] = c;   /* IAC IAC inside SB */
-				t->tn_state = 3;
-			}
-			break;
-		}
-	}
-}
-
 /* Wait up to ms for input (ms < 0: until input, the connection closes, or the program stops).
  * Returns 1 when decoded input is waiting, 0 on timeout, -1 when closed. */
 static int term_poll(term *t, int ms)
@@ -163,18 +98,17 @@ static int term_poll(term *t, int ms)
 		if (t->inpos < t->inlen) return 1;
 		if (t->closed || quitting) return -1;
 		t->inpos = t->inlen = 0;
-		if (t->rawpos < t->rawlen) { tn_decode(t); continue; }
 		int wait = 1000;
 		if (ms >= 0) {
 			int left = ms - (int)diff_msec(start, gettime());
 			if (left <= 0) return 0;
 			if (left < wait) wait = left;
 		}
-		int r = t->rawrecv(t, t->telnet ? t->raw : t->in, t->telnet ? (int)sizeof(t->raw) : (int)sizeof(t->in), wait);
+		int r = t->rawrecv(t, t->in, (int)sizeof(t->in), wait);
 		if (r < 0) { t->closed = 1; return -1; }
 		if (r == 0) continue;
-		if (t->telnet) { t->rawlen = r; t->rawpos = 0; tn_decode(t); }
-		else { t->inlen = r; t->inpos = 0; }
+		t->inlen = r;
+		t->inpos = 0;
 	}
 }
 
@@ -742,7 +676,7 @@ static const helpentry helptab[] = {
 	{ "run",     "run file.dol",                "start a program",               "Stops gcremote and starts the .dol from a card." },
 	{ "reboot",  "reboot",                      "reset the console",             NULL },
 	{ "stop",    "stop",                        "quit gcremote, back to the loader", "Same as START on the controller. gcremote stops answering." },
-	{ "passwd",  "passwd",                      "set or remove the password",    "One password for FTP, telnet, SSH, SFTP and SMB. Enter twice. Empty (just Enter twice) removes it." },
+	{ "passwd",  "passwd",                      "set or remove the password",    "One password for FTP, SSH, SFTP and SMB. Enter twice. Empty (just Enter twice) removes it." },
 	{ "config",  "config [section.key [value]]", "show or change a setting",     "Without arguments: the whole config.ini. With section.key: one setting. With a value: saves it; "
 	                                                                             "restart to use it. Example: config smb.enabled off. Also the settings menu on the TV (Y)." },
 	{ "restart", "restart",                     "start gcremote again",          "Needed after changing settings." },
@@ -1473,63 +1407,7 @@ static int shell_readline(term *t, const char *prompt, char *buf)
 	return len;
 }
 
-/* ---------- connections ---------- */
-
-static int tn_rawrecv(term *t, u8 *buf, int n, int ms)
-{
-	fd_set rf;
-	FD_ZERO(&rf);
-	FD_SET(t->sock, &rf);
-	struct timeval tv = { ms / 1000, (ms % 1000) * 1000 };
-	if (net_select(t->sock + 1, &rf, NULL, NULL, ms < 0 ? NULL : &tv) <= 0) return 0;
-	int r = net_recv(t->sock, buf, n, 0);
-	return r > 0 ? r : -1;
-}
-
-static int tn_rawsend(term *t, const void *buf, int n)
-{
-	return send_all(t->sock, buf, n);
-}
-
-static void shell_loop(term *t);
-
-static void shell_session(session *s)
-{
-	term *t = calloc(1, sizeof(term));
-	if (!t) return;
-	t->s = s;
-	t->sock = s->ctrl;
-	t->cols = 80;
-	t->rows = 24;
-	t->telnet = 1;
-	t->crlf = 1;
-	t->rawrecv = tn_rawrecv;
-	t->rawsend = tn_rawsend;
-	s->t = t;
-	static const u8 nego[] = { IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_NAWS };
-	term_write(t, nego, sizeof(nego));
-	term_poll(t, 300);                               /* let the client answer, so its window size is known */
-	for (int tries = 0; ssh_password[0]; tries++) {
-		char pw[64];
-		int n = 0;
-		if (tries == 3) { term_puts(t, "Wrong password.\n"); s->t = NULL; free(t); return; }
-		term_puts(t, "Password: ");
-		for (;;) {
-			int k = term_key(t);
-			if (k < 0 || k == 3) { s->t = NULL; free(t); return; }
-			if (k == '\r' || k == '\n') break;
-			if ((k == 127 || k == 8) && n) n--;
-			else if (k >= 32 && k < 127 && n < 62) pw[n++] = k;
-		}
-		pw[n] = 0;
-		term_puts(t, "\n");
-		if (!strcmp(pw, ssh_password)) break;
-		say("[%d] telnet wrong password from %s\n", s->id, s->peer);
-	}
-	shell_loop(t);
-	s->t = NULL;
-	free(t);
-}
+/* ---------- the session ---------- */
 
 static void shell_loop(term *t)
 {
@@ -1548,84 +1426,4 @@ static void shell_loop(term *t)
 		if (end || t->closed || quitting) break;
 	}
 	if (quitting && !t->closed) term_puts(t, "\ngcremote is stopping or restarting.\n");
-}
-
-static void *shell_thread(void *arg)
-{
-	session *s = arg;
-	for (;;) {
-		LWP_SemWait(s->wake);
-		say("[%d] shell from %s\n", s->id, s->peer);
-		shell_session(s);
-		close_gently(s->ctrl);
-		say("[%d] shell closed\n", s->id);
-		LWP_MutexLock(sess_lock);
-		s->active = 0;
-		LWP_MutexUnlock(sess_lock);
-	}
-	return NULL;
-}
-
-static void *shell_accept_thread(void *arg)
-{
-	s32 lsock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
-	struct sockaddr_in a;
-	memset(&a, 0, sizeof(a));
-	a.sin_family = AF_INET;
-	a.sin_port = htons(SHELL_PORT);
-	a.sin_addr.s_addr = INADDR_ANY;
-	if (lsock < 0 || net_bind(lsock, (struct sockaddr *)&a, sizeof(a)) || net_listen(lsock, 2)) {
-		say("Could not listen on port %d\n", SHELL_PORT);
-		return NULL;
-	}
-	for (;;) {
-		struct sockaddr_in c;
-		u32 clen = sizeof(c);
-		s32 cs = net_accept(lsock, (struct sockaddr *)&c, &clen);
-		if (cs < 0) continue;
-		if (quitting) { net_close(cs); continue; }
-		session *slot = NULL;
-		/* busy: the previous session may just be closing, so wait up to 5 s */
-		for (int wait = 0; wait < 50 && !slot && !quitting; wait++) {
-			LWP_MutexLock(sess_lock);
-			for (int i = 0; i < MAX_SHELLS && !slot; i++) if (!shells[i].active) slot = &shells[i];
-			if (!slot) { LWP_MutexUnlock(sess_lock); usleep(100 * 1000); }
-		}
-		if (!slot) LWP_MutexLock(sess_lock);
-		if (slot) {
-			slot->ctrl = cs;
-			slot->pasv = -1;
-			slot->kick = 0;
-			slot->in_cmd = 0;
-			slot->rnfr[0] = slot->cpfr[0] = 0;
-			strcpy(slot->cwd, "/");
-			inet_ntoa_r(c.sin_addr, slot->peer, sizeof(slot->peer));
-			slot->last_cmd = now_ms();
-			slot->active = 1;
-		}
-		LWP_MutexUnlock(sess_lock);
-		if (slot) LWP_SemPost(slot->wake);
-		else {
-			static const char full[] = "The shell is in use by someone else.\r\n";
-			send_all(cs, full, sizeof(full) - 1);
-			net_close(cs);
-		}
-	}
-	return NULL;
-}
-
-static void shell_start(void)
-{
-	for (int i = 0; i < MAX_SHELLS; i++) {
-		session *s = &shells[i];
-		s->id = MAX_SESSIONS + 1 + i;
-		s->pasv = -1;
-		s->buf = memalign(32, IO_SIZE);
-		s->fi = memalign(32, sizeof(flippyfileinfo));
-		s->fi2 = memalign(32, sizeof(flippyfileinfo));
-		LWP_SemInit(&s->wake, 0, 1);
-		start_thread(&s->thread, shell_thread, s, 128 * 1024, "a shell worker");
-	}
-	lwp_t th;
-	start_thread(&th, shell_accept_thread, NULL, 32 * 1024, "the shell listener");
 }

@@ -44,7 +44,6 @@ static inline s32 net_bind(s32 s, struct sockaddr *a, socklen_t l)
 	struct sockaddr_in *in = (struct sockaddr_in *)a;
 	in->sin_addr.s_addr = htonl(INADDR_LOOPBACK);          /* never expose the test server */
 	if (ntohs(in->sin_port) == 21) in->sin_port = htons(HOST_CTRL_PORT);
-	if (ntohs(in->sin_port) == 23) in->sin_port = htons(HOST_CTRL_PORT + 202);     /* 2121 -> 2323 */
 	if (ntohs(in->sin_port) == 22) in->sin_port = htons(HOST_CTRL_PORT + 1);       /* 2121 -> 2122 */
 	if (ntohs(in->sin_port) == 137) in->sin_port = htons(HOST_CTRL_PORT + 16);     /* 2121 -> 2137 (NetBIOS names) */
 	return bind(s, a, l) ? -1 : 0;

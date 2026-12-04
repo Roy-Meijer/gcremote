@@ -541,7 +541,7 @@ static void cmd_update(cmdctx *c)
 
 static release_info update_ri;                 /* the release behind update_offer */
 
-/* At the start of an SSH or telnet session: a newer release waits for an answer (prompt mode). */
+/* At the start of an SSH session: a newer release waits for an answer (prompt mode). */
 static void update_ask(term *t)
 {
 	char line[LINE_MAX_LEN];

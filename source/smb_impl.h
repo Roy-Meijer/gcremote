@@ -958,7 +958,7 @@ static void *smb_thread(void *arg)
 
 static void smb_start(void)
 {
-	smb_sess.id = MAX_SESSIONS + MAX_SHELLS + MAX_SSH + 1;
+	smb_sess.id = MAX_SESSIONS + MAX_SSH + 1;
 	smb_sess.buf = memalign(32, IO_SIZE);
 	smb_sess.fi = memalign(32, sizeof(flippyfileinfo));
 	smb_sess.fi2 = memalign(32, sizeof(flippyfileinfo));

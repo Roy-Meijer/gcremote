@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Shell and vi tests for gcremote (Linux host build). usage: test_shell.py <run dir>"""
 import os, re, socket, sys, time
+from sshpty import SshPty
 
 HOST = "127.0.0.1"
-PORT = int(os.environ.get("FTP_PORT", "2121")) + 202
+PORT = int(os.environ.get("FTP_PORT", "2121")) + 1          # SSH
 RUN = sys.argv[1]
 HOSTDIR = {"flippy": "flippyroot", "sda": "sda:", "sd2": "sd2:"}
 passes, fails = 0, []
@@ -32,25 +33,9 @@ def readf(dev, rel):
 
 class Shell:
     def __init__(self, cols=100, rows=30):
-        # one shell slot: a previous session may still be closing for a moment
-        for attempt in range(20):
-            self.s = socket.create_connection((HOST, PORT), timeout=10)
-            self.s.settimeout(0.5)
-            try:
-                first = self.s.recv(200, socket.MSG_PEEK)
-            except socket.timeout:
-                first = b""
-            except ConnectionResetError:
-                first = b"in use"
-            if b"in use" not in first:
-                break
-            self.s.close()
-            time.sleep(0.5)
+        self.s = SshPty(PORT, cols, rows)
         self.cols, self.rows = cols, rows
         self.buf = b""
-        # answer the server's option requests like a telnet client, including the window size
-        self.s.sendall(bytes([255, 253, 1, 255, 253, 3, 255, 251, 31,
-                              255, 250, 31, 0, cols, 0, rows, 255, 240]))
         self.wait_prompt()
 
     def recv_until(self, pred, timeout=10):
@@ -69,7 +54,6 @@ class Shell:
         return pred(self.buf)
 
     def clean(self, b):
-        b = re.sub(rb"\xff[\xfb-\xfe].", b"", b)
         return ANSI.sub(b"", b).replace(b"\r", b"").decode(errors="replace")
 
     def wait_prompt(self, timeout=10):
@@ -78,7 +62,7 @@ class Shell:
         return ok, out
 
     def run(self, line, timeout=15):
-        self.s.sendall(line.encode() + b"\r\n")
+        self.s.sendall(line.encode() + b"\r")
         ok, out = self.wait_prompt(timeout)
         text = self.clean(out)
         # drop the echoed command line and the final prompt
@@ -202,12 +186,12 @@ def test_basics():
     check("format flippy refused in shell", "cannot be formatted" in out, out)
     # tab completion
     sh.keys("cat /flippy/shtest/hel\t")
-    sh.s.sendall(b"\r\n")
+    sh.s.sendall(b"\r")
     ok, out = sh.wait_prompt()
     check("tab completion", "line1" in sh.clean(out), sh.clean(out)[:200])
     # history: up arrow repeats the last command
     sh.run("pwd")
-    sh.s.sendall(b"\x1b[A\r\n")
+    sh.s.sendall(b"\x1b[A\r")
     ok, out = sh.wait_prompt()
     check("history: up arrow repeats the last command", "$ pwd\n/" in sh.clean(out), sh.clean(out))
     # Ctrl-C clears the line
@@ -219,7 +203,7 @@ def test_basics():
 
 
 def vi_session(sh, path, keys, settle=0.3):
-    sh.s.sendall(("vi %s\r\n" % path).encode())
+    sh.s.sendall(("vi %s\r" % path).encode())
     time.sleep(0.6)
     sh.recv_until(lambda b: False, 0.2)
     for k in keys:
@@ -274,28 +258,8 @@ def test_vi():
     sh.close()
 
 
-def test_slots():
-    a = Shell()
-    s = socket.create_connection((HOST, PORT), timeout=5)
-    s.settimeout(8)                                # the console waits up to 5 s for the slot first
-    try:
-        msg = s.recv(200)
-    except socket.timeout:
-        msg = b""
-    check("second shell is told the shell is in use", b"in use" in msg, msg)
-    s.close()
-    a.run("exit", timeout=3)
-    a.close()
-    time.sleep(2.5)
-    c = Shell()
-    check("slot reused", "/" in c.run("pwd"))
-    c.run("exit", timeout=3)
-    c.close()
-
-
 test_basics()
 test_vi()
-test_slots()
 import shutil
 shutil.rmtree(disk("flippy", "shtest"), ignore_errors=True)
 print("\nshell: %d passed, %d failed" % (passes, len(fails)))
