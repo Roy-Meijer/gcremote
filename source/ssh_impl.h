@@ -121,7 +121,7 @@ static int ssh_userauth(byte type, WS_UserAuthData *d, void *ctx)
 	for (word32 i = 0; i < want; i++) diff |= (i < n ? pw[i] : 0) ^ (u8)ssh_password[i];   /* same time for every guess */
 	if (diff) {
 		session *s = ctx;
-		say_c(s, "%s: wrong password from %s\n", svc(s), s ? s->peer : "?");
+		say_c_warn(s, "%s: wrong password from %s\n", svc(s), s ? s->peer : "?");
 		return WOLFSSH_USERAUTH_INVALID_PASSWORD;
 	}
 	return WOLFSSH_USERAUTH_SUCCESS;

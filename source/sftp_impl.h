@@ -405,7 +405,7 @@ static void sftp_serve(term *t)
 		u8 hdr[4];
 		while (!sftp_recv_exact(t, hdr, 4)) {
 			u32 len = (u32)hdr[0] << 24 | hdr[1] << 16 | hdr[2] << 8 | hdr[3];
-			if (len < 1 || len > SFTP_MAX_PACKET) { say_c(c->s, "%s: packet of %u bytes refused\n", svc(c->s), len); break; }
+			if (len < 1 || len > SFTP_MAX_PACKET) { say_c_err(c->s, "%s: packet of %u bytes refused\n", svc(c->s), len); break; }
 			if (sftp_recv_exact(t, c->in, len)) break;
 			rd r = { c->in + 1, len - 1, 0 };
 			c->s->in_cmd = 1;

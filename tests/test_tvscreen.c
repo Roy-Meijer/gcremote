@@ -279,6 +279,16 @@ static void test_pure(void)
 	for (unsigned i = 0; i < sizeof(info) / sizeof(info[0]); i++) CHECK(tv_log_level(info[i]) == TV_LV_INFO, "info line: %s", info[i]);
 	CHECK(tv_log_level("Write FAILED, password rejected") == TV_LV_ERR, "error wins over warning");
 	CHECK(tv_log_level(NULL) == TV_LV_INFO, "NULL");
+	/* the level of a new line (finding 10): words only for lines without a client; a client line is plain unless the site says warn or error */
+	{
+		static const char *const words[] = { "FTP: RETR /sda:/error log.txt", "FTP: STOR /flippy/fail.bin", "SMB: login cannot (guest)", "Shell: 192.168.1.5 runs: cat warning.txt", "SFTP: open for writing: /x/password rejected.txt", "SSH: wrong password from x" };
+		for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+			CHECK(tv_line_level(0, FTPC(1), words[i]) == TV_LV_INFO && tv_line_level(0, SMBC(2), words[i]) == TV_LV_INFO && tv_line_level(0, SSHC(1), words[i]) == TV_LV_INFO, "client line stays plain: %s", words[i]);
+			CHECK(tv_line_level(TV_LV_ERR, FTPC(1), words[i]) == TV_LV_ERR && tv_line_level(TV_LV_WARN, SSHC(2), words[i]) == TV_LV_WARN && tv_line_level(TV_LV_INFO, NOC, words[i]) == TV_LV_INFO, "an explicit level always wins: %s", words[i]);
+		}
+		CHECK(tv_line_level(0, NOC, "write failed") == TV_LV_ERR && tv_line_level(0, NOC, "wrong password") == TV_LV_WARN && tv_line_level(0, NOC, "card remounted") == TV_LV_INFO &&
+		      tv_line_level(0, NOC, "Update: could not check") == TV_LV_INFO, "a line without a client keeps the word rule");
+	}
 	/* who owns the buttons of a frame (review finding 4): the overlay owns every button, the settings page owns Y and its own, else the pages */
 	CHECK(tv_key_owner(0, 0, 0) == TV_OWN_PAGE && tv_key_owner(0, 0, 1) == TV_OWN_MENU && tv_key_owner(0, 1, 0) == TV_OWN_MENU && tv_key_owner(0, 1, 1) == TV_OWN_MENU &&
 	      tv_key_owner(1, 0, 0) == TV_OWN_LEAVE && tv_key_owner(1, 0, 1) == TV_OWN_LEAVE && tv_key_owner(1, 1, 0) == TV_OWN_LEAVE && tv_key_owner(1, 1, 1) == TV_OWN_LEAVE, "tv_key_owner");
