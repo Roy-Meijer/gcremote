@@ -43,7 +43,7 @@ in `devices[]` ("sda", ...) and the host test directories named after them (`sda
 ## On a running console
 
 - `tools/deploy.py <ip> gcremote.dol try <path>` starts a build next to the installed one; `promote` replaces it.
-- In a shell: `run <file.dol>` (over FTP: `SITE RUN`) starts another program, `restart` starts gcremote again (these, `stop`, `reboot` and the FTP `SITE EXIT`, `REBOOT`, `RESTART`, `RUN` are refused while a transfer or a save write runs; add `force`, in FTP `FORCE`),
+- In a shell: `run <file.dol>` (over FTP: `SITE RUN`) starts another program, `restart` starts gcremote again (these, `stop`, `reboot` and the FTP `SITE EXIT`, `REBOOT`, `RESTART`, `RUN` are refused while a transfer or a save write runs; add `force`, in FTP `FORCE`; `update install` and the SSH login answer y are refused the same way, `update install force` goes ahead; only a transfer that moved data in the last 30 seconds counts),
   `screenshot` (`SITE SCREENSHOT`) saves the TV picture as a PNG, `log` shows the console log, `gbp` shows the Game Boy Player registers.
 
 ## Game Boy Player
