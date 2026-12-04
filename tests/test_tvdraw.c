@@ -1,11 +1,14 @@
-/* Tests of tvdraw.c: geometry of every mode (PLAN-crt-video.md 3.3), the glyph scaler and the colour codes (6).
-   usage: test_tvdraw   (exit 1 on a failure; the image CRC golden cases come with the layout, see check_tvscreen.sh) */
+/* Tests of tvdraw.c: geometry of every mode (PLAN-crt-video.md 3.3), the glyph scaler and the colour codes (6), and the
+   whole picture: tv_layout drawn through tvdraw into a framebuffer, CRC golden per mode (9.2).
+   usage: test_tvdraw [output dir]   (writes <dir>/tvimg.txt, and <case>.ppm into $TVIMG_DIR when that is set; exit 1 on a failure) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include "tvdraw.h"
 #include "tvfont.h"
+#include "tvscreen.h"
+#include "devnames.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -265,9 +268,238 @@ static void test_clear_all_modes(void)
 	}
 }
 
-int main(void)
+/* ---- whole pictures ---- */
+
+static unsigned crc32_of(const unsigned char *p, size_t n)
+{
+	static unsigned table[256];
+	if (!table[1]) for (unsigned i = 0; i < 256; i++) { unsigned c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; table[i] = c; }
+	unsigned c = 0xFFFFFFFFu;
+	for (size_t i = 0; i < n; i++) c = table[(c ^ p[i]) & 255] ^ (c >> 8);
+	return ~c;
+}
+
+static void logadd(char *buf, int level, int client, const char *text)
+{
+	size_t l = strlen(buf);
+	buf[l++] = (char)level; buf[l++] = (char)client; buf[l] = 0;
+	strcat(buf, text); strcat(buf, "\n");
+}
+
+static char picbuf[1 << 14];
+
+/* the picture machine of make8k.py: disc, flippy, memcard-a, sdcard-sp2, gbplayer; 2/3 FTP, 1/2 SSH, 1/4 SMB, an update offered */
+static tv_state picture(const tv_geom *g)
+{
+	static const char *const names[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
+	tv_state st;
+	memset(&st, 0, sizeof(st));
+	st.cols = g->cols; st.rows = g->rows; st.version = "0.1"; st.build_mark = "+"; st.git_hash = "a1b2c3d";
+	st.net_ready = 1; st.status = ""; st.ip = "192.168.1.23"; st.host = "gamecube"; st.dhcp = st.netbios = st.smb = st.ftp = st.ssh = 1; st.ssh_state = 1;
+	st.ftp_max = 3; st.ssh_max = 2; st.smb_max = 4; st.ftp_n = 2; st.ssh_n = 1; st.smb_n = 1;
+	st.up_bps = 880000; st.down_bps = 888000; st.update_tag = "v0.2"; st.ssh_key = "SHA256:abcdef0123456789abcdef0123456789abcdef01234";
+	st.nfolders = 5;
+	for (int i = 0; i < 5; i++) { st.folders[i].name = names[i]; st.folders[i].free_bytes = -1; }
+	picbuf[0] = 0;
+	logadd(picbuf, TV_LV_INFO, tv_client_byte(TV_PROTO_SMB, 1), "SMB: opened /games/GameCube/Metroid Prime (USA) (v1.02)/game.iso from flippy");
+	logadd(picbuf, TV_LV_INFO, tv_client_byte(TV_PROTO_FTP, 2), "FTP: STOR /" DEVN_SDCARD_SP2 "/zelda.gci OK");
+	logadd(picbuf, TV_LV_INFO, TV_CL_NONE, DEVN_MEMCARD_A ": card remounted");
+	logadd(picbuf, TV_LV_WARN, TV_CL_NONE, "SSH: password rejected for gamecube from 192.168.1.40 (retry)");
+	logadd(picbuf, TV_LV_ERR, TV_CL_NONE, DEVN_SDCARD_SP2 ": write failed");
+	st.log = picbuf;
+	return st;
+}
+
+static unsigned char *draw_all(const tv_video *v, tv_geom *g, const tv_state *proto, void (*mod)(tv_state *), size_t *size)
+{
+	tv_geometry(v, g);
+	tv_state st = proto ? *proto : picture(g);
+	if (!proto) { st = picture(g); }
+	st.cols = g->cols; st.rows = g->rows;
+	if (mod) mod(&st);
+	static tv_screen o;
+	tv_layout(&st, &o);
+	unsigned char *fb = new_fb(g);
+	tv_clear(fb, g);
+	for (int r = 0; r < o.n; r++) tv_draw_row(fb, g, r, o.row[r]);
+	*size = (size_t)g->stride * g->height;
+	return fb;
+}
+
+static void write_ppm(const char *name, const unsigned char *fb, const tv_geom *g)
+{
+	const char *dir = getenv("TVIMG_DIR");
+	if (!dir) return;
+	char path[512];
+	snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
+	FILE *f = fopen(path, "wb");
+	if (!f) return;
+	fprintf(f, "P6\n%d %d\n255\n", g->width, g->height);
+	for (int line = 0; line < g->height; line++)
+		for (int x = 0; x < g->width; x += 2) {
+			unsigned w = word_at(fb, g, x, line);
+			int cb = (int)((w >> 16) & 255) - 128, cr = (int)(w & 255) - 128;
+			for (int k = 0; k < 2; k++) {
+				double y = (double)((k ? (w >> 8) : (w >> 24)) & 255) - 16;
+				double r = 1.164 * y + 1.596 * cr, gg = 1.164 * y - 0.392 * cb - 0.813 * cr, b = 1.164 * y + 2.017 * cb;
+				unsigned char px[3] = { (unsigned char)(r < 0 ? 0 : r > 255 ? 255 : r), (unsigned char)(gg < 0 ? 0 : gg > 255 ? 255 : gg), (unsigned char)(b < 0 ? 0 : b > 255 ? 255 : b) };
+				fwrite(px, 1, 3, f);
+			}
+		}
+	fclose(f);
+}
+
+static FILE *imgf;
+
+/* draws a case, writes its golden line, and returns the framebuffer (the caller frees it) */
+static unsigned char *img_case(const char *name, const tv_video *v, const tv_state *proto, void (*mod)(tv_state *), tv_geom *g)
+{
+	size_t size;
+	unsigned char *fb = draw_all(v, g, proto, mod, &size);
+	fprintf(imgf, "%s %dx%d cols=%d rows=%d crc=%08x\n", name, g->width, g->height, g->cols, g->rows, crc32_of(fb, size));
+	write_ppm(name, fb, g);
+	return fb;
+}
+
+static void mod_menu(tv_state *st)
+{
+	static const char *const labels[12] = { "FTP", "SSH and SFTP", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
+		"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (A: test picture)" };
+	static const char *const shorts[12] = { "FTP", "SSH and SFTP", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
+		"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (A: test)" };
+	st->menu_open = 1; st->menu_n = 12;
+	for (int i = 0; i < 12; i++) { st->menu[i].label = labels[i]; st->menu[i].short_label = shorts[i]; st->menu[i].on = i % 2 == 0; st->menu[i].changed = i == 5; }
+	st->menu[11].text = "10%"; st->menu[11].on = 0;
+}
+static void mod_logpage(tv_state *st) { st->page = TV_PAGE_LOG; }
+static void mod_status(tv_state *st)
+{
+	static const char *const six[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_B, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
+	st->page = TV_PAGE_STATUS; st->nfolders = 6;
+	for (int i = 0; i < 6; i++) { memset(&st->folders[i], 0, sizeof(st->folders[i])); st->folders[i].name = six[i]; st->folders[i].free_bytes = -1; }
+	st->folders[3].unformatted = 1; st->folders[4].free_bytes = 31900000000LL; st->folders[5].note = "Metroid Fusion [AMTE01]";
+	st->err_count = 1; st->warn_count = 2; st->save_note = "POKEMON RED.sav on " DEVN_MEMCARD_A; st->net_adapter = "Broadband Adapter"; st->gateway = "192.168.1.1";
+	st->uptime_s = 270729; st->conf_src = TV_CONF_LOADED; st->conf_card = DEVN_SDCARD_SP2;
+}
+static void mod_frame_err(tv_state *st) { st->err_new = 1; st->blink = 1; }
+static void mod_frame_warn(tv_state *st) { st->warn_new = 1; st->blink = 1; }
+static void mod_settings_plain(tv_state *st) { mod_menu(st); st->update_tag = NULL; }
+static void mod_leave_both(tv_state *st) { st->xfers_active = 2; st->saves_writing = 1; st->hold_ms = 2000; st->leave_open = 1; }
+static void mod_leave_xfer(tv_state *st) { st->xfers_active = 2; st->hold_ms = 2000; st->leave_open = 1; }
+static void mod_notice_off(tv_state *st) { st->update_tag = NULL; }
+static void mod_worst(tv_state *st)
+{
+	static const char *const nine[] = { DEVN_DISC, DEVN_GCLOADER, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_A, DEVN_MMCE_B, DEVN_MEMCARD_B, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
+	st->nfolders = 9;
+	for (int i = 0; i < 9; i++) { memset(&st->folders[i], 0, sizeof(st->folders[i])); st->folders[i].name = nine[i]; st->folders[i].free_bytes = -1; }
+	st->folders[3].busy = 1;
+}
+
+static void test_images(const char *dir)
+{
+	char path[512];
+	snprintf(path, sizeof(path), "%s/tvimg.txt", dir);
+	imgf = fopen(path, "w");
+	if (!imgf) { fails++; printf("cannot write %s\n", path); return; }
+	static const struct { const char *name; tv_video v; } modes[] = {
+		{ "480i-ntsc", { 640, 480, 640, 480, NTSC_INT, 10 } }, { "480p-ntsc", { 640, 480, 640, 480, NTSC_PROG, 10 } }, { "576i-pal", { 640, 576, 640, 576, PAL_INT, 10 } },
+		{ "576p-pal", { 640, 576, 640, 576, PAL_PROG, 10 } }, { "240p-ntsc", { 640, 240, 640, 480, NTSC_DS, 10 } }, { "288p-pal", { 640, 288, 640, 576, PAL_DS, 10 } },
+		{ "264p-pal", { 640, 264, 640, 528, PAL_DS, 10 } } };
+	tv_geom g;
+	unsigned char *fb;
+	char name[96];
+	for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+		snprintf(name, sizeof(name), "idle-%s", modes[i].name);
+		fb = img_case(name, &modes[i].v, NULL, NULL, &g);
+		/* outside the text box every word is black */
+		int rows_used = 0;
+		static tv_screen o; tv_state st = picture(&g); tv_layout(&st, &o); rows_used = o.n;
+		int bad = 0;
+		for (int line = 0; line < g.height; line++) for (int x = 0; x < g.width; x += 2) {
+			int inside = line >= g.y0 && line < g.y0 + rows_used * g.ch && x >= g.x0 && x < g.x0 + g.cols * g.cw;
+			if (!inside && word_at(fb, &g, x, line) != 0x10801080u) bad++;
+		}
+		CHECK(bad == 0, "%s: %d non black words outside the text box", name, bad);
+		/* title row navy at both ends, key line and Activity bar medium blue at the right end; the update notice light grey; blank line of the cell */
+		int right = g.x0 + g.cols * g.cw - 2, last = g.ch - 1;
+		CHECK(word_at(fb, &g, right, g.y0 + last) == 0x209E2074u && word_at(fb, &g, right, g.y0) == 0x209E2074u && word_at(fb, &g, g.x0 + 2 * g.cw - 2, g.y0) == 0x209E2074u, "%s: title row navy", name);
+		CHECK(word_at(fb, &g, right, g.y0 + g.ch) == 0x4FB54F63u && word_at(fb, &g, g.x0, g.y0 + g.ch + last) == 0x4FB54F63u, "%s: key line blue", name);
+		CHECK(word_at(fb, &g, right, g.y0 + 2 * g.ch) == 0xBC80BC80u && word_at(fb, &g, g.x0, g.y0 + 2 * g.ch + last) == 0xBC80BC80u, "%s: update notice light grey", name);
+		int act = -1;
+		for (int r = 0; r < o.n; r++) if (strstr(o.row[r], "Activity")) act = r;
+		CHECK(act > 0 && word_at(fb, &g, right, g.y0 + act * g.ch) == 0x4FB54F63u, "%s: Activity bar blue", name);
+		if (g.ch == 24) {                                       /* 480i and 576i: three lines per font row, byte for byte equal: no flicker */
+			int same = 1;
+			for (int r = 0; r < o.n && same; r++) for (int fr = 0; fr < 8; fr++) for (int k = 1; k < 3; k++)
+				if (memcmp(fb + (size_t)(g.y0 + r * 24 + fr * 3) * g.stride + g.x0 * 2, fb + (size_t)(g.y0 + r * 24 + fr * 3 + k) * g.stride + g.x0 * 2, (size_t)g.cols * g.cw * 2)) same = 0;
+			CHECK(same, "%s: font row lines differ (flicker)", name);
+		}
+		/* log entry markers (pixel level): the last three rows are the info, warning and error entries; find them by text */
+		int rw = -1, re = -1;
+		for (int r = 0; r < o.n; r++) { if (strstr(o.row[r], "password rejected")) rw = r; if (strstr(o.row[r], "write failed")) re = r; }
+		if (rw >= 0 && re >= 0) {
+			int fly = g.cw / 2;                                   /* a pixel column inside the glyph of the > : mid cell */
+			(void)fly;
+			int bandx = g.x0 + 2 * g.cw + (g.cw > 8 ? 0 : 0), lastline = g.ch - 1;
+			CHECK(word_at(fb, &g, bandx, g.y0 + re * g.ch + lastline) == 0x316D31B8u, "%s: error band background", name);
+			CHECK(word_at(fb, &g, bandx, g.y0 + rw * g.ch + lastline) == 0x7A437ABFu, "%s: warning band background", name);
+			CHECK(word_at(fb, &g, g.x0 + g.cw, g.y0 + re * g.ch + lastline) == 0x10801080u && word_at(fb, &g, g.x0 + g.cw, g.y0 + rw * g.ch + lastline) == 0x10801080u, "%s: marker cell is black", name);
+			/* some pixel of the > cell has the marker colour: orange for a warning, red for an error */
+			int fe = 0, fw = 0;
+			for (int y = 0; y < g.ch; y++) for (int x = 0; x < g.cw; x += 2) {
+				if (word_at(fb, &g, g.x0 + g.cw + x, g.y0 + re * g.ch + y) == 0x515A51F0u) fe = 1;
+				if (word_at(fb, &g, g.x0 + g.cw + x, g.y0 + rw * g.ch + y) == 0x7A437ABFu) fw = 1;
+			}
+			CHECK(fe && fw, "%s: > glyph colours (red %d orange %d)", name, fe, fw);
+		}
+		free(fb);
+	}
+	/* the status and settings pages, the log page, the frames, the overlays, the worst case */
+	struct { const char *name; int mode; void (*mod)(tv_state *); } c[] = {
+		{ "menu-240p-ntsc", 4, mod_menu }, { "logpage-480p-ntsc", 1, mod_logpage }, { "status-480i-ntsc", 0, mod_status }, { "status-480p-ntsc", 1, mod_status },
+		{ "frame-err-480i-ntsc", 0, mod_frame_err }, { "frame-warn-480i-ntsc", 0, mod_frame_warn }, { "settings-480i-ntsc", 0, mod_menu }, { "settings-480p-ntsc", 1, mod_settings_plain },
+		{ "leave-both-480p-ntsc", 1, mod_leave_both }, { "leave-both-480i-ntsc", 0, mod_leave_both }, { "leave-xfer-480i-ntsc", 0, mod_leave_xfer }, { "worst-480i-ntsc", 0, mod_worst },
+		{ "nonotice-480i-ntsc", 0, mod_notice_off } };
+	for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+		fb = img_case(c[i].name, &modes[c[i].mode].v, NULL, c[i].mod, &g);
+		int last = g.ch - 1, right = g.x0 + g.cols * g.cw - 2;
+		if (!strncmp(c[i].name, "status", 6)) {
+			CHECK(word_at(fb, &g, right, g.y0 + last) == 0x209E2074u && word_at(fb, &g, right, g.y0) == 0x209E2074u, "%s: title row", c[i].name);
+			CHECK(word_at(fb, &g, right, g.y0 + g.ch) == 0x4FB54F63u && word_at(fb, &g, g.x0, g.y0 + g.ch + last) == 0x4FB54F63u, "%s: page bar", c[i].name);
+		}
+		if (!strncmp(c[i].name, "frame-", 6)) {
+			unsigned want = strstr(c[i].name, "err") ? 0x316D31B8u : 0x7A437ABFu;
+			int bad = 0;
+			for (int cell = 0; cell < g.cols; cell++) {
+				unsigned w = word_at(fb, &g, g.x0 + cell * g.cw + g.cw - 2, g.y0 + g.ch + last);
+				unsigned exp = cell >= 11 && cell < 19 ? want : 0x4FB54F63u;
+				if (w != exp) bad++;
+			}
+			CHECK(bad == 0, "%s: %d cells of the key line have the wrong background", c[i].name, bad);
+			int glyph = 0;
+			for (int y = 0; y < g.ch; y++) for (int x = 0; x < 8 * g.cw; x += 2) if (word_at(fb, &g, g.x0 + 11 * g.cw + x, g.y0 + g.ch + y) == 0xEB80EB80u) glyph = 1;
+			CHECK(glyph, "%s: white letters in the box", c[i].name);
+		}
+		if (!strncmp(c[i].name, "leave-xfer", 10) || !strncmp(c[i].name, "leave-both-480i", 15)) {
+			unsigned want = strstr(c[i].name, "both") ? 0x316D31B8u : 0x7A437ABFu;
+			int fill = 0, blue = 0;
+			for (int r = 2; r < g.rows; r++) for (int cell = 1; cell < g.cols - 1; cell++) {
+				unsigned w = word_at(fb, &g, g.x0 + cell * g.cw + g.cw - 2, g.y0 + r * g.ch + last);
+				if (w == want) fill++;
+				if (w == 0x4FB54F63u) blue++;
+			}
+			CHECK(fill == 12 && blue == 18, "%s: bar cells filled %d (want 12) blue %d (want 18)", c[i].name, fill, blue);
+			CHECK(word_at(fb, &g, right, g.y0 + last) == 0x209E2074u && word_at(fb, &g, right, g.y0 + g.ch + last) == 0x4FB54F63u, "%s: top bar", c[i].name);
+		}
+		free(fb);
+	}
+	fclose(imgf);
+}
+
+int main(int argc, char **argv)
 {
 	test_geometry(); test_font(); test_colours(); test_draw_480i(); test_draw_480p(); test_codes(); test_text_at(); test_clear_all_modes();
+	if (argc > 1) test_images(argv[1]);
 	printf("test_tvdraw: %s\n", fails ? "FAILED" : "all ok");
 	return fails ? 1 : 0;
 }

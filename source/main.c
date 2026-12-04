@@ -51,6 +51,7 @@ static void di_take_back(void);
 #include "dolrun.h"
 #include "format.h"
 #include "tvscreen.h"
+#include "tvdraw.h"
 #include "devnames.h"
 
 #define BUILD         "2026-12-04a"
@@ -1960,11 +1961,6 @@ static void *accept_thread(void *arg)
  * TV screen: status panel on top, activity log below. Only the main thread draws.
  * ==================================================================== */
 
-static int scr_cols = 80, scr_rows = 24;
-#ifdef GCREMOTE_HOST
-static void unused_scr(void) { (void)scr_cols; (void)scr_rows; }
-#endif
-
 /* ---------- settings menu (Y on the controller) ---------- */
 #ifndef GCREMOTE_HOST
 
@@ -2023,11 +2019,24 @@ static void menu_key(u32 down)
 static tv_state tv_st;
 static tv_screen tv_cur, tv_old;
 static tv_scroll tv_sc;
+static tv_geom tv_g, tv_g_last;                 /* the text grid of the video mode in use, and the one the screen was last drawn with */
+
+/* the margin in percent per side (step 4 makes it a setting) */
+static int margin_in_use(void) { return 10; }
 #endif
 
 static void draw_screen(void)
 {
 #ifndef GCREMOTE_HOST
+	tv_video v = { rmode->fbWidth, rmode->xfbHeight, rmode->viWidth, rmode->viHeight, (int)rmode->viTVMode, margin_in_use() };
+	tv_geometry(&v, &tv_g);
+	u8 *fb = MEM_K1_TO_K0(xfb);
+	if (memcmp(&tv_g, &tv_g_last, sizeof(tv_g))) {            /* first draw, or the margin changed: start from black */
+		tv_clear(fb, &tv_g);
+		DCFlushRange(fb, tv_g.stride * tv_g.height);
+		memset(&tv_old, 0, sizeof(tv_old));
+		tv_g_last = tv_g;
+	}
 	char *copy = malloc(LOG_SIZE + 1);
 	if (!copy) return;
 	LWP_MutexLock(log_lock);
@@ -2039,7 +2048,7 @@ static void draw_screen(void)
 
 	tv_state *st = &tv_st;
 	memset(st, 0, sizeof(*st));
-	st->cols = scr_cols; st->rows = scr_rows;
+	st->cols = tv_g.cols; st->rows = tv_g.rows;
 	st->version = VERSION; st->build_mark = ""; st->git_hash = BUILD;     /* step 3e fills the real build mark and git hash */
 	st->net_ready = server_ready; st->status = status_text;
 	st->ip = localip; st->host = host_name;
@@ -2067,14 +2076,16 @@ static void draw_screen(void)
 	tv_sc.back = tv_cur.back;
 	free(copy);
 
-	/* print only the rows that changed since the last drawing */
+	/* draw only the rows that changed since the last drawing, and flush exactly those lines so the video chip sees them */
 	int top = tv_cur.n > tv_old.n ? tv_cur.n : tv_old.n;
 	for (int r = 0; r < top; r++) {
 		const char *a = r < tv_cur.n ? tv_cur.row[r] : "", *b = r < tv_old.n ? tv_old.row[r] : "";
 		if (!strcmp(a, b)) continue;
-		printf("\x1b[%d;0H%s\x1b[K" C_RESET, r, a);
+		unsigned off, len;
+		tv_draw_row(fb, &tv_g, r, a);
+		tv_row_span(&tv_g, r, &off, &len);
+		DCFlushRange(fb + off, len);
 	}
-	fflush(stdout);
 	memcpy(&tv_old, &tv_cur, sizeof(tv_old));
 #endif
 }
@@ -2106,14 +2117,8 @@ static void init_video(void)
 	VIDEO_Flush();
 	VIDEO_WaitVSync();
 	if (rmode->viTVMode & VI_NON_INTERLACE) VIDEO_WaitVSync();
-	/* Keep the console away from the edges TVs crop. console_init ignores x/y; CON_InitEx does not. */
 #ifndef GCREMOTE_HOST
-	VIDEO_ClearFrameBuffer(rmode, fb, COLOR_BLACK);
-	CON_InitEx(rmode, 32, 24, rmode->fbWidth - 64, rmode->xfbHeight - 48);
-#endif
-#ifndef GCREMOTE_HOST
-	CON_GetMetrics(&scr_cols, &scr_rows);
-	fputs("\x1b[2J", stdout);
+	VIDEO_ClearFrameBuffer(rmode, fb, COLOR_BLACK);               /* the text is drawn by tvdraw.c straight into the framebuffer: no console */
 #endif
 }
 
