@@ -1,10 +1,10 @@
 # idle 72x27
-{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{T} gcremote 0.1                 Y: settings  START: back to the loader |
 {L} Connect   {V}\\gamecube\gamecube   {V}192.168.1.23{D} (DHCP)|
 {L} Folders   {G}flippy  {G}sd-slot-b  {G}memcard-a  {G}gb-player|
 {L} Clients   {D}none|
 {D} Activity -------------------------------------------------------------|
-{D} gcremote 0.9.0 (build 2026-12-04a)|
+{D} gcremote 0.1 (build 2026-12-04a)|
 {D} Cards checked|
 {D} Network up: 192.168.1.23, gateway 192.168.1.1|
 {D} Started from: flippy:/Apps/gcremote.dol|
