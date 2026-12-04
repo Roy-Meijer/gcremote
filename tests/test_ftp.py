@@ -7,13 +7,14 @@ Checks every result twice where it matters: through FTP and on disk.
 Hardware-only parts (network adapter, real FlippyDrive firmware, SD drivers)
 are NOT covered here.
 """
+import devnames as D
 import ftplib, io, os, random, shutil, socket, subprocess, sys, threading, time
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 RUN = sys.argv[1]
-HOSTDIR = {"flippy": "flippyroot", "sda": "sda:", "sd2": "sd2:", "sdb": "sdb:",
-           "sd-slot-a": "sda:", "sd2sp2": "sd2:", "sd-slot-b": "sdb:"}
+HOSTDIR = {D.FLIPPY: "flippyroot", "sda": "sda:", "sd2": "sd2:", "sdb": "sdb:",
+           D.SDCARD_A: "sda:", D.SDCARD_SP2: "sd2:", D.SDCARD_B: "sdb:"}
 
 passes, fails = 0, []
 
@@ -91,19 +92,26 @@ DATA = {
 def test_root(f):
     check("root pwd", f.pwd() == "/")
     ls = listing(f, "/")
-    check("root lists mounted cards only", names(ls) == ["flippy", "sd-slot-a", "sd2sp2"], str(ls))
+    check("root lists mounted cards only", names(ls) == [D.FLIPPY, D.SDCARD_A, D.SDCARD_SP2], str(ls))
     check("root entries are folders", all(l.startswith("d") for l in ls), str(ls))
-    check("root nlst", sorted(f.nlst("/")) == ["flippy", "sd-slot-a", "sd2sp2"])
+    check("root nlst", sorted(f.nlst("/")) == [D.FLIPPY, D.SDCARD_A, D.SDCARD_SP2])
     refused("mkdir in root", lambda: f.mkd("/newcard"))
     refused("upload into root", lambda: put(f, "/file.txt", b"x"))
-    refused("delete a card", lambda: f.delete("/flippy"))
-    refused("rmdir a card", lambda: f.rmd("/sd-slot-a"))
-    refused("rename a card", lambda: f.rename("/flippy", "/flippy2"))
-    refused("cwd unmounted card", lambda: f.cwd("/sd-slot-b"))
+    refused("delete a card", lambda: f.delete(("/" + D.FLIPPY)))
+    refused("rmdir a card", lambda: f.rmd(("/" + D.SDCARD_A)))
+    refused("rename a card", lambda: f.rename(("/" + D.FLIPPY), "/flippy2"))
+    refused("cwd unmounted card", lambda: f.cwd(("/" + D.SDCARD_B)))
     refused("cwd unknown", lambda: f.cwd("/nope"))
-    refused("retr a card", lambda: get(f, "/flippy"))
+    for old in ("sda", "sdb", "sd2", "mca", "mcb", "gcl", "mmca", "mmcb", "mmc2", "dvd", "gba", "sd-slot-a", "sd-slot-b", "sd2sp2", "gb-player"):
+        refused("old name /%s is not accepted (no aliases)" % old, lambda: f.cwd("/" + old))
+    refused("old name sd-slot-a in a copy", lambda: f.rename(("/" + D.FLIPPY + "/mv/a.bin"), "/sd-slot-a/a.bin"))
+    refused("SITE FORMAT with an old name", lambda: f.sendcmd("SITE FORMAT sd-slot-a sd-slot-a"))
+    try: f.sendcmd("SITE FORMAT " + D.MEMCARD_A + " x"); msg = ""
+    except ftplib.error_perm as e: msg = str(e)
+    check("SITE FORMAT names the cards that can be formatted", ("(" + D.FORMAT_LIST + ")") in msg, msg)
+    refused("retr a card", lambda: get(f, ("/" + D.FLIPPY)))
     refused("list unknown", lambda: listing(f, "/nope"))
-    refused("size of a folder", lambda: f.sendcmd("SIZE /flippy"))
+    refused("size of a folder", lambda: f.sendcmd(("SIZE /" + D.FLIPPY)))
     check("cwd .. at root stays", f.cwd("..").startswith("250") and f.pwd() == "/")
 
 
@@ -233,32 +241,32 @@ def make_tree(f, base):
 
 def test_moves(f):
     # single file across cards
-    f.mkd("/flippy/mv")
-    put(f, "/flippy/mv/a.bin", DATA["odd.bin"])
-    f.rename("/flippy/mv/a.bin", "/sd-slot-a/a_moved.bin")
+    f.mkd(("/" + D.FLIPPY + "/mv"))
+    put(f, ("/" + D.FLIPPY + "/mv/a.bin"), DATA["odd.bin"])
+    f.rename(("/" + D.FLIPPY + "/mv/a.bin"), ("/" + D.SDCARD_A + "/a_moved.bin"))
     check("move file flippy->sda content", disk_bytes("sda", "a_moved.bin") == DATA["odd.bin"])
-    check("move file flippy->sda source gone", not os.path.exists(disk("flippy", "mv/a.bin")))
-    f.rename("/sd-slot-a/a_moved.bin", "/sd2sp2/a_again.bin")
+    check("move file flippy->sda source gone", not os.path.exists(disk(D.FLIPPY, "mv/a.bin")))
+    f.rename(("/" + D.SDCARD_A + "/a_moved.bin"), ("/" + D.SDCARD_SP2 + "/a_again.bin"))
     check("move file sda->sd2", disk_bytes("sd2", "a_again.bin") == DATA["odd.bin"]
           and not os.path.exists(disk("sda", "a_moved.bin")))
-    f.rename("/sd2sp2/a_again.bin", "/flippy/mv/a.bin")
-    check("move file sd2->flippy", disk_bytes("flippy", "mv/a.bin") == DATA["odd.bin"])
+    f.rename(("/" + D.SDCARD_SP2 + "/a_again.bin"), ("/" + D.FLIPPY + "/mv/a.bin"))
+    check(("move file sd2->" + D.FLIPPY), disk_bytes(D.FLIPPY, "mv/a.bin") == DATA["odd.bin"])
 
     # must not overwrite an existing target
-    put(f, "/sd-slot-a/exists.bin", b"precious")
-    refused("move onto existing file", lambda: f.rename("/flippy/mv/a.bin", "/sd-slot-a/exists.bin"))
+    put(f, ("/" + D.SDCARD_A + "/exists.bin"), b"precious")
+    refused("move onto existing file", lambda: f.rename(("/" + D.FLIPPY + "/mv/a.bin"), ("/" + D.SDCARD_A + "/exists.bin")))
     check("existing target untouched", disk_bytes("sda", "exists.bin") == b"precious")
-    check("source kept after refused move", disk_bytes("flippy", "mv/a.bin") == DATA["odd.bin"])
-    refused("move into missing folder", lambda: f.rename("/flippy/mv/a.bin", "/sd-slot-a/no/such/a.bin"))
-    check("source kept after failed move", disk_bytes("flippy", "mv/a.bin") == DATA["odd.bin"])
-    refused("move a whole card", lambda: f.rename("/flippy", "/sd-slot-a/flippycopy"))
-    refused("move missing source", lambda: f.rename("/flippy/mv/nope", "/sd-slot-a/nope"))
+    check("source kept after refused move", disk_bytes(D.FLIPPY, "mv/a.bin") == DATA["odd.bin"])
+    refused("move into missing folder", lambda: f.rename(("/" + D.FLIPPY + "/mv/a.bin"), ("/" + D.SDCARD_A + "/no/such/a.bin")))
+    check("source kept after failed move", disk_bytes(D.FLIPPY, "mv/a.bin") == DATA["odd.bin"])
+    refused("move a whole card", lambda: f.rename(("/" + D.FLIPPY), ("/" + D.SDCARD_A + "/flippycopy")))
+    refused("move missing source", lambda: f.rename(("/" + D.FLIPPY + "/mv/nope"), ("/" + D.SDCARD_A + "/nope")))
     check("no leftovers from failed moves", not os.path.exists(disk("sda", "nope"))
           and not os.path.exists(disk("sda", "no")))
-    f.delete("/sd-slot-a/exists.bin")
+    f.delete(("/" + D.SDCARD_A + "/exists.bin"))
 
     # folder trees, both directions
-    for src, dst in (("sd-slot-a", "flippy"), ("flippy", "sd2sp2"), ("sd2sp2", "sd-slot-a")):
+    for src, dst in ((D.SDCARD_A, D.FLIPPY), (D.FLIPPY, D.SDCARD_SP2), (D.SDCARD_SP2, D.SDCARD_A)):
         files = make_tree(f, "/%s/tree" % src)
         f.rename("/%s/tree" % src, "/%s/tree_moved" % dst)
         ok = all(os.path.isfile(disk(dst, "tree_moved/" + rel)) and disk_bytes(dst, "tree_moved/" + rel) == data
@@ -304,7 +312,7 @@ def test_robustness():
     s, cmd, close = raw_session()
     check("unknown command", cmd("XYZZY").startswith("502"))
     check("active mode refused", cmd("PORT 127,0,0,1,10,10").startswith("502"))
-    check("mdtm not implemented", cmd("MDTM /flippy/t1/small.txt").startswith("5"))
+    check("mdtm not implemented", cmd(("MDTM /" + D.FLIPPY + "/t1/small.txt")).startswith("5"))
     check("feat", cmd("FEAT").startswith("211"))
     check("syst", cmd("SYST").startswith("215"))
     check("type", cmd("TYPE I").startswith("200"))
@@ -327,20 +335,20 @@ def test_robustness():
     # client vanishes in the middle of an upload
     s, cmd, close = raw_session()
     port = pasv_port(cmd("PASV"))
-    check("stor 150", cmd("STOR /flippy/t1/abandoned.bin").startswith("150"))
+    check("stor 150", cmd(("STOR /" + D.FLIPPY + "/t1/abandoned.bin")).startswith("150"))
     d = socket.create_connection((HOST, port), timeout=10)
     d.sendall(b"x" * 100000)
     d.close()
     close()
     f = connect()
     check("server alive after abandoned upload", f.voidcmd("NOOP").startswith("200"))
-    f.delete("/flippy/t1/abandoned.bin")
+    f.delete(("/" + D.FLIPPY + "/t1/abandoned.bin"))
     f.quit()                                  # one client at a time
 
     # client vanishes in the middle of a download
     s, cmd, close = raw_session()
     port = pasv_port(cmd("PASV"))
-    cmd("RETR /sd-slot-a/t1/odd.bin")
+    cmd(("RETR /" + D.SDCARD_A + "/t1/odd.bin"))
     d = socket.create_connection((HOST, port), timeout=10)
     d.recv(1000)
     d.close()
@@ -353,7 +361,7 @@ def test_robustness():
     s, cmd, close = raw_session()
     cmd("PASV")
     t0 = time.time()
-    check("list announces", cmd("LIST /flippy").startswith("150"))
+    check("list announces", cmd(("LIST /" + D.FLIPPY)).startswith("150"))
     r = cmd()
     check("data connection timeout gives 425", r.startswith("425"), r)
     check("timeout took about 15 s", 13 < time.time() - t0 < 20, str(time.time() - t0))
@@ -378,7 +386,7 @@ def test_sessions():
     fs = [connect() for _ in range(3)]
     check("three clients served at once", all(f.voidcmd("NOOP").startswith("200") for f in fs))
     r = fs[0].sendcmd("SITE INFO")
-    check("site info", "gcremote" in r and "sessions 3 of 3" in r and "cards flippy sd-slot-a sd2sp2" in r, r)
+    check("site info", "gcremote" in r and "sessions 3 of 3" in r and ("cards " + D.FLIPPY + " " + D.SDCARD_A + " " + D.SDCARD_SP2) in r, r)
     check("fourth client is told the server is full", first_line().startswith(b"421"))
     fs[2].quit()
     time.sleep(0.3)
@@ -410,7 +418,7 @@ def test_sessions():
 
 
 def test_concurrent():
-    jobs = [("flippy", "c1.bin", rnd.randbytes(700001)), ("sd-slot-a", "c3.bin", rnd.randbytes(800009))]
+    jobs = [(D.FLIPPY, "c1.bin", rnd.randbytes(700001)), (D.SDCARD_A, "c3.bin", rnd.randbytes(800009))]
     results = {}
 
     def worker(dev, name, data):
@@ -436,8 +444,8 @@ def test_concurrent():
     browse_ok = True
     while any(th.is_alive() for th in threads):
         try:
-            browse_ok &= names(listing(f, "/")) == ["flippy", "sd-slot-a", "sd2sp2"]
-            f.size("/flippy/t1/exact64k.bin")
+            browse_ok &= names(listing(f, "/")) == [D.FLIPPY, D.SDCARD_A, D.SDCARD_SP2]
+            f.size(("/" + D.FLIPPY + "/t1/exact64k.bin"))
         except Exception as e:
             browse_ok = False
             print("browse error", repr(e))
@@ -451,57 +459,57 @@ def test_concurrent():
 
 def test_site(f):
     check("site help", f.sendcmd("SITE HELP").startswith("214"))
-    f.mkd("/flippy/logmarker-7731")
+    f.mkd(("/" + D.FLIPPY + "/logmarker-7731"))
     log = f.sendcmd("SITE LOG")
-    check("site log shows recent activity", "MKD /flippy/logmarker-7731 -> 0" in log, log[-400:])
+    check("site log shows recent activity", ("MKD /" + D.FLIPPY + "/logmarker-7731 -> 0") in log, log[-400:])
     check("site log is a clean multi-line reply", log.startswith("211-") and log.rstrip().endswith("211 End"))
-    f.rmd("/flippy/logmarker-7731")
+    f.rmd(("/" + D.FLIPPY + "/logmarker-7731"))
     refused("unknown site command", lambda: f.sendcmd("SITE FROB"))
     refused("site run without a file", lambda: f.sendcmd("SITE RUN"))
-    refused("site run on a missing file", lambda: f.sendcmd("SITE RUN /flippy/nope.dol"))
-    refused("site run on a folder", lambda: f.sendcmd("SITE RUN /flippy/t1"))
-    put(f, "/flippy/junk.dol", rnd.randbytes(5000))
-    refused("site run on a file that is not a DOL", lambda: f.sendcmd("SITE RUN /flippy/junk.dol"))
-    put(f, "/flippy/tiny.dol", b"x" * 100)
-    refused("site run on a tiny file", lambda: f.sendcmd("SITE RUN /flippy/tiny.dol"))
-    f.delete("/flippy/junk.dol")
-    f.delete("/flippy/tiny.dol")
+    refused("site run on a missing file", lambda: f.sendcmd(("SITE RUN /" + D.FLIPPY + "/nope.dol")))
+    refused("site run on a folder", lambda: f.sendcmd(("SITE RUN /" + D.FLIPPY + "/t1")))
+    put(f, ("/" + D.FLIPPY + "/junk.dol"), rnd.randbytes(5000))
+    refused("site run on a file that is not a DOL", lambda: f.sendcmd(("SITE RUN /" + D.FLIPPY + "/junk.dol")))
+    put(f, ("/" + D.FLIPPY + "/tiny.dol"), b"x" * 100)
+    refused("site run on a tiny file", lambda: f.sendcmd(("SITE RUN /" + D.FLIPPY + "/tiny.dol")))
+    f.delete(("/" + D.FLIPPY + "/junk.dol"))
+    f.delete(("/" + D.FLIPPY + "/tiny.dol"))
     check("alive after refused site commands", f.voidcmd("NOOP").startswith("200"))
 
 
 def test_copy_format(f):
     data = rnd.randbytes(150001)
-    f.mkd("/flippy/cp")
-    put(f, "/flippy/cp/a.bin", data)
-    f.mkd("/flippy/cp/sub")
-    put(f, "/flippy/cp/sub/b.bin", b"inner")
+    f.mkd(("/" + D.FLIPPY + "/cp"))
+    put(f, ("/" + D.FLIPPY + "/cp/a.bin"), data)
+    f.mkd(("/" + D.FLIPPY + "/cp/sub"))
+    put(f, ("/" + D.FLIPPY + "/cp/sub/b.bin"), b"inner")
     # file, across cards
-    check("cpfr", f.sendcmd("SITE CPFR /flippy/cp/a.bin").startswith("350"))
-    check("cpto across cards", f.sendcmd("SITE CPTO /sd-slot-a/a_copy.bin").startswith("250"))
+    check("cpfr", f.sendcmd(("SITE CPFR /" + D.FLIPPY + "/cp/a.bin")).startswith("350"))
+    check("cpto across cards", f.sendcmd(("SITE CPTO /" + D.SDCARD_A + "/a_copy.bin")).startswith("250"))
     check("copy content", disk_bytes("sda", "a_copy.bin") == data)
-    check("original kept", disk_bytes("flippy", "cp/a.bin") == data)
+    check("original kept", disk_bytes(D.FLIPPY, "cp/a.bin") == data)
     # file, same card (needs two open handles on the FlippyDrive)
-    f.sendcmd("SITE CPFR /flippy/cp/a.bin")
-    check("cpto same card", f.sendcmd("SITE CPTO /flippy/cp/a2.bin").startswith("250"))
-    check("same-card copy content", disk_bytes("flippy", "cp/a2.bin") == data)
+    f.sendcmd(("SITE CPFR /" + D.FLIPPY + "/cp/a.bin"))
+    check("cpto same card", f.sendcmd(("SITE CPTO /" + D.FLIPPY + "/cp/a2.bin")).startswith("250"))
+    check("same-card copy content", disk_bytes(D.FLIPPY, "cp/a2.bin") == data)
     # folder tree
-    f.sendcmd("SITE CPFR /flippy/cp")
-    check("cpto folder", f.sendcmd("SITE CPTO /sd2sp2/cp_copy").startswith("250"))
+    f.sendcmd(("SITE CPFR /" + D.FLIPPY + "/cp"))
+    check("cpto folder", f.sendcmd(("SITE CPTO /" + D.SDCARD_SP2 + "/cp_copy")).startswith("250"))
     check("folder copy content", disk_bytes("sd2", "cp_copy/sub/b.bin") == b"inner" and disk_bytes("sd2", "cp_copy/a.bin") == data)
-    check("folder original kept", disk_bytes("flippy", "cp/sub/b.bin") == b"inner")
+    check("folder original kept", disk_bytes(D.FLIPPY, "cp/sub/b.bin") == b"inner")
     # refusals
-    f.sendcmd("SITE CPFR /flippy/cp/a.bin")
-    refused("copy never overwrites", lambda: f.sendcmd("SITE CPTO /sd-slot-a/a_copy.bin"))
-    f.sendcmd("SITE CPFR /flippy/cp")
-    refused("copy folder into itself", lambda: f.sendcmd("SITE CPTO /flippy/cp/sub/again"))
-    refused("cpto without cpfr", lambda: f.sendcmd("SITE CPTO /sd-slot-a/x.bin"))
-    refused("cpfr missing", lambda: f.sendcmd("SITE CPFR /flippy/nope"))
-    refused("cpfr a card root", lambda: f.sendcmd("SITE CPFR /flippy"))
-    shutil.rmtree(disk("flippy", "cp")); shutil.rmtree(disk("sd2", "cp_copy")); os.remove(disk("sda", "a_copy.bin"))
+    f.sendcmd(("SITE CPFR /" + D.FLIPPY + "/cp/a.bin"))
+    refused("copy never overwrites", lambda: f.sendcmd(("SITE CPTO /" + D.SDCARD_A + "/a_copy.bin")))
+    f.sendcmd(("SITE CPFR /" + D.FLIPPY + "/cp"))
+    refused("copy folder into itself", lambda: f.sendcmd(("SITE CPTO /" + D.FLIPPY + "/cp/sub/again")))
+    refused("cpto without cpfr", lambda: f.sendcmd(("SITE CPTO /" + D.SDCARD_A + "/x.bin")))
+    refused("cpfr missing", lambda: f.sendcmd(("SITE CPFR /" + D.FLIPPY + "/nope")))
+    refused("cpfr a card root", lambda: f.sendcmd(("SITE CPFR /" + D.FLIPPY)))
+    shutil.rmtree(disk(D.FLIPPY, "cp")); shutil.rmtree(disk("sd2", "cp_copy")); os.remove(disk("sda", "a_copy.bin"))
     # format safety
-    refused("format the flippy card", lambda: f.sendcmd("SITE FORMAT flippy flippy"))
+    refused(("format the " + D.FLIPPY + " card"), lambda: f.sendcmd(("SITE FORMAT " + D.FLIPPY + " " + D.FLIPPY)))
     refused("format without confirmation", lambda: f.sendcmd("SITE FORMAT sda"))
-    refused("format with wrong confirmation", lambda: f.sendcmd("SITE FORMAT sd-slot-a sd2sp2"))
+    refused("format with wrong confirmation", lambda: f.sendcmd(("SITE FORMAT " + D.SDCARD_A + " " + D.SDCARD_SP2)))
     refused("format unknown slot", lambda: f.sendcmd("SITE FORMAT xyz xyz"))
     check("sda untouched by refused formats", os.path.isdir(disk("sda", "t1")))
     check("alive after copy/format tests", f.voidcmd("NOOP").startswith("200"))
@@ -511,37 +519,37 @@ def test_hotplug(f):
     slot = os.path.join(RUN, "sdb:")
     os.mkdir(slot)
     r = f.sendcmd("SITE RESCAN")
-    check("inserted card found by rescan", " sd-slot-b" in r, r)
-    check("inserted card listed", "sd-slot-b" in names(listing(f, "/")))
-    put(f, "/sd-slot-b/hot.bin", b"hotplug")
+    check("inserted card found by rescan", (" " + D.SDCARD_B) in r, r)
+    check("inserted card listed", D.SDCARD_B in names(listing(f, "/")))
+    put(f, ("/" + D.SDCARD_B + "/hot.bin"), b"hotplug")
     check("inserted card is writable", disk_bytes("sdb", "hot.bin") == b"hotplug")
     shutil.rmtree(slot)
     r = f.sendcmd("SITE RESCAN")
-    check("removed card gone after rescan", " sdb" not in r, r)
-    refused("removed card is not reachable", lambda: f.cwd("/sd-slot-b"))
+    check("removed card gone after rescan", (" " + D.SDCARD_B) not in r, r)
+    refused("removed card is not reachable", lambda: f.cwd(("/" + D.SDCARD_B)))
     # without the command: refreshing the top folder looks again every few seconds
     os.mkdir(slot)
     time.sleep(3.3)
-    check("top folder refresh finds a new card", "sd-slot-b" in names(listing(f, "/")))
+    check("top folder refresh finds a new card", D.SDCARD_B in names(listing(f, "/")))
     shutil.rmtree(slot)
     time.sleep(3.3)
-    check("top folder refresh drops a pulled card", "sd-slot-b" not in names(listing(f, "/")))
+    check("top folder refresh drops a pulled card", D.SDCARD_B not in names(listing(f, "/")))
 
 
 def test_many(f):
-    f.mkd("/sd2sp2/many")
+    f.mkd(("/" + D.SDCARD_SP2 + "/many"))
     blobs = {"f%03d.bin" % i: rnd.randbytes(rnd.randrange(0, 3000)) for i in range(150)}
     for n, b in blobs.items():
-        put(f, "/sd2sp2/many/" + n, b)
-    check("150 uploads listed", names(listing(f, "/sd2sp2/many")) == sorted(blobs))
-    check("150 downloads match", all(get(f, "/sd2sp2/many/" + n) == b for n, b in blobs.items()))
-    f.rename("/sd2sp2/many", "/flippy/many")
-    check("150-file folder moved", all(disk_bytes("flippy", "many/" + n) == b for n, b in blobs.items())
+        put(f, ("/" + D.SDCARD_SP2 + "/many/") + n, b)
+    check("150 uploads listed", names(listing(f, ("/" + D.SDCARD_SP2 + "/many"))) == sorted(blobs))
+    check("150 downloads match", all(get(f, ("/" + D.SDCARD_SP2 + "/many/") + n) == b for n, b in blobs.items()))
+    f.rename(("/" + D.SDCARD_SP2 + "/many"), ("/" + D.FLIPPY + "/many"))
+    check("150-file folder moved", all(disk_bytes(D.FLIPPY, "many/" + n) == b for n, b in blobs.items())
           and not os.path.exists(disk("sd2", "many")))
     for n in blobs:
-        f.delete("/flippy/many/" + n)
-    f.rmd("/flippy/many")
-    check("150 deletes", not os.path.exists(disk("flippy", "many")))
+        f.delete(("/" + D.FLIPPY + "/many/") + n)
+    f.rmd(("/" + D.FLIPPY + "/many"))
+    check("150 deletes", not os.path.exists(disk(D.FLIPPY, "many")))
 
 
 def curl(*args):
@@ -554,22 +562,22 @@ def test_curl():
     out = os.path.join(RUN, "curl_out.bin")
     with open(src, "wb") as fh:
         fh.write(DATA["odd.bin"])
-    r = curl(base + "/flippy/t1/")
+    r = curl(base + ("/" + D.FLIPPY + "/t1/"))
     check("curl list (EPSV)", r.returncode == 0 and b"exact64k.bin" in r.stdout, r.stderr.decode())
-    r = curl("--disable-epsv", base + "/sd-slot-a/t1/")
+    r = curl("--disable-epsv", base + ("/" + D.SDCARD_A + "/t1/"))
     check("curl list (PASV)", r.returncode == 0 and b"exact64k.bin" in r.stdout, r.stderr.decode())
-    r = curl("-T", src, base + "/sd-slot-a/curl_up.bin")
+    r = curl("-T", src, base + ("/" + D.SDCARD_A + "/curl_up.bin"))
     check("curl upload", r.returncode == 0 and disk_bytes("sda", "curl_up.bin") == DATA["odd.bin"], r.stderr.decode())
-    r = curl("-o", out, base + "/sd-slot-a/curl_up.bin")
+    r = curl("-o", out, base + ("/" + D.SDCARD_A + "/curl_up.bin"))
     check("curl download", r.returncode == 0 and open(out, "rb").read() == DATA["odd.bin"], r.stderr.decode())
-    r = curl("--ftp-create-dirs", "-T", src, base + "/flippy/c1/c2/c3/up.bin")
+    r = curl("--ftp-create-dirs", "-T", src, base + ("/" + D.FLIPPY + "/c1/c2/c3/up.bin"))
     check("curl create dirs + upload", r.returncode == 0
-          and disk_bytes("flippy", "c1/c2/c3/up.bin") == DATA["odd.bin"], r.stderr.decode())
-    r = curl("-C", "100000", "-o", out, base + "/flippy/c1/c2/c3/up.bin")
+          and disk_bytes(D.FLIPPY, "c1/c2/c3/up.bin") == DATA["odd.bin"], r.stderr.decode())
+    r = curl("-C", "100000", "-o", out, base + ("/" + D.FLIPPY + "/c1/c2/c3/up.bin"))
     check("curl resume download", r.returncode == 0, r.stderr.decode())
-    r = curl("-Q", "DELE /sd-slot-a/curl_up.bin", base + "/sd-slot-a/")
+    r = curl("-Q", ("DELE /" + D.SDCARD_A + "/curl_up.bin"), base + ("/" + D.SDCARD_A + "/"))
     check("curl quote delete", r.returncode == 0 and not os.path.exists(disk("sda", "curl_up.bin")), r.stderr.decode())
-    r = curl(base + "/flippy/does/not/exist.bin")
+    r = curl(base + ("/" + D.FLIPPY + "/does/not/exist.bin"))
     check("curl missing file fails cleanly", r.returncode != 0)
     os.remove(src)
     os.remove(out)
@@ -578,7 +586,7 @@ def test_curl():
 def main():
     f = connect()
     test_root(f)
-    for dev in ("flippy", "sd-slot-a", "sd2sp2"):
+    for dev in (D.FLIPPY, D.SDCARD_A, D.SDCARD_SP2):
         test_device(f, dev)
     test_site(f)
     test_moves(f)
@@ -591,14 +599,14 @@ def main():
     test_curl()
     test_robustness()
     f = connect()
-    try: f.sendcmd("MKD /flippy/esc\x1b[2Jtest")
+    try: f.sendcmd(("MKD /" + D.FLIPPY + "/esc\x1b[2Jtest"))
     except ftplib.Error: pass
     f.quit()
     time.sleep(0.5)
     log = open(os.path.join(RUN, "server.log"), "rb").read()
     check("network text in the log has no escape sequence (it would reach the TV)", b"esc?[2Jtest" in log and b"\x1b[2Jtest" not in log, log[-300:])
     f = connect()
-    check("final session works", names(listing(f, "/")) == ["flippy", "sd-slot-a", "sd2sp2"])
+    check("final session works", names(listing(f, "/")) == [D.FLIPPY, D.SDCARD_A, D.SDCARD_SP2])
     f.quit()
     print("\n%d passed, %d failed" % (passes, len(fails)))
     for n in fails:

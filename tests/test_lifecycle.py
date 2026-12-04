@@ -6,6 +6,7 @@ usage: test_lifecycle.py <host binary> <parent dir for run dirs> <a real .dol>
 
 The host build "boots" a DOL by exiting with code 77 and resets the console with code 55.
 """
+import devnames as D
 import ftplib, io, os, shutil, signal, socket, subprocess, sys, tempfile, time
 
 BIN, PARENT, DOL = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -104,15 +105,15 @@ bad = {
     "badentry.dol": good[:0xE0] + b"\x80\x00\x00\x00" + good[0xE4:],    # entry point outside the program
 }
 for name, data in bad.items():
-    a.storbinary("STOR /sd-slot-a/" + name, io.BytesIO(data))
+    a.storbinary(("STOR /" + D.SDCARD_A + "/") + name, io.BytesIO(data))
     try:
-        a.sendcmd("SITE RUN /sd-slot-a/" + name)
+        a.sendcmd(("SITE RUN /" + D.SDCARD_A + "/") + name)
         check("run: %s refused" % name, False, "was accepted")
     except ftplib.error_perm as e:
         check("run: %s refused" % name, "cannot start it" in str(e).lower() or "not a dol" in str(e).lower(), str(e))
 check("run: still serving after refusals", a.voidcmd("NOOP").startswith("200"))
-r = a.sendcmd("SITE RUN /flippy/Apps/good.dol")
-check("run: accepted", r.startswith("200 Starting /flippy/Apps/good.dol (%d bytes)" % len(good)), r)
+r = a.sendcmd(("SITE RUN /" + D.FLIPPY + "/Apps/good.dol"))
+check("run: accepted", r.startswith(("200 Starting /" + D.FLIPPY + "/Apps/good.dol (%d bytes)") % len(good)), r)
 check("run: process boots the DOL (code 77)", s.wait() == 77)
 t = s.text()
 check("run: cards closed, then boot with the whole file",
@@ -123,8 +124,8 @@ s.clean("run")
 # --- SITE RUN from a FAT card too ---------------------------------------------------
 s = Server()
 a = connect()
-a.storbinary("STOR /sd-slot-a/copy.dol", io.BytesIO(good))
-check("run from sd card: accepted", a.sendcmd("SITE RUN /sd-slot-a/copy.dol").startswith("200"))
+a.storbinary(("STOR /" + D.SDCARD_A + "/copy.dol"), io.BytesIO(good))
+check("run from sd card: accepted", a.sendcmd(("SITE RUN /" + D.SDCARD_A + "/copy.dol")).startswith("200"))
 check("run from sd card: boots", s.wait() == 77)
 s.clean("run from sd card")
 
@@ -141,11 +142,11 @@ for label, how, code in (("run during upload", "run", 77), ("START during upload
     s = Server()
     a, b = connect(), connect()
     a.voidcmd("TYPE I")
-    conn = a.transfercmd("STOR /flippy/half.bin")
+    conn = a.transfercmd(("STOR /" + D.FLIPPY + "/half.bin"))
     conn.sendall(b"x" * 200000)
     time.sleep(0.5)                       # the upload is open and waiting for more data
     if how == "run":
-        check(label + ": accepted", b.sendcmd("SITE RUN /flippy/Apps/good.dol").startswith("200"))
+        check(label + ": accepted", b.sendcmd(("SITE RUN /" + D.FLIPPY + "/Apps/good.dol")).startswith("200"))
     else:
         s.p.send_signal(signal.SIGTERM)   # the shim turns this into the START button
     check(label + ": ends with code %d and does not hang" % code, s.wait() == code)
@@ -155,7 +156,7 @@ for label, how, code in (("run during upload", "run", 77), ("START during upload
 # --- two restart requests at once: the second is turned away ------------------------
 s = Server()
 a, b = connect(), connect()
-check("double: first accepted", a.sendcmd("SITE RUN /flippy/Apps/good.dol").startswith("200"))
+check("double: first accepted", a.sendcmd(("SITE RUN /" + D.FLIPPY + "/Apps/good.dol")).startswith("200"))
 try:
     r = b.sendcmd("SITE EXIT")
     check("double: second refused", False, r)
@@ -174,7 +175,7 @@ ssh = subprocess.Popen(["ssh", "-tt", "-p", str(PORT + 1), "-o", "UserKnownHosts
                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 time.sleep(4)
 a = connect()
-check("restart with open sessions: accepted", a.sendcmd("SITE RUN /flippy/Apps/good.dol").startswith("200"))
+check("restart with open sessions: accepted", a.sendcmd(("SITE RUN /" + D.FLIPPY + "/Apps/good.dol")).startswith("200"))
 t0 = time.time()
 # only read: closing the client's input would itself end the session (like Ctrl-D)
 import select
@@ -197,7 +198,7 @@ s = Server()
 a = connect(); a.sendcmd("SITE EXIT"); s.wait()
 fkey = os.path.join(s.run, "flippyroot", ".gcremote", "ssh_host_ed25519_key.der")
 check("settings: started from the Flippy card, key kept there", os.path.exists(fkey))
-s2 = Server("sda:/apps/gcremote/default.dol", s.run)
+s2 = Server((D.SDCARD_A + ":/apps/gcremote/default.dol"), s.run)
 a = connect(); info = a.sendcmd("SITE INFO"); a.sendcmd("SITE EXIT"); s2.wait()
 skey = os.path.join(s.run, "sda:", ".gcremote", "ssh_host_ed25519_key.der")
 check("settings: started from SD card A, settings copied there with the same key",
@@ -213,11 +214,14 @@ open(os.path.join(s.run, "mcb.present"), "w").close()
 time.sleep(3.3)                                             # the card rescan runs at most every 3 s
 a = connect()
 r = root(a)
-check("devices: GC Loader is not probed while a FlippyDrive is there", "gcloader" not in r and "flippy" in r, r)
-check("devices: SD Gecko wins over MMCE in the same slot", "sd-slot-a" in r and "mmce-a" not in r, r)
-check("devices: an MMCE shows its SD card and its current memory card", "mmce-b" in r and "memcard-b" in r, r)
-check("devices: MMCE in port 2", "mmce-sp2" in r, r)
-a.storbinary("STOR /mmce-b/x.bin", io.BytesIO(b"mmce"))
+check("devices: GC Loader is not probed while a FlippyDrive is there", D.GCLOADER not in r and D.FLIPPY in r, r)
+check("devices: SD Gecko wins over MMCE in the same slot", D.SDCARD_A in r and D.MMCE_A not in r, r)
+check("devices: an MMCE shows its SD card and its current memory card", D.MMCE_B in r and D.MEMCARD_B in r, r)
+check("devices: MMCE in port 2", D.MMCE_SP2 in r, r)
+check("devices: the root lists the devices in the order of devnames.h", a.nlst("/") == [n for n in D.ORDER if n in r], a.nlst("/"))
+info = a.sendcmd("SITE INFO")
+check("devices: SITE INFO lists them in that order", (" cards " + " ".join(n for n in D.ORDER if n in r)) in info, info)
+a.storbinary(("STOR /" + D.MMCE_B + "/x.bin"), io.BytesIO(b"mmce"))
 check("devices: MMCE card is writable", open(os.path.join(s.run, "mmcb:", "x.bin"), "rb").read() == b"mmce")
 cards = a.sendcmd("SITE CARDS")
 a.sendcmd("SITE EXIT"); s.wait()
@@ -226,11 +230,11 @@ s.clean("devices with Flippy")
 s = Server("gcldr:/apps/gcremote/default.dol", cards=("gcl:",))
 a = connect()
 r = root(a)
-check("devices: GC Loader found when there is no FlippyDrive", r == {"gcloader"}, r)
-a.storbinary("STOR /gcloader/y.bin", io.BytesIO(b"loader"))
+check("devices: GC Loader found when there is no FlippyDrive", r == {D.GCLOADER}, r)
+a.storbinary(("STOR /" + D.GCLOADER + "/y.bin"), io.BytesIO(b"loader"))
 check("devices: GC Loader card is writable", open(os.path.join(s.run, "gcl:", "y.bin"), "rb").read() == b"loader")
 check("devices: started from the GC Loader, format refused", a.sendcmd("SITE INFO").find("gcldr:") > 0 and
-      "started from" in str(ftp_error(lambda: a.sendcmd("SITE FORMAT gcloader gcloader"))))
+      "started from" in str(ftp_error(lambda: a.sendcmd(("SITE FORMAT " + D.GCLOADER + " " + D.GCLOADER)))))
 a.sendcmd("SITE EXIT"); s.wait()
 check("devices: settings on the GC Loader card", os.path.exists(os.path.join(s.run, "gcl:", ".gcremote", "ssh_host_ed25519_key.der")))
 s.clean("GC Loader")

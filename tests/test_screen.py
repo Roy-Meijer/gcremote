@@ -2,6 +2,7 @@
 """Renders vi and man output in an emulated terminal that is SHORTER than the size the
 server was told (like a phone when its keyboard opens), and checks the text is visible.
 usage: test_screen.py <run dir>"""
+import devnames as D
 import os, socket, sys, time, pyte
 from sshpty import SshPty
 RUN = sys.argv[1]
@@ -40,7 +41,7 @@ def session(told_rows, real_rows, cols, keys):
 
 for told, real in ((30, 30), (30, 20), (40, 15)):
     open(os.path.join(RUN, "flippyroot", "scr.txt"), "w").write("first line\nsecond line\n")
-    txt = session(told, real, 50, ["vi /flippy/scr.txt\r", "", "Go", "typed on phone"])
+    txt = session(told, real, 50, [("vi /" + D.FLIPPY + "/scr.txt\r"), "", "Go", "typed on phone"])
     check("vi text visible (told %d rows, really %d)" % (told, real), "first line" in txt and "typed on phone" in txt, txt)
 txt = session(30, 18, 50, ["man ls\r", ""])
 check("man page visible on a shorter screen", "NAME" in txt and "ls - list a folder" in txt, txt)

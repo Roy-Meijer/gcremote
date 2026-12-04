@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Backups copied to a PC share: the test server copies to its own SMB share (another card).
 usage: test_pcbackup.py <host binary> <parent dir>"""
+import devnames as D
 import ftplib, io, os, struct, subprocess, sys, tempfile, time
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
@@ -18,7 +19,7 @@ def gci(game, name, blocks, seed):
 run = tempfile.mkdtemp(prefix="pcb.", dir=PARENT)
 os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
 cfg = os.path.join(run, "flippyroot", ".gcremote", "config.ini")
-open(cfg, "w").write("[backup]\ntarget = \\\\127.0.0.1:%d\\gamecube\\sd-slot-a\\pc-backups\nuser = gc\npassword = gamecube\n" % (PORT + 3))
+open(cfg, "w").write(("[backup]\ntarget = \\\\127.0.0.1:%d\\gamecube\\" + D.SDCARD_A + "\\pc-backups\nuser = gc\npassword = gamecube\n") % (PORT + 3))
 log = open(os.path.join(run, "server.log"), "wb")
 p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
                      env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
@@ -38,10 +39,10 @@ log.flush()
 check("a card put in is found without listing /", "Memory card B: found" in open(os.path.join(run, "server.log"), errors="replace").read())
 f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=30); f.login("a", "b"); f.nlst("/")
 save = gci(b"GPCB", b"pcsave", 2, 3)
-f.storbinary("STOR /memcard-b/s.gci", io.BytesIO(save))
-f.delete("/memcard-b/01-GPCB-pcsave.gci")
-card_bk = os.path.join(run, "flippyroot", ".gcremote", "backups", "memcard-b")
-pc_bk = os.path.join(run, "sda:", "pc-backups", "memcard-b")
+f.storbinary(("STOR /" + D.MEMCARD_B + "/s.gci"), io.BytesIO(save))
+f.delete(("/" + D.MEMCARD_B + "/01-GPCB-pcsave.gci"))
+card_bk = os.path.join(run, "flippyroot", ".gcremote", "backups", D.MEMCARD_B)
+pc_bk = os.path.join(run, "sda:", "pc-backups", D.MEMCARD_B)
 name = os.listdir(card_bk)[0] if os.path.isdir(card_bk) and os.listdir(card_bk) else ""
 check("backup on the start card", name.endswith("-01-GPCB-pcsave.gci"), os.listdir(card_bk) if os.path.isdir(card_bk) else None)
 check("the same backup copied to the PC share", wait_for(os.path.join(pc_bk, name)) and open(os.path.join(pc_bk, name), "rb").read() == open(os.path.join(card_bk, name), "rb").read(),
@@ -51,13 +52,13 @@ out = ssh("backup")
 check("backup shows where they go and the last result", "pc-backups" in out and "copied 1" in out, out)
 
 # PC away: the copy waits, and goes once the PC is back
-open(cfg, "w").write("[backup]\ntarget = \\\\127.0.0.1:1\\gc\\sd-slot-a\\pc-backups\n")
+open(cfg, "w").write(("[backup]\ntarget = \\\\127.0.0.1:1\\gc\\" + D.SDCARD_A + "\\pc-backups\n"))
 save2 = gci(b"GPCB", b"pcsave", 2, 4)                       # not the same as the newest backup: a new one is made
-f.storbinary("STOR /memcard-b/s.gci", io.BytesIO(save2)); f.delete("/memcard-b/01-GPCB-pcsave.gci")
+f.storbinary(("STOR /" + D.MEMCARD_B + "/s.gci"), io.BytesIO(save2)); f.delete(("/" + D.MEMCARD_B + "/01-GPCB-pcsave.gci"))
 time.sleep(2)
 pending = os.path.join(run, "flippyroot", ".gcremote", "backups", "pc-pending")
 check("an unreachable PC: the copy waits in pc-pending", os.path.exists(pending) and "pcsave" in open(pending).read())
-open(cfg, "w").write("[backup]\ntarget = //127.0.0.1:%d/gamecube/sd-slot-a/pc-backups\nuser = gc\npassword = gamecube\n" % (PORT + 3))
+open(cfg, "w").write(("[backup]\ntarget = //127.0.0.1:%d/gamecube/" + D.SDCARD_A + "/pc-backups\nuser = gc\npassword = gamecube\n") % (PORT + 3))
 out = ssh("backup now")
 check("backup now copies the waiting ones", "copied 1" in out and len(os.listdir(pc_bk)) == 2 and not os.path.exists(pending), (out, os.listdir(pc_bk)))
 open(cfg, "w").write("")

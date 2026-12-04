@@ -1,5 +1,5 @@
 /*
- * memcard_impl.h - memory cards as folders /memcard-a and /memcard-b, saves shown as .gci (included into main.c).
+ * memcard_impl.h - memory cards as folders (DEVN_MEMCARD_A and DEVN_MEMCARD_B in devnames.h), saves shown as .gci (included into main.c).
  * card.raw is the whole card as a Dolphin raw image; uploading any .raw imports its saves.
  * Saves are backed up to /<card>/.gcremote/backups before delete or replace. Runs with st_lock held.
  */
@@ -487,7 +487,7 @@ static int mc_write_checked(int dev, const u8 *h, u32 n, const char *nm)
 static int mc_backup(int dev, const char *nm, const vfile *cur)
 {
 	if (!cfg.save_backup) return 0;                   /* switched off in config.ini */
-	return backup_save(mc_chan(dev) ? "memcard-b" : "memcard-a", nm, cur->mem, (u32)cur->size);
+	return backup_save(mc_chan(dev) ? DEVN_MEMCARD_B : DEVN_MEMCARD_A, nm, cur->mem, (u32)cur->size);
 }
 
 /* imports one .gci; a save with the same name is replaced after a backup */

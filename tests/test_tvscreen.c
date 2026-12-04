@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "tvscreen.h"
+#include "devnames.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -99,7 +100,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) return 2;
 	const char *dir = argv[1];
-	const char *four[] = { "flippy", "sd-slot-b", "memcard-a", "gb-player" };
+	const char *four[] = { DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_B, DEVN_GBPLAYER };
 	tv_state st;
 
 	st = base(27); st.net_ready = 0; st.status = "Looking for SD cards"; st.log = "gcremote 0.1 (build 2026-12-04a)\nLooking for cards\n";
@@ -126,10 +127,10 @@ int main(int argc, char **argv)
 		CHECK(!stray, "control bytes left in a log row: %d", stray);
 	}
 
-	const char *nine[] = { "flippy", "sd-slot-a", "sd-slot-b", "sd2sp2", "memcard-a", "memcard-b", "gcloader", "gb-player", "disc" };
+	const char *nine[] = { DEVN_DISC, DEVN_GCLOADER, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_A, DEVN_SDCARD_B, DEVN_MEMCARD_B, DEVN_SDCARD_SP2, DEVN_GBPLAYER };
 	char *log200 = mklog(200, 60);
-	st = base(27); folders(&st, 9, nine); st.folders[2].busy = 1;
-	st.save_note = "POKEMON RED.sav on gb-player"; st.update_tag = "v0.9.1"; st.ssh_state = -1;
+	st = base(27); folders(&st, 9, nine); st.folders[5].busy = 1;                  /* sdcard-b */
+	st.save_note = "POKEMON RED.sav on " DEVN_GBPLAYER; st.update_tag = "v0.9.1"; st.ssh_state = -1;
 	st.ftp_n = 3; st.smb_n = 1; st.log = log200; st.back = 12;
 	run(dir, "busy", &st);
 
@@ -176,7 +177,7 @@ int main(int argc, char **argv)
 	st = base(33); folders(&st, 4, four); st.log = idle_log;
 	run(dir, "pal", &st);
 
-	st = base(12); folders(&st, 9, nine); st.folders[2].busy = 1; st.save_note = "a.sav on gb-player"; st.update_tag = "v0.9.1";
+	st = base(12); folders(&st, 9, nine); st.folders[5].busy = 1; st.save_note = "a.sav on " DEVN_GBPLAYER; st.update_tag = "v0.9.1";
 	st.ssh_state = -1; st.log = log200;
 	run(dir, "tiny", &st);
 	for (int r = 0; r <= 3; r++) { st.rows = r; st.menu_open = r & 1; st.menu_n = 0; run(dir, "tiny0", &st); }

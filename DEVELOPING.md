@@ -20,6 +20,18 @@ The default config.ini is one file, `package/config-example.ini`: the Makefile b
 A release is tagged `v<VERSION>` (the `VERSION` in `source/main.c`) and carries the two files `make dist` makes:
 `gcremote-<VERSION>.zip` and `gcremote.dol` (the one `update` downloads).
 
+## Device names
+
+`source/devnames.h` is the single place with the device folder names (`disc`, `gcloader`, `flippy`, `memcard-a`, `sdcard-a`, ...),
+their labels and the order they are listed in (TV screen, status, `cards`, `df`, the root folder over FTP/SFTP/SMB/SSH).
+main.c, shell_impl.h, gba_impl.h, memcard_impl.h and `tests/test_tvscreen.c` include it; the Python tests read it through
+`tests/devnames.py` (it parses the header, nothing is copied). There are no aliases: only the names in the header work in paths.
+The array `devices[]` in main.c keeps its fixed indexes (some are used by number, see the comment there); the displayed order is
+`dev_order[]`, built from `DEVN_ORDER`. A rename or a new device must be changed by hand in what cannot include the header:
+`README.md` (the folder table and the examples), `package/config-example.ini` (comments), `local/TODO.md`, and
+`tests/golden/tv-*.txt` (run `UPDATE_GOLDEN=1 tests/check_tvscreen.sh <dir>` and read the diff). Also the internal SD mount names
+in `devices[]` ("sda", ...) and the host test directories named after them (`sda:`, `mcb.present`, ...) are not folder names and stay.
+
 ## Tests
 
 - `tests/run.sh <temp dir>`: the Linux build with emulated cards, a fake Game Boy Player and fake cartridges,

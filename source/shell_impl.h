@@ -338,7 +338,7 @@ static void cmd_ls(cmdctx *c)
 		int r = v_listdir(path, &dl);
 		if (r) { term_err(c->t, "ls: %s: %s\n", path, r < 0 ? "out of memory" : errtext(r)); free(dl.e); continue; }
 		if (!all) dirlist_drop_hidden(&dl);
-		if (dl.n) qsort(dl.e, dl.n, sizeof(fentry), cmp_entries);
+		if (dl.n && strcmp(path, "/")) qsort(dl.e, dl.n, sizeof(fentry), cmp_entries);   /* the top folder keeps the order of the devices */
 		if (nargs > 1) term_printf(c->t, "%s%s:\n", first ? "" : "\n", path);
 		first = 0;
 		if (longfmt) {
@@ -585,18 +585,19 @@ static void cmd_touch(cmdctx *c)
 
 static void cmd_df(cmdctx *c)
 {
-	term_printf(c->t, "%-8s %10s %10s %10s\n", "card", "size MB", "used MB", "free MB");
-	for (int i = 0; i < NDEV; i++) {
+	term_printf(c->t, "%-10s %10s %10s %10s\n", "card", "size MB", "used MB", "free MB");
+	for (int k = 0; k < NDEV; k++) {
+		int i = dev_order[k];
 		if (!devices[i].mounted) continue;
-		if (devices[i].kind == DEV_FLIPPY) { term_printf(c->t, "%-8s %10s %10s %10s  (the FlippyDrive does not report sizes)\n", devices[i].folder, "?", "?", "?"); continue; }
-		if (devices[i].kind == DEV_DVD) { term_printf(c->t, "%-8s %10u %10u %10u  (read only)\n", devices[i].folder, (u32)(dvd_size >> 20), (u32)(dvd_size >> 20), 0u); continue; }
+		if (devices[i].kind == DEV_FLIPPY) { term_printf(c->t, "%-10s %10s %10s %10s  (the FlippyDrive does not report sizes)\n", devices[i].folder, "?", "?", "?"); continue; }
+		if (devices[i].kind == DEV_DVD) { term_printf(c->t, "%-10s %10u %10u %10u  (read only)\n", devices[i].folder, (u32)(dvd_size >> 20), (u32)(dvd_size >> 20), 0u); continue; }
 		struct statvfs st;
 		char root[16];
 		snprintf(root, sizeof(root), "%s:/", devices[i].name);
 		ST_LOCK();
 		int r = statvfs(root, &st);
 		ST_UNLOCK();
-		if (r) { term_printf(c->t, "%-8s  (no size information)\n", devices[i].folder); continue; }
+		if (r) { term_printf(c->t, "%-10s  (no size information)\n", devices[i].folder); continue; }
 		u64 total = (u64)st.f_blocks * st.f_frsize, freeb = (u64)st.f_bfree * st.f_frsize;
 		term_printf(c->t, "%-10s %10llu %10llu %10llu\n", devices[i].folder, (unsigned long long)(total >> 20),
 		            (unsigned long long)((total - freeb) >> 20), (unsigned long long)(freeb >> 20));
@@ -630,7 +631,7 @@ static const helpentry helptab[] = {
 	{ "df",      "df",                          "free space per card",           "The FlippyDrive card cannot report its size." },
 	{ "cards",   "cards",                       "what is in each card slot",     "Size, partitions and file system, also for cards that do not mount." },
 	{ "rescan",  "rescan",                      "look for new cards",            "Cards put in after the start show up after this (or within a few seconds)." },
-	{ "format",  "format slot slot",            "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format sd-slot-b sd-slot-b. Cards: sd-slot-a, sd-slot-b, sd2sp2, gcloader, mmce-a, mmce-b, mmce-sp2. "
+	{ "format",  "format slot slot",            "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format " DEVN_SDCARD_B " " DEVN_SDCARD_B ". Cards: " DEVN_FORMAT_LIST ". "
 	                                                                             "The FlippyDrive card and the card gcremote was started from are refused." },
 	{ "info",    "info",                        "version, address, cards",       NULL },
 	{ "wget",    "wget [-q] [-O file] url",     "download from the internet",    "http and https (certificates checked; more authorities in .gcremote/cacert.pem). Saves in the current folder." },
@@ -692,21 +693,21 @@ static int help_one(term *t, const char *name)
 typedef struct { const char *name, *options, *examples, *seealso; } manextra;
 
 static const manextra mantab[] = {
-	{ "ls", "-l\tlong format: date, size (or <dir>) and name.\n-a\talso show hidden names (those starting with a dot, like .gcremote).", "ls\nls -l /sd-slot-b/GBA\\ ROM\nll /flippy/Games", "cd, df" },
-	{ "cd", NULL, "cd /sd-slot-b\ncd ..\ncd \"GBA ROM\"", "pwd, ls" },
-	{ "mkdir", "-p\tmake parent folders as needed; no error if the folder exists.", "mkdir -p /sd-slot-b/saves/gba", "rmdir, rm" },
-	{ "cp", NULL, "cp game.iso /sd-slot-b/\ncp -r /flippy/Apps /sd-slot-b/Apps-copy\ncp /disc/*.iso /sd2sp2/", "mv, rm" },
-	{ "mv", NULL, "mv old.txt new.txt\nmv /sd-slot-b/game.iso /flippy/Games/", "cp, rm" },
-	{ "rm", "-r\tremove folders and everything in them.\n-f\taccepted and ignored.", "rm old.sav\nrm -r /sd-slot-b/test", "rmdir, mv" },
+	{ "ls", "-l\tlong format: date, size (or <dir>) and name.\n-a\talso show hidden names (those starting with a dot, like .gcremote).", "ls\nls -l /" DEVN_SDCARD_B "/GBA\\ ROM\nll /" DEVN_FLIPPY "/Games", "cd, df" },
+	{ "cd", NULL, "cd /" DEVN_SDCARD_B "\ncd ..\ncd \"GBA ROM\"", "pwd, ls" },
+	{ "mkdir", "-p\tmake parent folders as needed; no error if the folder exists.", "mkdir -p /" DEVN_SDCARD_B "/saves/gba", "rmdir, rm" },
+	{ "cp", NULL, "cp game.iso /" DEVN_SDCARD_B "/\ncp -r /" DEVN_FLIPPY "/Apps /" DEVN_SDCARD_B "/Apps-copy\ncp /" DEVN_DISC "/*.iso /" DEVN_SDCARD_SP2 "/", "mv, rm" },
+	{ "mv", NULL, "mv old.txt new.txt\nmv /" DEVN_SDCARD_B "/game.iso /" DEVN_FLIPPY "/Games/", "cp, rm" },
+	{ "rm", "-r\tremove folders and everything in them.\n-f\taccepted and ignored.", "rm old.sav\nrm -r /" DEVN_SDCARD_B "/test", "rmdir, mv" },
 	{ "head", "-n N\tshow N lines (default 10). -N works too.", "head -n 20 swiss.ini", "tail, cat" },
 	{ "tail", "-n N\tshow N lines (default 10). -N works too.", "tail -n 5 log.txt", "head, cat" },
 	{ "hexdump", "-s off\tstart at byte off (decimal, or 0x... for hex).\n-n len\tshow len bytes (default 256).", "hexdump game.iso\nhexdump -s 0x20 -n 64 game.iso", "md5sum" },
-	{ "vi", NULL, "vi /sd-slot-b/swiss.ini", "cat" },
-	{ "md5sum", NULL, "md5sum /flippy/Games/*.iso\nmd5sum game.iso", "crc32" },
+	{ "vi", NULL, "vi /" DEVN_SDCARD_B "/swiss.ini", "cat" },
+	{ "md5sum", NULL, "md5sum /" DEVN_FLIPPY "/Games/*.iso\nmd5sum game.iso", "crc32" },
 	{ "crc32", NULL, "crc32 game.iso", "md5sum" },
-	{ "format", NULL, "format sd-slot-b sd-slot-b", "df, cards" },
+	{ "format", NULL, "format " DEVN_SDCARD_B " " DEVN_SDCARD_B, "df, cards" },
 	{ "log", NULL, "log\nlog 100", "info" },
-	{ "run", NULL, "run /flippy/Apps/gcremote.dol", "reboot, stop" },
+	{ "run", NULL, "run /" DEVN_FLIPPY "/Apps/gcremote.dol", "reboot, stop" },
 	{ "man", NULL, "man ls\nman vi", "help" },
 	{ "help", NULL, "help\nhelp cp\ncp --help", "man" },
 };
@@ -906,7 +907,7 @@ static void cmd_help(cmdctx *c)
 	}
 	/* one command per line, so it fits a phone screen */
 	for (int i = 0; i < NHELP; i++) term_printf(c->t, "%-8s %s\n", helptab[i].name, helptab[i].what);
-	term_puts(c->t, "man command: the full manual. Cards: ls / shows them (flippy, sd-slot-a, memcard-a, disc...). Tab completes names.\n");
+	term_puts(c->t, "man command: the full manual. Cards: ls / shows them (" DEVN_FLIPPY ", " DEVN_SDCARD_A ", " DEVN_MEMCARD_A ", " DEVN_DISC "...). Tab completes names.\n");
 }
 
 static void cmd_log(cmdctx *c)

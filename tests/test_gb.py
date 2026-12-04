@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""A Game Boy cartridge in the Player as /gb-player (tests/fakegba.c plays the Player and the cartridge).
+"""A Game Boy cartridge in the Player as /gbplayer (tests/fakegba.c plays the Player and the cartridge).
 Saves: read, written under any name, backed up first, read back and compared, cleared, refused when wrong.
 usage: test_gb.py <host binary> <parent dir>"""
+import devnames as D
 import ftplib, io, os, subprocess, sys, tempfile, time
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
@@ -57,11 +58,11 @@ new = bytes((i * 3 + 7) & 0xFF for i in range(0x8000))
 
 # ---- an MBC1 cartridge with a 32 KB save ----
 run, p, f = start(0x03, save)
-names = sorted(f.nlst("/gb-player"))
+names = sorted(f.nlst(("/" + D.GBPLAYER)))
 check("the cartridge shows as .gb and .sav", names == ["TESTGB.gb", "TESTGB.sav"], names)
-check("the save reads as it is on the cartridge", get(f, "/gb-player/TESTGB.sav") == save)
+check("the save reads as it is on the cartridge", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == save)
 
-f.storbinary("STOR /gb-player/Pokemon - Red Version (USA).sav", io.BytesIO(new))
+f.storbinary(("STOR /" + D.GBPLAYER + "/Pokemon - Red Version (USA).sav"), io.BytesIO(new))
 check("a .sav under any name is written to the cartridge", sav(run) == new)
 import re
 check("a backup is named with a fingerprint of the cartridge", len(backups(run)) == 1 and re.search(r"-TESTGB \[[0-9a-f]{8}\]\.sav$", backups(run)[0]), backups(run))
@@ -69,22 +70,22 @@ fp1 = backups(run)[0][-17:]
 check("the old save was backed up first", len(backups(run)) == 1 and
       open(os.path.join(run, "flippyroot", ".gcremote", "backups", "gb", backups(run)[0]), "rb").read() == save, backups(run))
 check("it was read back after the write", "gb save verify" in cable(run), cable(run))
-check("the folder shows the cartridge's own names again", sorted(f.nlst("/gb-player")) == ["TESTGB.gb", "TESTGB.sav"], f.nlst("/gb-player"))
-check("reading it now gives the new save", get(f, "/gb-player/TESTGB.sav") == new)
+check("the folder shows the cartridge's own names again", sorted(f.nlst(("/" + D.GBPLAYER))) == ["TESTGB.gb", "TESTGB.sav"], f.nlst(("/" + D.GBPLAYER)))
+check("reading it now gives the new save", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == new)
 
 writes = cable(run).count("gb save write")
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new))
 check("the same save again: nothing written, no new backup", cable(run).count("gb save write") == writes and len(backups(run)) == 1, cable(run))
 
 # a write that comes out wrong once is written again
 open(os.path.join(run, "gb.corrupt"), "w").write("1\n")
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(save))
 check("a write that reads back wrong is written again", sav(run) == save and cable(run).count("gb save write") == writes + 2, cable(run))
 
 # a cartridge that keeps writing wrong: the old save is put back, an error comes back
 open(os.path.join(run, "gb.corrupt"), "w").write("2\n")
 try:
-    f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); check("a cartridge that always writes wrong: an error", False)
+    f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new)); check("a cartridge that always writes wrong: an error", False)
 except ftplib.error_perm as e:
     check("a cartridge that always writes wrong: an error with the reason", "read back" in str(e), str(e))
 open(os.path.join(run, "gb.corrupt"), "w").write("0\n")
@@ -93,68 +94,68 @@ check("the backup of the old save is there", any(open(os.path.join(run, "flippyr
 
 # wrong size and not a save
 try:
-    f.storbinary("STOR /gb-player/x.sav", io.BytesIO(b"x" * 100)); check("wrong size refused", False)
+    f.storbinary(("STOR /" + D.GBPLAYER + "/x.sav"), io.BytesIO(b"x" * 100)); check("wrong size refused", False)
 except ftplib.error_perm as e:
     check("wrong size refused", "size" in str(e), str(e))
 check("the save is untouched after a refused upload", sav(run) == save)
 try:
-    f.storbinary("STOR /gb-player/TESTGB.gb", io.BytesIO(b"rom")); check("the ROM cannot be written", False)
+    f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.gb"), io.BytesIO(b"rom")); check("the ROM cannot be written", False)
 except ftplib.error_perm:
     check("the ROM cannot be written", True)
 try:
-    f.storbinary("STOR /gb-player/notes.txt", io.BytesIO(b"hello")); check("a file that is not a .sav is refused", False)
+    f.storbinary(("STOR /" + D.GBPLAYER + "/notes.txt"), io.BytesIO(b"hello")); check("a file that is not a .sav is refused", False)
 except ftplib.error_perm:
     check("a file that is not a .sav is refused", True)
 try:
-    f.rename("/gb-player/TESTGB.sav", "/gb-player/other.sav"); check("rename refused", False)
+    f.rename(("/" + D.GBPLAYER + "/TESTGB.sav"), ("/" + D.GBPLAYER + "/other.sav")); check("rename refused", False)
 except ftplib.error_perm:
     check("rename refused", True)
 
 # a save with 48 extra bytes is only a clock trailer on an MBC3; on an MBC1 it is a wrong size
 try:
-    f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(48))); check("MBC1: a save 48 bytes too long is refused", False)
+    f.storbinary(("STOR /" + D.GBPLAYER + "/emu.sav"), io.BytesIO(new + bytes(48))); check("MBC1: a save 48 bytes too long is refused", False)
 except ftplib.error_perm as e:
     check("MBC1: a save 48 bytes too long is refused", "size" in str(e), str(e))
 
 # delete = backup (unless the newest backup is this very save), then clear
 bk_dir = os.path.join(run, "flippyroot", ".gcremote", "backups", "gb")
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))                 # a save that has no backup yet
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new))                 # a save that has no backup yet
 n = len(backups(run))
-f.delete("/gb-player/TESTGB.sav")
+f.delete(("/" + D.GBPLAYER + "/TESTGB.sav"))
 check("delete clears the save after a backup", sav(run) == bytes(0x8000) and len(backups(run)) == n + 1 and
       any(open(os.path.join(bk_dir, b), "rb").read() == new for b in backups(run)), (n, backups(run)))
-check("a cleared save reads as zeros", get(f, "/gb-player/TESTGB.sav") == bytes(0x8000))
+check("a cleared save reads as zeros", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == bytes(0x8000))
 stop(p, f, run)
 
 # ---- a hack with the same title: its backups do not mix with the original's ----
 run, p, f = start(0x03, save, entry=b"\xC3\x50\x01")
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new))
 bk = backups(run)
 check("a cartridge with another header gets another fingerprint", len(bk) == 1 and bk[0][-17:] != fp1, (bk, fp1))
 stop(p, f, run)
 
 # ---- a colour game with a game code ----
 run, p, f = start(0x03, save, title=b"TESTGBC", code=b"ABCD")
-check("a colour game shows its game code", sorted(f.nlst("/gb-player")) == ["TESTGBC [ABCD].gb", "TESTGBC [ABCD].sav"], f.nlst("/gb-player"))
+check("a colour game shows its game code", sorted(f.nlst(("/" + D.GBPLAYER))) == ["TESTGBC [ABCD].gb", "TESTGBC [ABCD].sav"], f.nlst(("/" + D.GBPLAYER)))
 stop(p, f, run)
 
 # ---- autobackup_saves = off: nothing kept, the save is still replaced ----
 run, p, f = start(0x03, save, extra_ini="[backup]\nautobackup_saves = off\n")
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new))
 check("autobackup_saves = off: written, no backup", sav(run) == new and not backups(run), backups(run))
 stop(p, f, run)
 
 # ---- an MBC3 cartridge (with a clock): an emulator's save with the clock trailer is taken without it ----
 run, p, f = start(0x10, save, title=b"TESTMBC3")
-f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(48)))
+f.storbinary(("STOR /" + D.GBPLAYER + "/emu.sav"), io.BytesIO(new + bytes(48)))
 check("MBC3: a save with an RTC trailer is taken without it", sav(run) == new)
 stop(p, f, run)
 
 # ---- a cartridge type whose save is behind chip registers: read only ----
 run, p, f = start(0xFC, save, title=b"TESTCAM")
-check("a camera cartridge's save can be read", get(f, "/gb-player/TESTCAM.sav") == save)
+check("a camera cartridge's save can be read", get(f, ("/" + D.GBPLAYER + "/TESTCAM.sav")) == save)
 try:
-    f.storbinary("STOR /gb-player/TESTCAM.sav", io.BytesIO(new)); check("a camera cartridge's save cannot be written", False)
+    f.storbinary(("STOR /" + D.GBPLAYER + "/TESTCAM.sav"), io.BytesIO(new)); check("a camera cartridge's save cannot be written", False)
 except ftplib.error_perm as e:
     check("a camera cartridge's save cannot be written: says why", "only be read" in str(e), str(e))
 check("nothing was backed up or written", not backups(run) and sav(run) == save and "gb save write" not in cable(run), cable(run))
@@ -165,10 +166,10 @@ mbc2 = bytes(0xF0 | (i & 15) for i in range(512))
 run, p, f = start(0x06, mbc2, title=b"TESTMBC2")
 same_low = bytes(0x00 | (i & 15) for i in range(512))                 # the same nibbles, other upper halves
 writes = cable(run).count("gb save write")
-f.storbinary("STOR /gb-player/TESTMBC2.sav", io.BytesIO(same_low))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTMBC2.sav"), io.BytesIO(same_low))
 check("MBC2: the same low nibbles count as the same save", cable(run).count("gb save write") == writes, cable(run))
 other = bytes(0xF0 | ((i + 3) & 15) for i in range(512))
-f.storbinary("STOR /gb-player/TESTMBC2.sav", io.BytesIO(other))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTMBC2.sav"), io.BytesIO(other))
 check("MBC2: other nibbles are written and verified", sav(run) == other and "gb save verify" in cable(run), cable(run))
 stop(p, f, run)
 
@@ -176,40 +177,40 @@ stop(p, f, run)
 run, p, f = start(0x03, save, env={"GCREMOTE_TEST_REQ_WAIT_MS": "1000", "GCREMOTE_TEST_WRITE_MS": "3500"})
 t0 = time.time()
 try:
-    f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); slow_ok = True
+    f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new)); slow_ok = True
 except ftplib.Error as e:
     slow_ok = str(e)
 check("a slow write (longer than the old limit) is waited for", slow_ok is True and time.time() - t0 > 3, slow_ok)
 check("... and the cartridge holds the new save", sav(run) == new)
-check("... and the next request was not answered with a stale result", get(f, "/gb-player/TESTGB.sav") == new)
+check("... and the next request was not answered with a stale result", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == new)
 stop(p, f, run)
 
 # ---- a failed write: the old save goes back, checked, and the answer says so ----
 run, p, f = start(0x03, save)
 open(os.path.join(run, "gb.failwrite"), "w").write("1\n")
 try:
-    f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); check("a write that fails half way: an error", False)
+    f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new)); check("a write that fails half way: an error", False)
 except ftplib.error_perm as e:
     check("a write that fails half way: the old save was put back, says so", "put back" in str(e) and "could not be written" in str(e), str(e))
 check("the cartridge holds the old save again, whole", sav(run) == save)
 check("the old save is in the backups", any(open(os.path.join(run, "flippyroot", ".gcremote", "backups", "gb", b), "rb").read() == save for b in backups(run)), backups(run))
 check("the restore was read back", cable(run).count("gb save verify") >= 1, cable(run))
 check("the log says what happened", "old one was put back and checked" in open(os.path.join(run, "server.log"), errors="replace").read())
-check("the folder still gives the old save", get(f, "/gb-player/TESTGB.sav") == save)
+check("the folder still gives the old save", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == save)
 stop(p, f, run)
 
 # ---- the write fails and the old save cannot be put back either (backup off: one is made anyway) ----
 run, p, f = start(0x03, save, extra_ini="[backup]\nautobackup_saves = off\n")
 open(os.path.join(run, "gb.failwrite"), "w").write("3\n")
 try:
-    f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); check("write and restore fail: an error", False)
+    f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new)); check("write and restore fail: an error", False)
 except ftplib.error_perm as e:
     check("write and restore fail: says the cartridge may hold a mix and where the backup is", "mix" in str(e) and "backups folder" in str(e), str(e))
 check("an emergency backup of the old save exists although backups are off", len(backups(run)) == 1 and
       open(os.path.join(run, "flippyroot", ".gcremote", "backups", "gb", backups(run)[0]), "rb").read() == save, backups(run))
 check("the cartridge holds neither the old nor the new save (half written)", sav(run) != save and sav(run) != new)
 open(os.path.join(run, "gb.failwrite"), "w").write("0\n")
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(save))
 check("putting the save back by hand works afterwards", sav(run) == save)
 stop(p, f, run)
 
@@ -219,7 +220,7 @@ for act, code in (("EXIT", 0), ("REBOOT", 55)):
     run, p, f = start(0x03, save, env={"GCREMOTE_TEST_WRITE_MS": "4000"})
     res = {}
     def up():
-        try: f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); res["ok"] = True
+        try: f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new)); res["ok"] = True
         except Exception as e: res["ok"] = str(e)
     th = threading.Thread(target=up); th.start()
     time.sleep(1.5)
@@ -240,13 +241,13 @@ for act, code in (("EXIT", 0), ("REBOOT", 55)):
 for ct in (0x11, 0x12, 0x13):
     run, p, f = start(ct, save, title=b"TESTMBC3")
     try:
-        f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(48))); check("type %02x has no clock: a save with a trailer is refused" % ct, False)
+        f.storbinary(("STOR /" + D.GBPLAYER + "/emu.sav"), io.BytesIO(new + bytes(48))); check("type %02x has no clock: a save with a trailer is refused" % ct, False)
     except ftplib.error_perm as e:
         check("type %02x has no clock: a save with a trailer is refused" % ct, "size" in str(e), str(e))
     check("type %02x: nothing was written" % ct, sav(run) == save)
     stop(p, f, run)
 run, p, f = start(0x0F, save, title=b"TESTMBC3")
-f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(44)))
+f.storbinary(("STOR /" + D.GBPLAYER + "/emu.sav"), io.BytesIO(new + bytes(44)))
 check("type 0F (MBC3+TIMER): a 44 byte clock trailer is taken", sav(run) == new)
 stop(p, f, run)
 
@@ -257,13 +258,13 @@ os.makedirs(bkd)
 other = bytes((i * 7 + 3) & 0xFF for i in range(0x8000))
 open(os.path.join(bkd, "20261201-100000-TESTGB.sav"), "wb").write(other)
 open(os.path.join(bkd, "20261201-110000-TESTGB.sav"), "wb").write(save)          # the newest backup holds what the cartridge holds now
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new))
 check("an old-style backup equal to the cartridge's save: no new copy", backups(run) == ["20261201-100000-TESTGB.sav", "20261201-110000-TESTGB.sav"], backups(run))
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(save))
 b = backups(run)
 check("the next write backs up the new content; the old-style backups are kept (a hack may share the title)", len(b) == 3 and "20261201-100000-TESTGB.sav" in b and "20261201-110000-TESTGB.sav" in b and sum(bool(re.search(r"TESTGB \[[0-9a-f]{8}\]\.sav$", x)) for x in b) == 1, b)
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(other))
-f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(other))
+f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new))
 b = backups(run)
 fp = [x for x in b if re.search(r"TESTGB \[[0-9a-f]{8}\]\.sav$", x)]
 check("retention still limits the fingerprinted backups to 2, and never touches the old-style ones", len(fp) == 2 and len(b) == 4 and "20261201-100000-TESTGB.sav" in b, b)
@@ -279,17 +280,17 @@ run, p, f = start(0x03, save)
 g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
 res = {}
 def first():
-    try: f.storbinary("STOR /gb-player/TESTGB.sav", Slow(new)); res["a"] = True
+    try: f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), Slow(new)); res["a"] = True
     except Exception as e: res["a"] = str(e)
 th = threading.Thread(target=first); th.start()
 time.sleep(1)
 try:
-    g.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save)); check("a second writer of the same save is refused", False)
+    g.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(save)); check("a second writer of the same save is refused", False)
 except ftplib.error_perm as e:
     check("a second writer of the same save is refused, with a reason", "Another transfer" in str(e), str(e))
 th.join(30)
 check("the first writer is not disturbed", res.get("a") is True and sav(run) == new, (res, ))
-g.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save))
+g.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(save))
 check("afterwards a new write is accepted again", sav(run) == save)
 g.quit()
 stop(p, f, run)

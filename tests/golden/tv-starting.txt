@@ -1,5 +1,5 @@
 # starting 72x27
-{T} gcremote 0.1                 Y: settings  START: back to the loader |
+{T} gcremote 0.1                   Y: settings  START: back to the loader |
 {L} Network   {W}Looking for SD cards|
 {L} Folders   {D}none|
 {D} Activity -------------------------------------------------------------|
