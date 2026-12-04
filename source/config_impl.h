@@ -304,8 +304,9 @@ static int ini_add(const char *text, const char *section, const char *block, cha
 
 /* Adds every setting of the current default that text does not have yet, with the comment lines above it,
  * to the section it belongs in. Values and comments of the user stay as they are. A setting that moved
- * keeps its old value. Returns how many were added, -1 if it does not fit. */
-static int conf_upgrade(const char *text, char *out, int max)
+ * keeps its old value. With prev (the default written last time) only what is new since then is added: a setting
+ * the user deleted or commented out stays gone. Returns how many were added, -1 if it does not fit. */
+static int conf_upgrade(const char *text, const char *prev, char *out, int max)
 {
 	char *cur = malloc(max), *tmp = malloc(max), sec[32] = "", block[1024] = "";
 	if (!cur || !tmp) { free(cur); free(tmp); return -1; }
@@ -325,11 +326,11 @@ static int conf_upgrade(const char *text, char *out, int max)
 		} else if (strchr(line, '=')) {
 			char key[48];
 			snprintf(key, sizeof(key), "%.*s", (int)strcspn(line, " ="), line);
-			if (ini_get(cur, sec, key, v, sizeof(v))) {
+			if (ini_get(cur, sec, key, v, sizeof(v)) && !(prev && !ini_get(prev, sec, key, v, sizeof(v)))) {
 				char add[1400];
 				if (!strcmp(sec, "backup") && !strcmp(key, "autobackup_saves") && !ini_get(cur, "memcard", "backup", v, sizeof(v)))
 					snprintf(line, sizeof(line), "%s = %s", key, v);                 /* was [memcard] backup */
-				snprintf(add, sizeof(add), "\n%s%s\n", block, line);
+				snprintf(add, sizeof(add), "%s%s\n", block, line);
 				int r = ini_add(cur, sec, add, tmp, max);
 				if (r < 0) bad = 1;
 				else { snprintf(cur, max, "%s", tmp); added++; }
@@ -350,8 +351,12 @@ static void conf_refresh(char *text)
 {
 	char *old = malloc(CONF_MAX), *out = malloc(CONF_MAX);
 	if (!old || !out) { free(old); free(out); return; }
-	int dl = (int)strlen(conf_default), tl = (int)strlen(text);
-	int on = conf_read("config.default", (u8 *)old, CONF_MAX - 1);
+	int dl = (int)strlen(conf_default), tl = (int)strlen(text), on;
+	if (tl >= CONF_MAX - 1) {                                          /* what was read may be cut short: do not write it back */
+		say("Settings: config.ini is too big to look at for new settings\n");
+		goto example;
+	}
+	on = conf_read("config.default", (u8 *)old, CONF_MAX - 1);
 	if (on == dl && !memcmp(old, conf_default, dl) && tl == dl && !memcmp(text, conf_default, dl)) goto example;   /* all current */
 	if (on > 0 && on == tl && !memcmp(old, text, on)) {                  /* never changed: the new default */
 		if (!conf_write("config.ini", (const u8 *)conf_default, dl)) {
@@ -359,7 +364,8 @@ static void conf_refresh(char *text)
 			say("Settings: config.ini was not changed by anyone, now the new defaults\n");
 		}
 	} else {
-		int n = conf_upgrade(text, out, CONF_MAX);
+		old[on > 0 ? on : 0] = 0;
+		int n = conf_upgrade(text, on > 0 ? old : NULL, out, CONF_MAX);
 		if (n > 0 && !conf_write("config.ini", (const u8 *)out, (int)strlen(out))) {
 			snprintf(text, CONF_MAX, "%s", out);
 			say("Settings: %d new setting%s added to config.ini, with an explanation\n", n, n == 1 ? "" : "s");

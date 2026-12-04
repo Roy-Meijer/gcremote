@@ -140,6 +140,23 @@ s.stop()
 s = Server(ini=ini)                                  # started again: nothing more to add
 check("upgrade: a second start changes nothing", s.ini() == ini and "new settings added" not in s.text(), s.text()[-300:])
 s.stop()
+# a setting the user deleted stays gone: only what is new since the last default is added
+s = Server(ini="[network]\nname = cube7\n"); first = s.ini(); s.stop()
+trimmed = first.replace("fast_driver = off\n", "")
+s = Server(ini=trimmed, files={"config.default": first})
+check("a deleted setting is not put back", "fast_driver" not in s.ini() and "new settings added" not in s.text(), s.text()[-300:])
+s.stop()
+# a setting that is new since the last default is added, once, with its explanation and without blank lines between
+prev = first.replace("cache_roms = off\n", "").replace("; keep every cartridge ROM that was read on this card, so the next copy is fast.\n", "").replace(";   Off: every copy of a .gb or .gba reads the cartridge again\n", "")
+s = Server(ini=prev, files={"config.default": prev + "# marker\n"}); ini = s.ini()
+check("a setting new since the last default is added", "cache_roms = off" in ini and "; keep every cartridge ROM" in ini, ini)
+check("added next to its neighbours, no blank line between", "\n\ncache_roms" not in ini and "\n\n; keep every cartridge ROM" not in ini, ini)
+s.stop()
+# a config.ini too big to be read whole is left alone
+big = "[network]\nname = cube7\n" + "; filler line to make this file big\n" * 300 + "[ftp]\nenabled = off\n"
+s = Server(ini=big)
+check("a too big config.ini is not rewritten", s.ini() == big and "too big" in s.text(), s.text()[-300:])
+s.stop()
 # an untouched older default is replaced by the new default
 older = "[ftp]\nenabled = on\n\n[smb]\nenabled = on\n"
 s = Server(ini=older, files={"config.default": older}); ini = s.ini()
