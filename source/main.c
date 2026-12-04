@@ -106,6 +106,7 @@ static char update_offer[48];             /* tag of a newer release waiting for 
 static atomic_int update_go;              /* the TV said yes to the offer */
 #ifndef GCREMOTE_HOST
 static int update_tv_later;               /* the TV said later: it stops showing the offer (shells still ask) */
+static char tv_save_note[80];             /* "<save> on <folder>" while a save write is unfinished (hot-swap work fills it), "" = none */
 #endif
 static char launch_path[128] = "unknown";
 
@@ -1993,6 +1994,7 @@ static void draw_screen(void)
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
 	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
 	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns;
+	st->save_note = tv_save_note;
 	st->update_tag = update_offer[0] && !update_tv_later ? update_offer : NULL;
 	st->log = copy;
 	st->menu_open = menu_open; st->menu_pos = menu_pos; st->menu_msg = menu_msg;
