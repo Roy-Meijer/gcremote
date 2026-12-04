@@ -27,6 +27,7 @@
 #include "gbplink.h"
 #include "gbpsio.h"
 #include "gbdecode.h"
+#include "gbkeys.h"
 
 extern const u8 gba_mb_sio_gba[];
 extern const u32 gba_mb_sio_gba_size;
@@ -512,13 +513,9 @@ u32 gbpl_gb_save_got(u32 *of)
 	return n;
 }
 
-/* ---- writing a save through the keys (gb/gbdump.asm, write_mode) ----
- * The key register: bits 0-3 are the data nibble (A B Select Start), bit 4 the clock (it changes at every
- * step). The Game Boy looks for $A5 between two pictures, answers with a picture in state 7, and then takes:
- * a preamble of $F, the sync $5 $A $3 $C, block, ~block, n, ~n (n * 16 bytes follow), and the bytes, high
- * nibble first. State 8 (with the block) says it is written, 9 that it gave up. */
-#define GB_KEYS_WRITE 0xA5
-#define GB_PREAMBLE   1500                                          /* steps: longer than the ready picture stays up */
+/* ---- writing a save through the keys (gb/gbdump.asm write_mode; the key stream is in gbkeys.h) ----
+ * The Game Boy looks for GB_KEYS_WRITE between two pictures and answers with a picture in state 7. State 8 (with
+ * the block) says the block is written, 9 that it gave up. */
 #define GB_STEP_US    300                                           /* one key step; the Game Boy needs well under 100 us */
 
 static u8 gb_keyblk[32] ATTRIBUTE_ALIGN(32);
@@ -530,30 +527,15 @@ static void gb_key(u8 k)
 	gbp_dma(1, REG_KEYS, gb_keyblk);
 }
 
-/* the i-th nibble after the preamble: sync, header, data (n16 = 16 bytes units) */
-static u8 gb_nibble(u32 i, u32 blk, u32 n16, const u8 *data)
+/* sends steps [0, total) of the block; every key value stays for at least GB_STEP_US after it was written,
+ * however long other threads took in between; the wait yields, so the network and the screen keep running */
+static void gb_stream(u32 blk, u32 len, const u8 *data, u32 total)
 {
-	static const u8 sync[4] = { 0x5, 0xA, 0x3, 0xC };
-	if (i < 4) return sync[i];
-	i -= 4;
-	if (i < 8) {
-		u8 hdr[4] = { blk, ~blk, n16, ~n16 };
-		return i & 1 ? hdr[i / 2] & 15 : hdr[i / 2] >> 4;
-	}
-	i -= 8;
-	return i & 1 ? data[i / 2] & 15 : data[i / 2] >> 4;
-}
-
-/* sends steps [0, total): the preamble, then nibbles; the clock changes at every step */
-static void gb_stream(u32 blk, u32 n16, const u8 *data, u32 total)
-{
-	u8 clk = 0;
-	u64 next = gettime();
+	u64 step = microsecs_to_ticks(GB_STEP_US);
 	for (u32 i = 0; i < total && !stopping; i++) {
-		clk ^= 0x10;
-		gb_key(clk | (i < GB_PREAMBLE ? 0xF : gb_nibble(i - GB_PREAMBLE, blk, n16, data)));
-		next += microsecs_to_ticks(GB_STEP_US);
-		while (diff_ticks(gettime(), next) > 0 && diff_ticks(gettime(), next) < microsecs_to_ticks(10000));
+		gb_key(gb_step_key(i, blk, len, data));
+		u64 until = gettime() + step;
+		while (diff_ticks(gettime(), until) > 0) LWP_YieldThread();
 	}
 	gb_key(0);
 }
@@ -574,15 +556,13 @@ static int gb_wait_state(int want, u32 blk, u32 ms)
 
 static int gb_write_block(u32 blk, const u8 *data, u32 len)
 {
-	u32 n16 = len / 16;
 	gb_key(GB_KEYS_WRITE);
 	if (gb_wait_state(7, 0, 8000)) { gb_key(0); return -1; }
-	u32 total = GB_PREAMBLE + 8 + 4 + len * 2;
-	gb_stream(blk, n16, data, total);
+	gb_stream(blk, len, data, gb_steps(len));
 	if (!gb_wait_state(8, blk, 3500)) return 0;
 	if (gb.st.state == 9) return -1;                                 /* it gave up: ask again */
 	/* nothing came back: it may still wait for nibbles it missed; fill the block up and look again */
-	gb_stream(blk, n16, data, GB_PREAMBLE + 8 + 4 + len * 2 + 600);
+	gb_stream(blk, len, data, gb_steps(len) + 600);
 	return gb_wait_state(8, blk, 3500);
 }
 
