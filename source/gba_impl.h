@@ -21,7 +21,8 @@ static int link_save_read(int c, const u8 *h, u8 *b, u32 n) { return gba_gbp ? g
 static int link_save_write(int c, const u8 *h, const u8 *b, u32 n) { return gba_gbp ? gbpl_save_write(h, b, n) : gbal_save_write(c, h, b, n); }
 static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c, b); }
 
-#define GBA_RESULT_INUSE 89      /* refused: another transfer is writing this save right now */
+#define GBA_RESULT_INUSE 89      /* refused: another transfer is writing or changing this save right now */
+#define GBA_RESULT_NOTSENT 88    /* internal: the request never reached the cartridge (busy, or the worker did not take it): nothing was written */
 #define GBA_RESULT_BUSY 91       /* refused: the ROM is being dumped */
 #define GBA_RESULT_SIZE 92       /* refused: not the size of this cartridge's save */
 #define GBA_RESULT_LINK 93       /* the GBA did not answer */
@@ -54,6 +55,7 @@ enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS, GREQ_SAV
 static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_req;   /* state: 0 free, 1 asked, 2 done, 3 running (the worker uses buf: nobody may free it) */
 static mutex_t gba_req_lock;
 static atomic_int gba_sav_writer;          /* a client has the .sav open for writing: a second one is refused until the first is done */
+static atomic_int gba_changing;            /* gba_change_save is running: no second one, and no new ROM dump starts meanwhile */
 
 /* the cartridge's save, read when it went in (Game Boy and GBA alike); under gba_state */
 #define SAVE_MAX 0x20000
@@ -573,7 +575,7 @@ static void *gba_thread(void *arg)
 	u32 last = 0;
 	while (!quitting) {
 		if (gba_req.state == 1) gba_serve_request();
-		else if (gba_want_dump) {
+		else if (gba_want_dump && !gba_changing) {                  /* a save change owns the cable: the dump waits for it */
 			gba_dumping = 1;
 			gba_dump();
 			gba_want_dump = 0;
@@ -598,9 +600,16 @@ static u32 gba_req_wait_ms(void)
 }
 
 /* runs one request in the worker; never with st_lock held */
-static int gba_request(int op, u8 *buf, u32 size)
+static int gba_request_ex(int op, u8 *buf, u32 size, int change)
 {
-	if (gba_dumping || gba_want_dump) return GBA_RESULT_BUSY;
+	if (gba_dumping || (gba_want_dump && !change)) return GBA_RESULT_BUSY;   /* a save change does not mind a dump that is only wanted: the worker holds it back */
+#ifdef GCREMOTE_HOST
+	if (change && op == GREQ_SAVE_WRITE && getenv("GCREMOTE_TEST_DROP_WRITE")) { unsetenv("GCREMOTE_TEST_DROP_WRITE"); return GBA_RESULT_NOTSENT; }
+	if (change && op == GREQ_SAVE_VERIFY && getenv("GCREMOTE_TEST_BUSY_VERIFY")) {
+		int n = atoi(getenv("GCREMOTE_TEST_BUSY_VERIFY"));
+		if (n > 0) { char b[16]; snprintf(b, sizeof(b), "%d", n - 1); setenv("GCREMOTE_TEST_BUSY_VERIFY", b, 1); return GBA_RESULT_BUSY; }
+	}
+#endif
 	LWP_MutexLock(gba_req_lock);
 	gba_req.op = op;
 	gba_req.buf = buf;
@@ -612,7 +621,7 @@ static int gba_request(int op, u8 *buf, u32 size)
 		if (st == 2) break;
 		if (st == 1 && (quitting || now_ms() - t0 > limit)) {              /* not taken yet: it may be withdrawn */
 			int asked = 1;
-			if (atomic_compare_exchange_strong(&gba_req.state, &asked, 0)) { LWP_MutexUnlock(gba_req_lock); return GBA_RESULT_LINK; }
+			if (atomic_compare_exchange_strong(&gba_req.state, &asked, 0)) { LWP_MutexUnlock(gba_req_lock); return change ? GBA_RESULT_NOTSENT : GBA_RESULT_LINK; }
 			continue;                                                    /* the worker took it just now */
 		}
 		usleep(20000);
@@ -621,6 +630,21 @@ static int gba_request(int op, u8 *buf, u32 size)
 	gba_req.state = 0;
 	LWP_MutexUnlock(gba_req_lock);
 	return r;
+}
+
+static int gba_request(int op, u8 *buf, u32 size) { return gba_request_ex(op, buf, size, 0); }
+
+/* a request of a save change: BUSY (a dump is running) is waited out; NOTSENT means nothing reached the cartridge */
+static int gba_change_request(int op, u8 *buf, u32 size)
+{
+	u32 t0 = now_ms();
+	int notsent = 0;
+	for (;;) {
+		int r = gba_request_ex(op, buf, size, 1);
+		if (r == GBA_RESULT_NOTSENT && op != GREQ_SAVE_WRITE && op != GREQ_SAVE_CLEAR && ++notsent < 3) continue;   /* reading is harmless to repeat */
+		if (r != GBA_RESULT_BUSY || now_ms() - t0 > 1800000) return r;
+		usleep(100000);
+	}
 }
 
 static void gba_start(void)
@@ -793,7 +817,7 @@ static int gba_read_ram(void *buf, u32 len, u32 off)
 		ST_UNLOCK();
 		usleep(20000);
 		ST_LOCK();
-		if (gba_dumped != seen) { seen = gba_dumped; still = 0; }
+		if (gba_dumped != seen || gba_changing) { seen = gba_dumped; still = 0; }
 		else if (++still > 6000) return -1;                      /* 2 minutes without progress */
 	}
 }
@@ -821,7 +845,7 @@ static int gba_read(vfile *vf, void *buf, u32 len, u32 off)
 		u32 seen = gba_dumped, still = 0;
 		while ((gba_want_dump || gba_dumping) && gba_dumped < off + len && still < 6000) {   /* 2 minutes without progress: give up */
 			usleep(20000);
-			if (gba_dumped != seen) { seen = gba_dumped; still = 0; } else still++;
+			if (gba_dumped != seen || gba_changing) { seen = gba_dumped; still = 0; } else still++;      /* a save change holds the dump back: that is not a stall */
 		}
 		ST_LOCK();
 		if (gba_dumped < off + len) {
@@ -852,10 +876,13 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data);
  * in progress, so a stop, restart or update waits for it */
 static int gba_change_save(const gba_info_t *g, const u8 *data)
 {
+	if (atomic_exchange(&gba_changing, 1)) return GBA_RESULT_INUSE;   /* a flag, not a lock: callers hold st_lock and backup_save takes it */
 	int r = save_write_begin();
-	if (r) return r;
-	r = gba_change_save_run(g, data);
-	save_write_end();
+	if (!r) {
+		r = gba_change_save_run(g, data);
+		save_write_end();
+	}
+	atomic_store(&gba_changing, 0);
 	return r;
 }
 
@@ -865,7 +892,7 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 	u8 *old = memalign(32, g->savesize);
 	if (!old) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
 	ST_UNLOCK();
-	int r = gba_request(GREQ_SAVE_READ, old, g->savesize);
+	int r = gba_change_request(GREQ_SAVE_READ, old, g->savesize);
 	ST_LOCK();
 	char n[64];
 	snprintf(n, sizeof(n), "%s [%08x].sav", g->name, (unsigned)cart_fp(g));        /* the fingerprint keeps a hack apart from its original */
@@ -882,9 +909,15 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 	int ok = 0, known = 0;                                       /* known: back holds what the cartridge holds now */
 	for (int t = 0; t < 2 && !ok && !r; t++) {
 		known = 0;
-		r = gba_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
+		r = gba_change_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
+		if (r == GBA_RESULT_BUSY || r == GBA_RESULT_NOTSENT) {   /* the request never reached the cartridge: nothing was written, nothing to put back */
+			say("GBA: the save of %s was not written: %s\n", g->name, r == GBA_RESULT_BUSY ? "the GBA was busy" : "the GBA did not take the request");
+			free(back); free(zero); free(old);
+			ST_LOCK();
+			return r == GBA_RESULT_BUSY ? GBA_RESULT_BUSY : GBA_RESULT_LINK;
+		}
 		if (r) break;                                            /* the write itself failed: no second try, the old save goes back */
-		r = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
+		r = gba_change_request(GREQ_SAVE_VERIFY, back, g->savesize);
 		if (!r) {                                                /* written, then read back and compared */
 			known = 1;
 			ok = data ? save_same(g, back, data, g->savesize) : save_same(g, back, zero, g->savesize);
@@ -894,8 +927,8 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 		int bad = r;
 		int put_back = 0;
 		for (int t = 0; t < 2 && !put_back; t++) {
-			int r2 = gba_request(GREQ_SAVE_WRITE, old, g->savesize);
-			if (!r2) r2 = gba_request(GREQ_SAVE_VERIFY, back, g->savesize);
+			int r2 = gba_change_request(GREQ_SAVE_WRITE, old, g->savesize);
+			if (!r2) r2 = gba_change_request(GREQ_SAVE_VERIFY, back, g->savesize);
 			known = !r2;                                         /* else nothing is known about what it holds */
 			put_back = !r2 && save_same(g, back, old, g->savesize);
 		}

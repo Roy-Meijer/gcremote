@@ -30,6 +30,7 @@ static inline void VIDEO_Flush(void) {}
 static inline void VIDEO_WaitVSync(void) { usleep(16667); }
 static inline void PAD_Init(void) {}
 static inline u32 PAD_ScanPads(void) { return 0; }
+static inline u16 PAD_ButtonsHeld(int chan) { (void)chan; return getenv("GCREMOTE_TEST_HOLD_START") ? PAD_BUTTON_START : 0; }
 static inline u16 PAD_ButtonsDown(int chan) { (void)chan; return shim_quit ? PAD_BUTTON_START : 0; }
 
 /* time */
