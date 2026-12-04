@@ -476,7 +476,7 @@ static int mc_write_checked(int dev, const u8 *h, u32 n, const char *nm)
 		int r = mc_write_gci(chn, h, n, nm);
 		if (r) return r;
 		if (mc_verify(dev, nm, h, n)) return 0;
-		say("Memory card %c: %s did not read back right%s\n", chn ? 'B' : 'A', nm, t ? "" : ", writing it again");
+		(t ? say_err : say_warn)("Memory card %c: %s did not read back right%s\n", chn ? 'B' : 'A', nm, t ? "" : ", writing it again");
 		card_dir d;
 		if (!mc_find(dev, nm, &d)) CARD_DeleteEntry(chn, &d);
 	}

@@ -617,10 +617,13 @@ static void update_poll(void)
 	release_info ri;
 	const char *err = update_check(&ri);
 	if (err) {
+		update_checked = -1;
 		say("Update: could not check (no internet?)\n");
 		next = now_ms() + 3600000;
 		return;
 	}
+	update_checked = 1;
+	snprintf(update_latest, sizeof(update_latest), "%s", ri.tag);              /* what the status page says is the newest release */
 	next = now_ms() + 24 * 3600000;
 	if (version_cmp(ri.tag, VERSION) <= 0) { update_offer[0] = 0; return; }
 	if (cfg.update_mode == UPD_AUTO) {
