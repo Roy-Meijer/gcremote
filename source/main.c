@@ -920,6 +920,7 @@ static void save_write_end(void) { atomic_fetch_sub(&saves_writing, 1); }
 /* File transfers running right now, for the Leave overlay and the refusal of remote exits (PLAN-crt-video.md 5.9): one xfer_begin and exactly one xfer_end each, on every
  * exit path. FTP RETR and STOR, copies, SCP, SFTP file handles and SMB file handles count; no slot table, no speed, no per-client data. */
 static atomic_int xfers_running;
+static int leave_force;                   /* leaving on purpose with something running (the START hold, or a FORCE command): do_action does not wait for a save write */
 static void xfer_begin(void) { atomic_fetch_add(&xfers_running, 1); }
 static void xfer_end(void) { atomic_fetch_sub(&xfers_running, 1); }
 static u8 *run_image;
@@ -2157,10 +2158,64 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 static tv_state tv_st;
 static tv_screen tv_cur, tv_old;
 static tv_scroll tv_sc;
+static int leave_open, leave_wait, leave_armed;  /* the Leave? overlay is open / A was pressed: wait for everything, then leave / the opening START was let go */
+static u32 leave_since, leave_cancel_until;     /* when the hold started (0 = not held); until when "Cancelled" is shown */
 static int tv_page;                             /* TV_PAGE_MAIN, TV_PAGE_STATUS or TV_PAGE_LOG; the settings page is drawn over any of them */
 static int status_top;                          /* rows of the status page scrolled off the top */
 static unsigned err_seen, warn_seen;            /* the error and warning counts when the status page was last looked at (the blinking box, 5.8) */
 static long long dev_free[NDEV];                /* free bytes of each FAT device, refreshed one device per second while the status page is open; -1 unknown */
+
+static void draw_screen(void);
+
+/* The text of "2 transfers and 1 save write were running" for the log lines of a deliberate leave */
+static void leave_counts_text(char *out, int n)
+{
+	char b[96];
+	tv_busy_text(b, sizeof(b), xfers_running, saves_writing);
+	char *p = strstr(b, " is running");
+	if (!p) p = strstr(b, " are running");
+	int plural = p && p[1] == 'a';
+	if (p) *p = 0;
+	snprintf(out, (size_t)n, "%s %s running", b, plural ? "were" : "was");
+}
+
+/* START on the controller (5.9): nothing running leaves at once; with a transfer or a save write it opens the Leave? overlay, which needs a 5 second hold.
+ * A waits for everything to finish and then leaves; any other button closes the overlay. */
+static void leave_key(u32 down, u32 held)
+{
+	int xf = xfers_running, sv = saves_writing;
+	if (!leave_open) {
+		if (!(down & PAD_BUTTON_START)) return;
+		if (tv_leave_step(0, xf, sv) == TV_LEAVE_NOW) { request_action(ACT_EXIT, NULL, 0, NULL); return; }
+		leave_open = 1; leave_wait = 0; leave_armed = 0; leave_since = 0; leave_cancel_until = 0;
+		draw_screen();
+		return;
+	}
+	int sh = !!(held & PAD_BUTTON_START);
+	if (!sh) {
+		leave_armed = 1;                                                  /* the press that opened the overlay never counts: only the next one starts the hold */
+		if (leave_since) { leave_since = 0; leave_cancel_until = now_ms() + 2000; }
+	} else if (leave_armed && !leave_since) leave_since = now_ms() ? now_ms() : 1;
+	int hold = leave_since ? (int)(now_ms() - leave_since) : 0;
+	switch (tv_leave_step(hold, xf, sv)) {
+	case TV_LEAVE_GO: {
+		char c[120];
+		leave_counts_text(c, sizeof(c));
+		say_warn("Left gcremote on purpose while %s\n", c);
+		leave_force = 1;
+		leave_open = 0; leave_since = 0;
+		request_action(ACT_EXIT, NULL, 0, NULL);
+		return;
+	}
+	case TV_LEAVE_NOW:
+		leave_since = 0; leave_armed = 0;
+		if (leave_wait || (down & PAD_BUTTON_START)) { leave_open = 0; request_action(ACT_EXIT, NULL, 0, NULL); return; }
+		break;
+	default: break;
+	}
+	if (down & PAD_BUTTON_A) leave_wait = 1;
+	else if (down & ~(u32)(PAD_BUTTON_START | PAD_BUTTON_A)) { leave_open = 0; leave_wait = 0; leave_since = 0; draw_screen(); }
+}
 
 /* one device per call: statvfs scans the FAT, so it never runs inside draw_screen; it only tries the lock, the transfers keep their speed */
 static void status_refresh(void)
@@ -2238,7 +2293,8 @@ static void draw_screen(void)
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
 	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
 	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns; st->smb_max = SMB_MAX_CLIENTS;
-	st->save_note = tv_save_note; st->saves_writing = saves_writing;
+	st->save_note = tv_save_note; st->saves_writing = saves_writing; st->xfers_active = xfers_running;
+	st->hold_ms = leave_since ? (int)(now_ms() - leave_since) : 0; st->leave_open = leave_open ? (leave_wait ? 2 : 1) : 0; st->leave_cancelled = leave_cancel_until > now_ms();
 	st->err_count = atomic_load(&log_err_count); st->warn_count = atomic_load(&log_warn_count);
 	if (tv_page == TV_PAGE_STATUS) { err_seen = st->err_count; warn_seen = st->warn_count; }          /* looking at the status page: nothing is unseen */
 	st->err_new = st->err_count > err_seen; st->warn_new = st->warn_count > warn_seen;
@@ -2346,7 +2402,7 @@ static void do_action(int act)
 
 	status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
 	server_ready = 0;
-	if (saves_writing > 0) {      /* never cut a save write short: the cartridge or card could be left half written */
+	if (saves_writing > 0 && !leave_force) {      /* never cut a save write short: the cartridge or card could be left half written (a hold or FORCE says it is meant) */
 		say("Waiting for a save write to finish first (hold START for 5 seconds to leave anyway)\n");
 		status_text = "Finishing a save write...";
 		u32 held_since = 0;
@@ -2574,13 +2630,15 @@ int main(int argc, char **argv)
 		PAD_ScanPads();
 		u32 down = PAD_ButtonsDown(0);
 #ifndef GCREMOTE_HOST
-		int menu_took = menu_open || (down & PAD_BUTTON_Y);                   /* the settings page owns the buttons, also the one that closes it */
+		u32 held = PAD_ButtonsHeld(0);
+		int menu_took = !leave_open && (menu_open || (down & PAD_BUTTON_Y));  /* the settings page owns the buttons, also the one that closes it; the Leave overlay owns every button */
 		if (menu_took) { menu_key(down, tv_cur.menu_rows, tv_cur.menu_total, tv_cur.menu_sel0); if (down) draw_screen(); }
-		else
-#endif
+		else leave_key(down, held);
+#else
 		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
+#endif
 #ifndef GCREMOTE_HOST
-		if (!menu_open && !menu_took) {                                       /* B hides the update notice on the home page; X and B change the page (5.5, 5.7) */
+		if (!menu_open && !menu_took && !leave_open) {                        /* B hides the update notice on the home page; X and B change the page (5.5, 5.7) */
 			int key = (down & PAD_BUTTON_B) ? TV_KEY_B : (down & PAD_BUTTON_A) ? TV_KEY_A : (down & PAD_BUTTON_X) ? TV_KEY_X : TV_KEY_OTHER;
 			int r = tv_update_key(&tv_update_ask, &update_tv_later, update_offer[0] != 0, tv_page == TV_PAGE_MAIN ? TV_UPD_MAIN : TV_UPD_OTHER, key);
 			if (r == TV_UPD_CONSUMED) draw_screen();
@@ -2594,7 +2652,7 @@ int main(int argc, char **argv)
 				}
 			}
 		}
-		if (!menu_open && tv_page == TV_PAGE_STATUS) {                        /* the status page scrolls when it does not fit: D-pad one row, left and right one page, C-stick one row */
+		if (!menu_open && !leave_open && tv_page == TV_PAGE_STATUS) {                        /* the status page scrolls when it does not fit: D-pad one row, left and right one page, C-stick one row */
 			static u32 status_tick, stick_was;
 			int page = tv_cur.status_rows > 1 ? tv_cur.status_rows - 1 : 1, sy = PAD_SubStickY(0), move = 0;
 			if (down & PAD_BUTTON_UP) move -= 1;
@@ -2612,7 +2670,7 @@ int main(int argc, char **argv)
 			}
 			if (now_ms() - status_tick >= 1000) { status_tick = now_ms(); status_refresh(); }
 		}
-		if (!menu_open && tv_page == TV_PAGE_LOG) {                           /* scroll back through the log: only on the log page */
+		if (!menu_open && !leave_open && tv_page == TV_PAGE_LOG) {                           /* scroll back through the log: only on the log page */
 			u32 held = PAD_ButtonsHeld(0);
 			tv_input in = { !!(held & PAD_BUTTON_UP), !!(held & PAD_BUTTON_DOWN), !!(held & PAD_BUTTON_LEFT),
 			                !!(held & PAD_BUTTON_RIGHT), PAD_SubStickY(0) };
@@ -2620,6 +2678,14 @@ int main(int argc, char **argv)
 		}
 #endif
 #ifndef GCREMOTE_HOST
+		if (leave_open) {                                                     /* the overlay: redraw ten times a second while START is held, when a count changes, and while "Cancelled" is shown */
+			static u32 leave_drawn;
+			static int last_x = -1, last_s = -1;
+			if (xfers_running != last_x || saves_writing != last_s || (leave_since && now_ms() - leave_drawn >= 100) || (leave_cancel_until && now_ms() - leave_drawn >= 250)) {
+				last_x = xfers_running; last_s = saves_writing; leave_drawn = now_ms();
+				draw_screen();
+			}
+		}
 		if (tv_update_ask && now_ms() - tv_update_ask_since >= 10000) { tv_update_ask = 0; draw_screen(); }      /* 10 seconds without the second A cancel the ask */
 #endif
 		update_tick();
