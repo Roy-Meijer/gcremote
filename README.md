@@ -8,8 +8,8 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 ## What it does
 
 - **SMB** (Windows file sharing): open `\\gamecube` in Explorer (it shows the share `gc`) or map `\\gamecube\gc` as a network drive.
-  Any user name; the password is `gamecube` until you set your own with `passwd`.
-- **FTP** (port 21), **SFTP** and **SSH** (port 22). No password needed until you set one.
+  The user is `gamecube` (any name is accepted) and the password is `gamecube` until you set your own with `passwd`.
+- **FTP** (port 21), **SFTP** and **SSH** (port 22, `ssh gamecube@gamecube`). No password needed until you set one; if you do, the user is `gamecube`.
 - Every card shows up as a folder:
 
   | Folder | Device |

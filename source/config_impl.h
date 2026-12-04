@@ -28,7 +28,7 @@ static const char conf_default[] =
 	"fast_driver = off\n"
 	"\n"
 	"[security]\n"
-	"; one password for FTP, SSH, SFTP and SMB. Empty: FTP and SSH need none,\n"
+	"; one password for FTP, SSH, SFTP and SMB, with the user name gamecube. Empty: FTP and SSH need none,\n"
 	"; SMB uses \"gamecube\" (Windows needs one). Also set with the passwd command.\n"
 	"password = \n"
 	"\n"

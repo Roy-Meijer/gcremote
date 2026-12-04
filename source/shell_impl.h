@@ -671,7 +671,7 @@ static const helpentry helptab[] = {
 	                                                                             "The clock is set from the internet when gcremote starts. date sync asks again, date set sets it by hand. "
 	                                                                             "date zone shows or sets the timezone: hours (or minutes) from UTC, and eu for EU summer time. Default: +1 eu (Netherlands). "
 	                                                                             "It is saved in the GameCube's own clock too, so Swiss shows it." },
-	{ "hostname","hostname [name]",             "show or set the console's name", "Windows finds the console by this name: \\\\gamecube, ping gamecube, ssh gc@gamecube. Letters, digits and -, 15 at most." },
+	{ "hostname","hostname [name]",             "show or set the console's name", "Windows finds the console by this name: \\\\gamecube, ping gamecube, ssh gamecube@gamecube. Letters, digits and -, 15 at most." },
 	{ "uptime",  "uptime",                      "time since gcremote started",   NULL },
 	{ "run",     "run file.dol",                "start a program",               "Stops gcremote and starts the .dol from a card." },
 	{ "reboot",  "reboot",                      "reset the console",             NULL },
