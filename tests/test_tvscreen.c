@@ -289,7 +289,34 @@ static void test_pure(void)
 		CHECK(tv_line_level(0, NOC, "write failed") == TV_LV_ERR && tv_line_level(0, NOC, "wrong password") == TV_LV_WARN && tv_line_level(0, NOC, "card remounted") == TV_LV_INFO &&
 		      tv_line_level(0, NOC, "Update: could not check") == TV_LV_INFO, "a line without a client keeps the word rule");
 	}
-	/* who owns the buttons of a frame (review finding 4): the overlay owns every button, the settings page owns Y and its own, else the pages */
+	/* the Install row appears or goes while the settings page is open (finding 11): the cursor keeps its item, the ask is reset */
+	{
+		for (int item = 0; item <= 13; item++) {                       /* items 0..11, 12 = Save and restart; rows you can stop on: Install row (if any), items, Save */
+			int pos = item, ask = 1;
+			tv_menu_offer_sync(&pos, &ask, 0, 1);
+			CHECK(pos == item + 1 && ask == 0, "offer appears: item %d -> pos %d, ask %d", item, pos, ask);
+			ask = 1;
+			tv_menu_offer_sync(&pos, &ask, 1, 0);
+			CHECK(pos == item && ask == 0, "offer goes: item %d -> pos %d", item, pos);
+			ask = 1; pos = item;
+			tv_menu_offer_sync(&pos, &ask, 0, 0);
+			CHECK(pos == item && ask == 1, "no change: nothing is touched");
+			tv_menu_offer_sync(&pos, &ask, 1, 1);
+			CHECK(pos == item && ask == 1, "still offered: nothing is touched");
+		}
+		int pos = 0, ask = 1;
+		tv_menu_offer_sync(&pos, &ask, 1, 0);                          /* the cursor was on the Install row that went away */
+		CHECK(pos == 0 && ask == 0, "the Install row went away under the cursor: the first item");
+		/* two quick A presses while the row appears: the cursor stays on its item, and a press on the Install row itself asks first and installs only on the next */
+		int hid = 0;
+		pos = 5; ask = 0;
+		tv_menu_offer_sync(&pos, &ask, 0, 1);
+		CHECK(pos == 6 && tv_update_key(&ask, &hid, 1, pos == 0 ? TV_UPD_ROW : TV_UPD_MENU, TV_KEY_A) == TV_UPD_PASS, "A on the moved item is its own A, not an install");
+		pos = 0; ask = 1;                                              /* an ask left over from before */
+		tv_menu_offer_sync(&pos, &ask, 0, 1);
+		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_A) == TV_UPD_CONSUMED && ask == 1, "the first A on a new Install row only asks");
+	}
+	/* who owns (review finding 4): the overlay owns every button, the settings page owns Y and its own, else the pages */
 	CHECK(tv_key_owner(0, 0, 0) == TV_OWN_PAGE && tv_key_owner(0, 0, 1) == TV_OWN_MENU && tv_key_owner(0, 1, 0) == TV_OWN_MENU && tv_key_owner(0, 1, 1) == TV_OWN_MENU &&
 	      tv_key_owner(1, 0, 0) == TV_OWN_LEAVE && tv_key_owner(1, 0, 1) == TV_OWN_LEAVE && tv_key_owner(1, 1, 0) == TV_OWN_LEAVE && tv_key_owner(1, 1, 1) == TV_OWN_LEAVE, "tv_key_owner");
 	/* the START key state machine (5.9; leave_key of main.c) */

@@ -2186,6 +2186,7 @@ static const menu_item menu_items[] = {
 static int menu_open, menu_pos, menu_top, menu_val[MENU_N];
 static const char *menu_msg = "";
 static u32 tv_update_ask_since;                 /* when the first A on the Install row was pressed */
+static int menu_had_offer;                      /* whether the Install row was there when menu_key last looked */
 static u32 menu_notice_until;                   /* until when the "Transfers running" line (menu_msg) is shown */
 /* an install or a restart while a transfer runs would cut it: the same rule as the other exits, here as a line on the settings page for 5 seconds and nothing done */
 static const char menu_busy_msg[] = TV_NOTICE_BUSY;
@@ -2214,6 +2215,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		for (int i = 0; i < MENU_N; i++) menu_val[i] = *menu_items[i].val;
 		menu_open = 1;
 		menu_pos = 0;                         /* the Install row when there is one, else the first item */
+		menu_had_offer = update_offer[0] != 0;
 		menu_top = 0;
 		menu_msg = "";
 		tv_update_ask = 0;
@@ -2226,6 +2228,14 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		}
 		if (down & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_START)) test_open = 0;
 		return;
+	}
+	{                                                                           /* the offer came or went while the page is open: the cursor stays on its item, the ask is reset */
+		int has = update_offer[0] != 0, was_row = menu_had_offer ? 1 : 0;
+		if (has != menu_had_offer) {
+			tv_menu_offer_sync(&menu_pos, &tv_update_ask, menu_had_offer, has);
+			menu_top = tv_menu_top(sel0 + menu_pos, menu_top, shown, total + (has ? 1 : 0) - was_row);
+			menu_had_offer = has;
+		}
 	}
 	if (!down) return;
 	int off = update_offer[0] ? 1 : 0, nrow = off + MENU_N + 1;

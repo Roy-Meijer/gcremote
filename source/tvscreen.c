@@ -173,6 +173,15 @@ int tv_key_owner(int leave_open, int menu_open, int y_down)
 	return TV_OWN_PAGE;
 }
 
+void tv_menu_offer_sync(int *pos, int *ask, int had, int has)
+{
+	had = had != 0; has = has != 0;
+	if (had == has) return;
+	*ask = 0;
+	*pos += has - had;
+	if (*pos < 0) *pos = 0;                                  /* the cursor was on the Install row that went away: the first item */
+}
+
 int tv_menu_top(int sel_row, int top, int rows_shown, int total)
 {
 	int max = total > rows_shown ? total - rows_shown : 0;
