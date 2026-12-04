@@ -2282,7 +2282,8 @@ static u32 leave_since, leave_cancel_until;     /* when the hold started (0 = no
 static int tv_page;                             /* TV_PAGE_MAIN, TV_PAGE_STATUS or TV_PAGE_LOG; the settings page is drawn over any of them */
 static int status_top;                          /* rows of the status page scrolled off the top */
 static unsigned err_seen, warn_seen;            /* the error and warning counts when the status page was last looked at (the blinking box, 5.8) */
-static long long dev_free[NDEV];                /* free bytes of each FAT device, refreshed one device per second while the status page is open; -1 unknown */
+static atomic_int dev_free_mb1[NDEV];           /* free megabytes + 1 of each FAT device, 0 = unknown: written by the background thread (status_refresh), read by the drawing */
+static atomic_uint status_seen_ms;              /* when the status page was last visible (0 never): the background thread only reads free space while it is open */
 
 static void draw_screen(void);
 
@@ -2337,21 +2338,30 @@ static void leave_key(u32 down, u32 held)
 	else if (down & ~(u32)(PAD_BUTTON_START | PAD_BUTTON_A)) { leave_open = 0; leave_wait = 0; leave_since = 0; draw_screen(); }
 }
 
-/* one device per call: statvfs scans the FAT, so it never runs inside draw_screen; it only tries the lock, the transfers keep their speed */
+/* Free space of the FAT cards for the status page. statvfs can scan the whole FAT (FAT32 without FSINFO, an exFAT bitmap, a slow card) and holds the card lock while it does,
+ * so it never runs on the main thread (the TV and the pad would freeze): it runs in the background thread, one device per call, only while the status page is open, never while a
+ * transfer or a save write runs, and each card is read again only every 15 seconds. The last value stays in dev_free_mb1; until a first one is there the page shows no size. */
 static void status_refresh(void)
 {
 	static int next;
+	static u32 done_at[NDEV], last;
+	u32 now = now_ms(), seen = atomic_load(&status_seen_ms);
+	if (!seen || now - seen > 3000 || now - last < 1000) return;
 	for (int n = 0; n < NDEV; n++) {
 		int i = (next + n) % NDEV;
-		if (devices[i].kind != DEV_FAT || !devices[i].mounted || !strcmp(devices[i].folder, DEVN_GCLOADER)) { dev_free[i] = -1; continue; }
+		if (devices[i].kind != DEV_FAT || !devices[i].mounted || !strcmp(devices[i].folder, DEVN_GCLOADER)) { atomic_store(&dev_free_mb1[i], 0); done_at[i] = 0; continue; }
+		if (done_at[i] && now - done_at[i] < 15000) continue;
+		if (xfers_active() > 0 || saves_writing > 0) return;                   /* the card has better things to do */
 		next = (i + 1) % NDEV;
+		last = now;
 		if (LWP_MutexTryLock(st_lock) != 0) return;
 		struct statvfs sv;
 		char root[16];
 		snprintf(root, sizeof(root), "%s:/", devices[i].name);
 		int r = statvfs(root, &sv);
 		ST_UNLOCK();
-		dev_free[i] = r ? -1 : (long long)sv.f_bfree * (long long)sv.f_frsize;
+		done_at[i] = now_ms() ? now_ms() : 1;
+		if (!r) atomic_store(&dev_free_mb1[i], (int)(((long long)sv.f_bfree * (long long)sv.f_frsize) >> 20) + 1);
 		return;
 	}
 }
@@ -2407,7 +2417,8 @@ static void draw_screen(void)
 		if (!dev_shown(i) && !un) continue;
 		tv_folder *f = &st->folders[st->nfolders++];
 		f->name = devices[i].folder; f->unformatted = un;
-		f->free_bytes = (devices[i].kind == DEV_FAT && !un && dev_free[i] > 0) ? dev_free[i] : -1;
+		int fmb = atomic_load(&dev_free_mb1[i]);
+		f->free_bytes = (devices[i].kind == DEV_FAT && !un && fmb > 0) ? ((long long)(fmb - 1) << 20) : -1;
 		if (devices[i].kind == DEV_GBA && gba_now.cart && gba_now.name[0]) f->note = gba_now.name;
 	}
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
@@ -2644,6 +2655,9 @@ static void *background_thread(void *arg)
 			pcb_run();
 			next_pcb = now_ms() + 600000;                /* waiting copies are tried every 10 minutes */
 		}
+#ifndef GCREMOTE_HOST
+		status_refresh();                                /* free space for the status page, off the main thread */
+#endif
 		if (nb >= 0) nbns_poll(nb);
 		else usleep(200000);
 	}
@@ -2773,7 +2787,7 @@ int main(int argc, char **argv)
 			}
 		}
 		if (!menu_open && !leave_open && tv_page == TV_PAGE_STATUS) {                        /* the status page scrolls when it does not fit: D-pad one row, left and right one page, C-stick one row */
-			static u32 status_tick, stick_was;
+			static u32 stick_was;
 			int page = tv_cur.status_rows > 1 ? tv_cur.status_rows - 1 : 1, sy = PAD_SubStickY(0), move = 0;
 			if (down & PAD_BUTTON_UP) move -= 1;
 			if (down & PAD_BUTTON_DOWN) move += 1;
@@ -2788,7 +2802,7 @@ int main(int argc, char **argv)
 				if (status_top < 0) status_top = 0;
 				draw_screen();
 			}
-			if (now_ms() - status_tick >= 1000) { status_tick = now_ms(); status_refresh(); }
+			atomic_store(&status_seen_ms, now_ms() ? now_ms() : 1);                              /* the background thread reads free space while this is fresh */
 		}
 		if (!menu_open && !leave_open && tv_page == TV_PAGE_LOG) {                           /* scroll back through the log: only on the log page */
 			u32 held = PAD_ButtonsHeld(0);
