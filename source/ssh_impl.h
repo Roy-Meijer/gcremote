@@ -121,7 +121,7 @@ static int ssh_userauth(byte type, WS_UserAuthData *d, void *ctx)
 	for (word32 i = 0; i < want; i++) diff |= (i < n ? pw[i] : 0) ^ (u8)ssh_password[i];   /* same time for every guess */
 	if (diff) {
 		session *s = ctx;
-		say("[%d] SSH wrong password from %s\n", s ? s->id : 0, s ? s->peer : "?");
+		say("%s: wrong password from %s\n", svc(s), s ? s->peer : "?");
 		return WOLFSSH_USERAUTH_INVALID_PASSWORD;
 	}
 	return WOLFSSH_USERAUTH_SUCCESS;
@@ -198,7 +198,7 @@ static void ssh_session(session *s)
 	term *t = calloc(1, sizeof(term));
 	if (!t) return;
 	WOLFSSH *ssh = wolfSSH_new(ssh_ctx);
-	if (!ssh) { free(t); say("[%d] SSH: out of memory\n", s->id); return; }
+	if (!ssh) { free(t); say("%s: out of memory\n", svc(s)); return; }
 	t->s = s;
 	t->sock = s->ctrl;
 	t->cols = 80;
@@ -219,7 +219,7 @@ static void ssh_session(session *s)
 	while ((r = wolfSSH_accept(ssh)) != WS_SUCCESS) {
 		int err = wolfSSH_get_error(ssh);
 		if ((err == WS_WANT_READ || err == WS_WANT_WRITE) && diff_msec(t0, gettime()) < 60000 && !quitting) continue;
-		say("[%d] SSH handshake ended: %s\n", s->id, wolfSSH_get_error_name(ssh));
+		say("%s: handshake ended: %s\n", svc(s), wolfSSH_get_error_name(ssh));
 		wolfSSH_free(ssh);
 		free(t);
 		return;
@@ -234,18 +234,21 @@ static void ssh_session(session *s)
 		const char *c = wolfSSH_GetSessionCommand(ssh);
 		snprintf(cmd, sizeof(cmd), "%s", c ? c : "");
 		t->crlf = 0;                              /* plain "\n": output may go to a file or a pipe */
-		say("[%d] SSH %s runs: %s\n", s->id, s->peer, cmd);
+		s->svc = !strncmp(cmd, "scp ", 4) ? "SCP" : "Shell";
+		say("%s: %s runs: %s\n", svc(s), s->peer, cmd);
 		s->in_cmd = 1;
 		if (!strncmp(cmd, "scp ", 4)) scp_serve(t, cmd + 4);       /* the classic SCP protocol */
 		else shell_run(t, cmd);
 		s->in_cmd = 0;
 		ssh_finish(t, 0);
 	} else if (type == WOLFSSH_SESSION_SHELL || type == WOLFSSH_SESSION_TERMINAL) {
-		say("[%d] SSH shell for %s (handshake %u ms)\n", s->id, s->peer, hs_ms);
+		s->svc = "Shell";
+		say("%s: %s opened a shell (handshake %u ms)\n", svc(s), s->peer, hs_ms);
 		shell_loop(t);
 		ssh_finish(t, 0);
 	} else if (type == WOLFSSH_SESSION_SUBSYSTEM && wolfSSH_GetSessionCommand(ssh) && !strcmp(wolfSSH_GetSessionCommand(ssh), "sftp")) {
-		say("[%d] SFTP for %s\n", s->id, s->peer);
+		s->svc = "SFTP";
+		say("%s: %s opened SFTP\n", svc(s), s->peer);
 		sftp_serve(t);
 		ssh_finish(t, 0);
 	} else {
@@ -263,10 +266,11 @@ static void *ssh_thread(void *arg)
 	session *s = arg;
 	for (;;) {
 		LWP_SemWait(s->wake);
-		say("[%d] SSH from %s\n", s->id, s->peer);
+		s->svc = "SSH";
+		say("%s: %s connected\n", svc(s), s->peer);
 		ssh_session(s);
 		close_gently(s->ctrl);
-		say("[%d] SSH closed\n", s->id);
+		say("%s: closed\n", svc(s));
 		LWP_MutexLock(sess_lock);
 		s->active = 0;
 		LWP_MutexUnlock(sess_lock);
@@ -331,6 +335,7 @@ static int ssh_start_now(void)
 	for (int i = 0; i < MAX_SSH; i++) {
 		session *s = &sshs[i];
 		s->id = MAX_SESSIONS + 1 + i;
+		s->svc = "SSH";
 		s->pasv = -1;
 		s->buf = memalign(32, IO_SIZE);
 		s->fi = memalign(32, sizeof(flippyfileinfo));

@@ -180,7 +180,7 @@ static void smb_release(smb_open *h)
 	if (h->delete_on_close) {
 		smb_dc_forget();
 		int d = v_delete(h->path);
-		say("SMB delete %s -> %d\n", h->path, d);
+		say("SMB: delete %s -> %d\n", h->path, d);
 	}
 	free(h->fi);
 	free(h->dl.e);
@@ -240,7 +240,7 @@ static int smb_authorize(struct smb2_server *srv, struct smb2_context *smb2, con
 {
 	srv->allow_anonymous = !ssh_password[0] && cfg.smb_guest;    /* guests only while no password is set */
 	smb2_set_password(smb2, smb_password());
-	say("SMB login %s%s%s\n", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
+	say("SMB: login %s%s%s\n", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
 	return 0;
 }
 
@@ -471,7 +471,7 @@ static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct
 		} else r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
 		action = SMB_CREATED;
-		say("SMB create %s\n", path);
+		say("SMB: create %s\n", path);
 	} else if (!isdir && (disp == SMB2_FILE_SUPERSEDE || disp == SMB2_FILE_OVERWRITE || disp == SMB2_FILE_OVERWRITE_IF)) {
 		int r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
@@ -866,7 +866,7 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		}
 		smb_dc_forget();
 		int r = do_rename(&smb_sess, h->path, to);
-		say("SMB rename %s -> %s: %d\n", h->path, to, r);
+		say("SMB: rename %s -> %s: %d\n", h->path, to, r);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
 		snprintf(h->path, sizeof(h->path), "%s", to);
 		return 0;
@@ -950,7 +950,7 @@ static void *smb_thread(void *arg)
 {
 	smb_running = 1;
 	int r = smb2_serve_port(&smb_srv, 2, smb_new_client, NULL);
-	if (r) say("SMB server stopped: %s\n", smb_srv.error[0] ? smb_srv.error : strerror(-r));
+	if (r) say("SMB: server stopped: %s\n", smb_srv.error[0] ? smb_srv.error : strerror(-r));
 	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used) smb_release(&smb_files[i]);
 	smb_running = 0;
 	return NULL;
@@ -959,6 +959,7 @@ static void *smb_thread(void *arg)
 static void smb_start(void)
 {
 	smb_sess.id = MAX_SESSIONS + MAX_SSH + 1;
+	smb_sess.svc = "SMB";
 	smb_sess.buf = memalign(32, IO_SIZE);
 	smb_sess.fi = memalign(32, sizeof(flippyfileinfo));
 	smb_sess.fi2 = memalign(32, sizeof(flippyfileinfo));
