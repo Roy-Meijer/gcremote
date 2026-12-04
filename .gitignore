@@ -15,3 +15,4 @@ tests/libgcssh_host_tsan.a
 tests/config_example_host.c
 tests/test_tvscreen
 tests/test_gbtimeout
+tests/test_ghjson

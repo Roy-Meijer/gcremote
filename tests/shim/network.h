@@ -67,10 +67,19 @@ static inline s32 net_close(s32 s) { __atomic_sub_fetch(&shim_open, 1, __ATOMIC_
 static inline s32 net_shutdown(s32 s, u32 how) { (void)s; (void)how; fprintf(stderr, "ERROR: net_shutdown used (it closes the socket on the console)\n"); abort(); }
 static inline s32 net_select(s32 n, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv) { return select(n, r, w, e, tv); }
 static inline char *inet_ntoa_r(struct in_addr a, char *buf, int len) { return (char *)inet_ntop(AF_INET, &a, buf, len); }
+static int shim_bba_looks;                    /* GCREMOTE_TEST_NET_FAIL=N: the adapter is found from the N+1st look on */
+static inline int shim_bba_present(void)
+{
+	return !getenv("GCREMOTE_TEST_NET_FAIL") || ++shim_bba_looks > atoi(getenv("GCREMOTE_TEST_NET_FAIL"));
+}
+/* libogc2's if_configex sets its "started" flag before it can fail: a second call returns 0 without having set
+ * anything up (and without touching the addresses), so a program that calls it again after -1 runs with 0.0.0.0 */
 static inline s32 if_config(char *ip, char *nm, char *gw, bool dhcp)
 {
-	static int tries;                       /* GCREMOTE_TEST_NET_FAIL=N: the first N tries fail, like a missing adapter */
-	if (getenv("GCREMOTE_TEST_NET_FAIL") && tries++ < atoi(getenv("GCREMOTE_TEST_NET_FAIL"))) return -1;
+	static int started;
+	if (started) return 0;
+	started = 1;
+	if (getenv("GCREMOTE_TEST_NET_FAIL") && shim_bba_looks <= atoi(getenv("GCREMOTE_TEST_NET_FAIL"))) return -1;   /* no adapter at this moment */
 	(void)dhcp;
 	strcpy(ip, "127.0.0.1"); strcpy(nm, "255.0.0.0"); strcpy(gw, "127.0.0.1");
 	return 0;

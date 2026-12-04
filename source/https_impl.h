@@ -14,8 +14,8 @@
 #define INADDR_NONE     0xffffffffu
 #endif
 #define WEB_MAX_JSON    (512 * 1024)
-#define UPDATE_ASSET    "gcremote.dol"
 #define UPDATE_REPO     "Roy-Meijer/gcremote"
+#include "ghjson.h"
 
 static mutex_t web_lock;
 static WOLFSSL_CTX *web_ctx;
@@ -415,21 +415,6 @@ static int tz_lookup(void)
 	return 0;
 }
 
-static int version_cmp(const char *a, const char *b)
-{
-	while (*a && !isdigit((unsigned char)*a)) a++;
-	while (*b && !isdigit((unsigned char)*b)) b++;
-	for (int i = 0; i < 4; i++) {
-		long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10);
-		if (x != y) return x < y ? -1 : 1;
-		if (*a == '.') a++;
-		if (*b == '.') b++;
-	}
-	return 0;
-}
-
-typedef struct { char tag[48], url[512], digest[80]; } release_info;
-
 static const char *update_check(release_info *ri)
 {
 	static char why[160];
@@ -447,15 +432,7 @@ static const char *update_check(release_info *ri)
 	m.buf[m.len] = 0;
 	const char *j = (const char *)m.buf, *end = j + m.len;
 	memset(ri, 0, sizeof(*ri));
-	json_str(j, end, "tag_name", ri->tag, sizeof(ri->tag));
-	const char *a = strstr(j, "\"" UPDATE_ASSET "\"");
-	if (a) {
-		const char *o = a, *e = a;
-		while (o > j && *o != '{') o--;
-		while (e < end && *e != '}') e++;
-		json_str(o, e, "browser_download_url", ri->url, sizeof(ri->url));
-		json_str(o, e, "digest", ri->digest, sizeof(ri->digest));
-	}
+	gh_release_parse(j, end, ri);
 	free(m.buf);
 	if (!ri->tag[0]) return "no release found";
 	return NULL;
@@ -475,21 +452,24 @@ static void update_note(term *t, const char *fmt, ...)
 
 /* Downloads the release, checks it, saves it next to the running file, notes it and starts it. NULL when the
  * new build is on its way, else why not. Used by the update command, the answer to an offer and auto mode. */
-static const char *update_install(const release_info *ri, flippyfileinfo *fi, term *t)
+static const char *update_install(const release_info *ri, flippyfileinfo *fi, term *t, int auto_mode)
 {
 	static char why[160];
 	static atomic_int busy;
 	if (!ri->url[0]) return "the release has no " UPDATE_ASSET;
+	int has_sum = !strncmp(ri->digest, "sha256:", 7) && strlen(ri->digest + 7) == 64;
+	if (auto_mode && !has_sum) return "GitHub gave no sha256 checksum for it, so it is not installed by itself";
 	char target[PATH_MAX_LEN], next[PATH_MAX_LEN];
 	if (own_path(target)) return "gcremote does not know which file it was started from";
 	if (atomic_exchange(&busy, 1)) return "an update is already being installed";
 	snprintf(next, sizeof(next), "%.*s-next.dol", (int)(strlen(target) > 4 ? strlen(target) - 4 : strlen(target)), target);
+	if (!has_sum) update_note(t, "Warning: GitHub gave no sha256 checksum for this file, so the download cannot be checked.\n");
 	update_note(t, "Downloading %s ...\n", ri->url);
 	const char *err = NULL;
 	mem_sink m = { memalign(32, MAX_DOL_SIZE), 0, MAX_DOL_SIZE };
 	if (!m.buf) err = "out of memory";
 	else if ((err = http_get(ri->url, NULL, mem_sink_fn, &m))) { snprintf(why, sizeof(why), "%s", err); err = why; }
-	if (!err && !strncmp(ri->digest, "sha256:", 7)) {
+	if (!err && has_sum) {
 		u8 h[32];
 		char hex[65];
 		wc_Sha256Hash(m.buf, m.len, h);
@@ -510,6 +490,7 @@ static const char *update_install(const release_info *ri, flippyfileinfo *fi, te
 	int n = snprintf(marker, sizeof(marker), "%s\n%s\n", next, target);
 	if (!err && conf_write("update", (const u8 *)marker, n)) err = "could not save the update note";
 	if (!err) {
+		conf_write("update-tried", (const u8 *)ri->tag, (int)strlen(ri->tag));   /* automatic mode never installs this tag again */
 		say("Update %s saved as %s\n", ri->tag, next);
 		update_note(t, "Starting %s. It replaces %s once it has run for a minute.\n", ri->tag, target);
 		u32 len;
@@ -534,7 +515,7 @@ static void cmd_update(cmdctx *c)
 		return;
 	}
 	if (!newer && !force) { term_puts(t, "Nothing to install (update install -f installs it anyway).\n"); return; }
-	if ((err = update_install(&ri, c->s->fi, t))) term_err(t, "update: %s\n", err);
+	if ((err = update_install(&ri, c->s->fi, t, 0))) term_err(t, "update: %s\n", err);
 }
 
 /* ---------- looking for updates by itself: [update] mode = off | prompt | auto ---------- */
@@ -558,7 +539,7 @@ static void update_ask(term *t)
 	if (saves_writing) { term_printf(t, "gcremote %s is available, but a save is being written: ask again when that is done\n", update_offer); return; }
 	term_printf(t, "gcremote %s is available (this is %s). Install it now? [y/N]\n", update_offer, VERSION);
 	if (shell_readline(t, "", line) < 0 || (line[0] != 'y' && line[0] != 'Y')) return;
-	const char *err = update_install(&update_ri, t->s->fi, t);
+	const char *err = update_install(&update_ri, t->s->fi, t, 0);
 	if (err) term_err(t, "update: %s\n", err);
 	else update_offer[0] = 0;
 }
@@ -583,7 +564,7 @@ static void update_poll(void)
 	if (update_go && update_offer[0]) {                           /* A on the TV */
 		if (saves_writing) return;                                /* waits for the write; the answer stays */
 		update_go = 0;
-		const char *err = update_install(&update_ri, &fi, NULL);
+		const char *err = update_install(&update_ri, &fi, NULL, 0);
 		if (err) say("Update: %s\n", err);
 		else update_offer[0] = 0;
 		return;
@@ -606,8 +587,22 @@ static void update_poll(void)
 			next = now_ms() + 300000;
 			return;
 		}
+		char tried[48] = "";
+		int tn = conf_read("update-tried", (u8 *)tried, sizeof(tried) - 1);
+		if (tn > 0) tried[tn] = 0;
+		else tried[0] = 0;
+		if (!strcmp(tried, ri.tag)) {                             /* a build that crashes must not be installed again and again */
+			static char told[48];
+			if (strcmp(told, ri.tag)) say("Update: %s was installed before, not again by itself (the update command does it by hand)\n", ri.tag);
+			snprintf(told, sizeof(told), "%s", ri.tag);
+			return;
+		}
+		if (strncmp(ri.digest, "sha256:", 7) || strlen(ri.digest + 7) != 64) {
+			say("Update: %s has no sha256 checksum on GitHub, not installed by itself (the update command does it by hand)\n", ri.tag);
+			return;
+		}
 		say("Update: %s is available (this is %s), installing it\n", ri.tag, VERSION);
-		if ((err = update_install(&ri, &fi, NULL))) say("Update: %s\n", err);
+		if ((err = update_install(&ri, &fi, NULL, 1))) say("Update: %s\n", err);
 		return;
 	}
 	update_ri = ri;
