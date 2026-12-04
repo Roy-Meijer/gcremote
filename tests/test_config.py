@@ -49,6 +49,8 @@ check("config.ini made, old name and timezone kept", "name = cube7" in ini and "
 check("old password moved into config.ini", "password = secret77" in ini, ini)
 gc = os.path.join(s.run, "flippyroot", ".gcremote")
 check("old files removed", not os.path.exists(os.path.join(gc, "config.txt")) and not os.path.exists(os.path.join(gc, "ssh_password")))
+example = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "package", "config-example.ini"), "rb").read()
+check("the config-example.ini written at start is the file in package/", open(os.path.join(gc, "config-example.ini"), "rb").read() == example)
 check("config.ini explains itself", "[memcard]" in ini and "autobackup_saves = on" in ini and "; before a save is replaced" in ini, ini)
 try: ftp("a", "wrong"); check("FTP refuses a wrong password", False)
 except ftplib.error_perm as e: check("FTP refuses a wrong password", "530" in str(e), str(e))

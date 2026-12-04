@@ -15,6 +15,8 @@ make
 `tools/deploy.py` installs a new build on a running console over FTP and only replaces the
 working copy once the new build answers.
 
+The default config.ini is one file, `package/config-example.ini`: the Makefile builds it into the program (and into the release zip), `tests/run.sh` does the same for the host build.
+
 A release is tagged `v<VERSION>` (the `VERSION` in `source/main.c`) and carries the two files `make dist` makes:
 `gcremote-<VERSION>.zip` and `gcremote.dol` (the one `update` downloads).
 
