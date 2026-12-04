@@ -24,7 +24,7 @@ export OUTPUT  := $(CURDIR)/$(TARGET)
 export VPATH   := $(CURDIR)/$(SOURCES)
 export DEPSDIR := $(CURDIR)/$(BUILD)
 export LD      := $(CC)
-export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o gba_mb_sio.o gbdump.o config_example.o gcif_std.o
+export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o gba_mb_sio.o gbdump.o config_example.o
 export INCLUDE := -I$(CURDIR)/$(SOURCES) -I$(CURDIR)/$(WOLFSSL) -I$(CURDIR)/$(WOLFSSH) -I$(CURDIR)/$(BUILD) -I$(LIBOGC_INC) $(foreach dir,$(PORTLIBS),-I$(dir)/include)
 export LIBPATHS := -L$(LIBOGC_LIB) $(foreach dir,$(PORTLIBS),-L$(dir)/lib)
 
