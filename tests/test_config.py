@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """config.ini tests: each case starts its own server. usage: test_config.py <host binary> <parent dir> <a real .dol>"""
+import devnames as D
 import ftplib, io, os, shutil, socket, subprocess, sys, tempfile, time
 BIN, PARENT, DOL = sys.argv[1:4]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
@@ -64,7 +65,7 @@ check("SSH takes the password", rc == 0 and out.strip() == "/", (rc, out))
 def scp_pw(pw):
     base = ["-O", "-P", str(PORT + 1), "-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "PubkeyAuthentication=no",
             "-o", "PreferredAuthentications=password", "-o", "LogLevel=ERROR"]
-    return subprocess.run(["sshpass", "-p", pw, "scp"] + base + ["/etc/hostname", "gc@127.0.0.1:/flippy/scp_pw.txt"], capture_output=True, timeout=60).returncode
+    return subprocess.run(["sshpass", "-p", pw, "scp"] + base + ["/etc/hostname", ("gc@127.0.0.1:/" + D.FLIPPY + "/scp_pw.txt")], capture_output=True, timeout=60).returncode
 check("scp refuses a wrong password", scp_pw("wrong") != 0 and not os.path.exists(os.path.join(s.run, "flippyroot", "scp_pw.txt")))
 check("scp takes the password", scp_pw("secret77") == 0 and os.path.exists(os.path.join(s.run, "flippyroot", "scp_pw.txt")))
 rc, out = smb("ls", "gc%secret77")
@@ -77,7 +78,7 @@ check("server ok", s.stop() in (0, -15, "killed"))
 
 # 2. services switched off stay off; config + restart switch them back
 ini = "[ftp]\nenabled = off\n[smb]\nenabled = off\n[netbios]\nenabled = off ; comment\n"
-s = Server(ini=ini, argv0="flippy:/Apps/good.dol")
+s = Server(ini=ini, argv0=(D.FLIPPY + ":/Apps/good.dol"))
 check("FTP off: port closed", not port_open(PORT))
 check("SMB off: port closed", not port_open(PORT + 3))
 check("SSH still on", port_open(PORT + 1))
@@ -102,18 +103,18 @@ s = Server(ini="[memcard]\nreplace = off\n[backup]\nautobackup_saves = off\n")
 open(os.path.join(s.run, "mcb.present"), "w").close(); time.sleep(3.5)
 f = ftp()
 f.nlst("/")
-f.storbinary("STOR /memcard-b/a.gci", io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 1)))
+f.storbinary(("STOR /" + D.MEMCARD_B + "/a.gci"), io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 1)))
 try:
-    f.storbinary("STOR /memcard-b/b.gci", io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 2))); check("replace = off refuses", False)
+    f.storbinary(("STOR /" + D.MEMCARD_B + "/b.gci"), io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 2))); check("replace = off refuses", False)
 except ftplib.error_perm as e: check("replace = off refuses, with the reason", "replacing is off" in str(e), str(e))
-f.delete("/memcard-b/01-GCFG-cfgsave.gci")
+f.delete(("/" + D.MEMCARD_B + "/01-GCFG-cfgsave.gci"))
 check("autobackup_saves = off: no backup made", not os.path.exists(os.path.join(s.run, "flippyroot", ".gcremote", "backups")))
 f.quit(); s.stop()
 
 # 4. SD read size from config.ini
 s = Server(ini="[cards]\nsd_sectors = 32\n")
 check("SD cards remounted with the read size from config.ini", "SD cards read 32 sectors at a time" in s.text() and "fatUnmount sda" in s.text(), s.text()[-400:])
-f = ftp(); check("SD card still there after the remount", "sd-slot-a" in f.nlst("/"), f.nlst("/")); f.quit()
+f = ftp(); check("SD card still there after the remount", D.SDCARD_A in f.nlst("/"), f.nlst("/")); f.quit()
 s.stop()
 
 # 5. dhcp = off without an address falls back to DHCP
@@ -167,7 +168,7 @@ s.stop()
 # an old config.ini that still has [telnet] loads without trouble; the key is ignored and not added again
 s = Server(ini="[telnet]\nenabled = off\n[ftp]\nenabled = on\n")
 f = ftp(); f.nlst("/")
-check("an old [telnet] section is ignored", "flippy" in f.nlst("/") and "Services: FTP on, SSH on, SMB on" in s.text(), s.text()[-300:])
+check("an old [telnet] section is ignored", D.FLIPPY in f.nlst("/") and "Services: FTP on, SSH on, SMB on" in s.text(), s.text()[-300:])
 ini = s.ini()
 check("and kept as it is, not added to anything", ini.count("[telnet]") == 1 and "telnet = " not in ini, ini)
 f.quit(); s.stop()
@@ -177,7 +178,7 @@ s = Server(env={"GCREMOTE_TEST_NET_FAIL": "3"}, settle=1.2)
 check("no network yet: not up, but still running", not port_open(PORT) and s.p.poll() is None)
 time.sleep(4)
 f = ftp(); f.nlst("/")
-check("the network came up after the retries: FTP answers", "flippy" in f.nlst("/"))
+check("the network came up after the retries: FTP answers", D.FLIPPY in f.nlst("/"))
 t = s.text()
 check("the log says it waited and then came up", "No network adapter found, try 1" in t and "Network up" in t, t[-400:])
 check("the network is really set up: the address is not empty (if_config is called once, a second call would return 0 without setting anything up)",

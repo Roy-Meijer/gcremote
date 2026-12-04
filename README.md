@@ -14,19 +14,26 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 
   | Folder | Device |
   |--------|--------|
-  | `/flippy` | FlippyDrive SD card |
-  | `/sd-slot-a`, `/sd-slot-b` | SD Gecko (or compatible) in memory card slot A / B |
-  | `/sd2sp2` | SD2SP2 (serial port 2) |
-  | `/memcard-a`, `/memcard-b` | memory cards |
-  | `/gcloader` | GC Loader SD card |
-  | `/mmce-a`, `/mmce-b`, `/mmce-sp2` | the SD card inside an MMCE memory card emulator (such as the MemCard PRO GC); its current virtual card also shows as `/memcard-a` or `/memcard-b` |
   | `/disc` | the disc in the original drive, as `<title> [<ID>].iso` (read only) |
-  | `/gb-player` | the GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (no cable, no Player disc), see below |
+  | `/gcloader` | GC Loader SD card |
+  | `/flippy` | FlippyDrive SD card |
+  | `/memcard-a` | memory card in slot A |
+  | `/sdcard-a` | SD Gecko (or compatible) in memory card slot A |
+  | `/mmce-a` | the SD card inside an MMCE memory card emulator (such as the MemCard PRO GC) in slot A; its current virtual card also shows as `/memcard-a` |
+  | `/sdcard-b` | SD Gecko (or compatible) in memory card slot B |
+  | `/memcard-b` | memory card in slot B |
+  | `/mmce-b` | like `/mmce-a`, in slot B (its virtual card shows as `/memcard-b`) |
+  | `/sdcard-sp2` | SD2SP2 (serial port 2) |
+  | `/mmce-sp2` | an MMCE in serial port 2 |
+  | `/gbplayer` | the GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (no cable, no Player disc), see below |
   | `/gba-link-2` to `/gba-link-4` | a GBA on the link cable in controller port 2 to 4 |
+
+  This is also the order they are listed in (TV screen, `ls /`, FTP, SMB, `cards`). Only these names work in paths:
+  there are no short names or older spellings.
 
 - **scp and sftp** work too (`scp file gamecube@gamecube:/flippy/`, `scp -r`): both the SFTP-based scp of OpenSSH 9 and the classic protocol (`scp -O`, older clients). Wildcards in a remote path are not expanded
 - Copy and move between cards, rename, delete, resume interrupted transfers
-- **Rip discs:** download `/disc/<title> [<ID>].iso`, or copy it to an SD card on the console (`cp /disc/*.iso /sd-slot-b/`).
+- **Rip discs:** download `/disc/<title> [<ID>].iso`, or copy it to an SD card on the console (`cp /disc/*.iso /sdcard-b/`).
   Also with a FlippyDrive: the real drive is woken and read the way the FlippyDrive's own menu does it (`[disc] enabled`).
   The FlippyDrive and the disc share one bus: after one is used, the other is hidden for 20 seconds.
   With a FlippyDrive the drive is reached through its bypass mode, so it cannot be read while a file on the FlippyDrive card is open.
@@ -34,7 +41,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   Download to back up, upload to restore. `.gcs` (GameShark) and `.sav` (MaxDrive / Action Replay)
   are converted on upload. Uploading a save that is already on the card replaces it.
   `card.raw` is the whole card as one Dolphin image; uploading a `.raw` imports every save in it.
-- **Cartridges:** a GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (`/gb-player`), or a GBA on
+- **Cartridges:** a GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (`/gbplayer`), or a GBA on
   the link cable (`/gba-link-2` to `-4`). The folder shows the cartridge as `<title>.gb` or `<title> [<ID>].gba`
   and its save as `.sav`; a GBA also shows `gba_bios.bin`.
   - **The save** is read when the cartridge goes in and kept in memory, so copying it is instant.
@@ -77,7 +84,7 @@ No extra software needed: point the emulator at the share.
 - **Dolphin:** Options > Configuration > Paths > Add `\\gamecube\gamecube\flippy\Games` (or any card folder),
   then start games from the list. Dolphin reads only what the game needs; random reads take
   about 30 ms over the network, faster than a real disc drive seeks.
-- **mGBA:** File > Load ROM from `\\gamecube\gamecube\sd-slot-b\...`. The ROM is loaded once; the `.sav` is written
+- **mGBA:** File > Load ROM from `\\gamecube\gamecube\sdcard-b\...`. The ROM is loaded once; the `.sav` is written
   next to it on the card.
 - On Linux and macOS: mount `//gamecube/gamecube` (smb) and use the mounted folder.
 

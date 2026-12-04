@@ -1,7 +1,7 @@
 # nonet 72x27
-{T} gcremote 0.1                 Y: settings  START: back to the loader |
+{T} gcremote 0.1                   Y: settings  START: back to the loader |
 {L} Network   {W}No answer from the router (cable?), try 12|
-{L} Folders   {G}flippy  {G}sd-slot-b|
+{L} Folders   {G}flippy  {G}memcard-a|
 {D} Activity -------------------------------------------------------------|
 {D} Cards checked|
 {D} Network: No answer from the router (cable?), try 1|

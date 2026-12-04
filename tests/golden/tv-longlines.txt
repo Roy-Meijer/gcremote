@@ -1,7 +1,7 @@
 # longlines 72x27
-{T} gcremote 0.1                 Y: settings  START: back to the loader |
+{T} gcremote 0.1                   Y: settings  START: back to the loader |
 {L} Connect   {V}\\gamecube\gamecube   {V}192.168.1.23{D} (DHCP)|
-{L} Folders   {G}flippy  {G}sd-slot-b  {G}memcard-a  {G}gb-player|
+{L} Folders   {G}flippy  {G}memcard-a  {G}sdcard-b  {G}gbplayer|
 {L} Clients   {D}none|
 {D} Activity -------------------------------------------------------------|
 {D} SMB: line 20 nopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|

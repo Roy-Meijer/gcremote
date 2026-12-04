@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """SSH tests with the real OpenSSH client against the host build. usage: test_ssh.py <run dir>"""
+import devnames as D
 import hashlib, os, shutil, subprocess, sys, time
 
 RUN = sys.argv[1]
@@ -69,22 +70,22 @@ def disk(rel):
 
 
 rc, out, err = sshcmd("ls /", pw=PW)
-check("exec ls", rc == 0 and "flippy/" in out, (rc, out, err))
+check("exec ls", rc == 0 and (D.FLIPPY + "/") in out, (rc, out, err))
 check("exec output has plain newlines", "\r" not in out, out)
-rc, out, err = sshcmd("mkdir -p /flippy/sshdir/sub", pw=PW)
+rc, out, err = sshcmd(("mkdir -p /" + D.FLIPPY + "/sshdir/sub"), pw=PW)
 check("exec mkdir", rc == 0 and os.path.isdir(disk("sshdir/sub")), (rc, err))
 open(disk("sshdir/f.txt"), "w").write("from host\n")
-rc, out, err = sshcmd("cat /flippy/sshdir/f.txt", pw=PW)
+rc, out, err = sshcmd(("cat /" + D.FLIPPY + "/sshdir/f.txt"), pw=PW)
 check("exec cat", out == "from host\n", out)
-rc, out, err = sshcmd("ls /flippy/sshdir", pw="wrong")
+rc, out, err = sshcmd(("ls /" + D.FLIPPY + "/sshdir"), pw="wrong")
 check("wrong password refused", rc != 0 and "Permission denied" in err, (rc, err))
 big = os.urandom(200000)
 open(disk("sshdir/big.bin"), "wb").write(big)
-rc, out, err = sshcmd("hexdump -n 300000 /flippy/sshdir/big.bin", pw=PW, timeout=180)
+rc, out, err = sshcmd(("hexdump -n 300000 /" + D.FLIPPY + "/sshdir/big.bin"), pw=PW, timeout=180)
 check("large output over ssh (window handling)", rc == 0 and len(out.splitlines()) == 12500, (len(out.splitlines()), err[-200:]))
 rc, out, err = sshcmd("man ls", pw=PW)
 check("man without a terminal just prints", rc == 0 and out.startswith("LS(1)") and "\nSYNOPSIS\n" in out and "\x1b" not in out, out[:300])
-rc, out, err = sshcmd("md5sum /flippy/sshdir/big.bin", pw=PW)
+rc, out, err = sshcmd(("md5sum /" + D.FLIPPY + "/sshdir/big.bin"), pw=PW)
 check("exec md5sum", hashlib.md5(big).hexdigest() in out, out)
 
 # interactive: shell + vi through a pty
@@ -99,7 +100,7 @@ def send(s, wait=0.6):
 
 
 time.sleep(3)
-send("cd /flippy/sshdir\r")
+send(("cd /" + D.FLIPPY + "/sshdir\r"))
 send("vi note.txt\r", 1.2)
 send("iwritten over ssh", 0.5)
 send("\x1b", 0.5)
@@ -115,7 +116,7 @@ except subprocess.TimeoutExpired:
 text = out.decode(errors="replace")
 saved = open(disk("sshdir/note.txt")).read() if os.path.exists(disk("sshdir/note.txt")) else None
 check("interactive vi saved", saved == "written over ssh\nwritten over ssh\n", (saved, text[-400:]))
-check("interactive shell prompt", "/flippy/sshdir" in text and "$" in text, text[-400:])
+check("interactive shell prompt", ("/" + D.FLIPPY + "/sshdir") in text and "$" in text, text[-400:])
 check("interactive exit ends the session", p.returncode == 0, p.returncode)
 
 # two at once; a third is turned away; afterwards it works again
@@ -158,38 +159,38 @@ shutil.rmtree(disk("sshdir"), ignore_errors=True)
 os.makedirs(os.path.join(RUN, "flippyroot", "pipes"), exist_ok=True)
 for n in ("b.iso", "a.iso", "c.txt", "Zelda.ISO"): open(os.path.join(RUN, "flippyroot", "pipes", n), "w").write("x")
 open(os.path.join(RUN, "flippyroot", "pipes", "lines.txt"), "w").write("one\ntwo\nthree\nfour\n")
-rc, out, err = sshcmd("ls /flippy/pipes | grep -i iso")
+rc, out, err = sshcmd(("ls /" + D.FLIPPY + "/pipes | grep -i iso"))
 check("ls | grep -i", out.split() == ["a.iso", "b.iso", "Zelda.ISO"], out)
-rc, out, err = sshcmd("ls /flippy/pipes | grep -c iso")
+rc, out, err = sshcmd(("ls /" + D.FLIPPY + "/pipes | grep -c iso"))
 check("grep -c", out.strip() == "2", out)
-rc, out, err = sshcmd("ls /flippy/pipes | wc")
+rc, out, err = sshcmd(("ls /" + D.FLIPPY + "/pipes | wc"))
 check("ls | wc", out.split()[0] == "5", out)
-rc, out, err = sshcmd("cat /flippy/pipes/lines.txt | sort -r | head -n 2")
+rc, out, err = sshcmd(("cat /" + D.FLIPPY + "/pipes/lines.txt | sort -r | head -n 2"))
 check("cat | sort -r | head", out.split() == ["two", "three"], out)
-rc, out, err = sshcmd("grep -n t /flippy/pipes/lines.txt")
+rc, out, err = sshcmd(("grep -n t /" + D.FLIPPY + "/pipes/lines.txt"))
 check("grep -n on a file", out.split() == ["2:two", "3:three"], out)
-rc, out, err = sshcmd("grep -v o /flippy/pipes/lines.txt")
+rc, out, err = sshcmd(("grep -v o /" + D.FLIPPY + "/pipes/lines.txt"))
 check("grep -v", out.split() == ["three"], out)
-rc, out, err = sshcmd("tail -n 1 /flippy/pipes/lines.txt; ls /flippy/pipes | tail -n 1")
+rc, out, err = sshcmd(("tail -n 1 /" + D.FLIPPY + "/pipes/lines.txt; ls /" + D.FLIPPY + "/pipes | tail -n 1"))
 check("tail on a file and after a pipe", out.split() == ["four", "Zelda.ISO"], out)
-rc, out, err = sshcmd("grep nothing /flippy/pipes/lines.txt && echo found")
+rc, out, err = sshcmd(("grep nothing /" + D.FLIPPY + "/pipes/lines.txt && echo found"))
 check("grep finding nothing stops &&", "found" not in out, out)
 rc, out, err = sshcmd("man ls | grep -c ls")
 check("man into a pipe is plain text", out.strip().isdigit() and int(out.strip()) > 0, out)
 # screenshot: a PNG any viewer reads (the host build saves a test picture)
 rc, out, err = sshcmd("screenshot")
 shot = out.strip()
-check("screenshot saved", rc == 0 and shot.startswith("/flippy/screenshots/gcremote-") and shot.endswith(".png"), (out, err))
+check("screenshot saved", rc == 0 and shot.startswith(("/" + D.FLIPPY + "/screenshots/gcremote-")) and shot.endswith(".png"), (out, err))
 try:
     from PIL import Image
-    im = Image.open(os.path.join(RUN, "flippyroot", shot[len("/flippy/"):]))
+    im = Image.open(os.path.join(RUN, "flippyroot", shot[len(("/" + D.FLIPPY + "/")):]))
     im.load()
     px = im.getpixel((639, 0)), im.getpixel((0, 479))
     check("screenshot is a valid 640x480 PNG", im.size == (640, 480) and im.mode == "RGB" and px[0][0] > 250 and px[1][1] > 250, (im.size, px))
 except Exception as e:
     check("screenshot is a valid 640x480 PNG", False, str(e))
 open(os.path.join(RUN, "flippyroot", "bench.bin"), "wb").write(os.urandom(3 << 20))
-rc, out, err = sshcmd("bench /flippy/bench.bin; bench /flippy/bench.bin 1")
+rc, out, err = sshcmd(("bench /" + D.FLIPPY + "/bench.bin; bench /" + D.FLIPPY + "/bench.bin 1"))
 check("bench reports the card speed (whole file, first MB)", out.count("KB/s") == 2 and "3072 KB in" in out and "1024 KB in" in out, out)
 os.remove(os.path.join(RUN, "flippyroot", "bench.bin"))
 print("\nssh: %d passed, %d failed" % (passes, len(fails)))

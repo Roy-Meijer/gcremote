@@ -1,8 +1,7 @@
 #define _GNU_SOURCE   /* strcasestr */
 /*
  * gcremote: FTP server and main loop, runs on the GameCube to give network access to its cards.
- * Folders: /flippy, /gcloader, /sd-slot-a /sd-slot-b (SD Gecko), /sd2sp2, /mmce-a /mmce-b /mmce-sp2,
- * /memcard-a /memcard-b, /disc (the old short names sda, mca... still work in paths).
+ * Folders: see devnames.h (the one place with the names; there are no aliases, only those names work in paths).
  * Card access is serialised by st_lock; per-transfer state lives in the session.
  */
 #include <stdio.h>
@@ -52,6 +51,7 @@ static void di_take_back(void);
 #include "dolrun.h"
 #include "format.h"
 #include "tvscreen.h"
+#include "devnames.h"
 
 #define BUILD         "2026-12-04a"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
@@ -160,8 +160,8 @@ static void say(const char *fmt, ...)
 enum { DEV_FLIPPY, DEV_FAT, DEV_MEMCARD, DEV_DVD, DEV_GBA };
 
 typedef struct {
-	const char *name;      /* internal name: mount name for the SD library, still accepted in paths */
-	const char *folder;    /* the folder everyone sees */
+	const char *name;      /* internal: the mount name for the SD library, never accepted in paths */
+	const char *folder;    /* the folder everyone sees (devnames.h) */
 	const char *label;     /* shown on screen */
 	int kind;
 	DISC_INTERFACE *(*iface)(void);
@@ -173,23 +173,40 @@ static DISC_INTERFACE *get_io_mmca(void) { return &__io_mmcea; }
 static DISC_INTERFACE *get_io_mmcb(void) { return &__io_mmceb; }
 static DISC_INTERFACE *get_io_mmc2(void) { return &__io_mmce2; }
 
-/* indexes 0-5 are used by number in places; new devices go at the end */
+/* Indexes 0-5 are used by number in places (probe_block, the FlippyDrive is 0, the GC Loader is 6, and main());
+ * new devices go at the end. The order the devices are SHOWN in is a separate table: dev_order[] below,
+ * built from DEVN_ORDER in devnames.h. Use it for every list shown to a person. */
 static device devices[] = {
-	{ "flippy", "flippy",    "FlippyDrive",      DEV_FLIPPY, NULL,         0 },
-	{ "sda",    "sd-slot-a", "SD in Slot A",     DEV_FAT,    get_io_gcsda, 0 },
-	{ "sdb",    "sd-slot-b", "SD in Slot B",     DEV_FAT,    get_io_gcsdb, 0 },
-	{ "sd2",    "sd2sp2",    "SD2SP2 (port 2)",  DEV_FAT,    get_io_gcsd2, 0 },
-	{ "mca",    "memcard-a", "Memory card A",    DEV_MEMCARD, NULL,        0 },
-	{ "mcb",    "memcard-b", "Memory card B",    DEV_MEMCARD, NULL,        0 },
-	{ "gcl",    "gcloader",  "GC Loader",        DEV_FAT,    get_io_gcl,   0 },
-	{ "mmca",   "mmce-a",    "MMCE in Slot A",   DEV_FAT,    get_io_mmca,  0 },
-	{ "mmcb",   "mmce-b",    "MMCE in Slot B",   DEV_FAT,    get_io_mmcb,  0 },
-	{ "mmc2",   "mmce-sp2",  "MMCE (port 2)",    DEV_FAT,    get_io_mmc2,  0 },
-	{ "dvd",    "disc",      "Disc drive",       DEV_DVD,    NULL,         0 },
-	{ "gba",    "gba",       "GBA",              DEV_GBA,    NULL,         0 },
+	{ "flippy", DEVN_FLIPPY,   DEVL_FLIPPY,   DEV_FLIPPY, NULL,         0 },
+	{ "sda",    DEVN_SDCARD_A, DEVL_SDCARD_A, DEV_FAT,    get_io_gcsda, 0 },
+	{ "sdb",    DEVN_SDCARD_B, DEVL_SDCARD_B, DEV_FAT,    get_io_gcsdb, 0 },
+	{ "sd2",    DEVN_SDCARD_SP2, DEVL_SDCARD_SP2, DEV_FAT, get_io_gcsd2, 0 },
+	{ "mca",    DEVN_MEMCARD_A, DEVL_MEMCARD_A, DEV_MEMCARD, NULL,      0 },
+	{ "mcb",    DEVN_MEMCARD_B, DEVL_MEMCARD_B, DEV_MEMCARD, NULL,      0 },
+	{ "gcl",    DEVN_GCLOADER, DEVL_GCLOADER, DEV_FAT,    get_io_gcl,   0 },
+	{ "mmca",   DEVN_MMCE_A,   DEVL_MMCE_A,   DEV_FAT,    get_io_mmca,  0 },
+	{ "mmcb",   DEVN_MMCE_B,   DEVL_MMCE_B,   DEV_FAT,    get_io_mmcb,  0 },
+	{ "mmc2",   DEVN_MMCE_SP2, DEVL_MMCE_SP2, DEV_FAT,    get_io_mmc2,  0 },
+	{ "dvd",    DEVN_DISC,     DEVL_DISC,     DEV_DVD,    NULL,         0 },
+	{ "gba",    DEVN_GBPLAYER, DEVL_GBPLAYER, DEV_GBA,    NULL,         0 },
 };
 #define NDEV ((int)(sizeof(devices) / sizeof(devices[0])))
 #define GBA_DEV (NDEV - 1)
+
+/* Display order: device indexes in the order of DEVN_ORDER (devnames.h). The GBA device is found by its kind,
+ * because its folder changes (gbplayer, gba-link-2..4). Built once at the start of main(). */
+static int dev_order[NDEV];
+static void dev_order_build(void)
+{
+	static const char *const names[] = { DEVN_ORDER };
+	_Static_assert(sizeof(names) / sizeof(names[0]) == sizeof(devices) / sizeof(devices[0]), "DEVN_ORDER must name every device once");
+	for (int k = 0; k < NDEV; k++) {
+		dev_order[k] = -1;
+		for (int i = 0; i < NDEV; i++)
+			if (devices[i].kind == DEV_GBA ? !strcmp(names[k], DEVN_GBPLAYER) : !strcmp(names[k], devices[i].folder)) dev_order[k] = i;
+		if (dev_order[k] < 0) dev_order[k] = k;                    /* cannot happen with a consistent devnames.h */
+	}
+}
 
 /* gcremote's own folder on a card (settings, SSH key, backups). The dot hides it from
  * listings; SD cards also get the hidden attribute for Windows. */
@@ -370,7 +387,7 @@ static void x_rescan(int force)
 	}
 }
 
-/* Split a normalized FTP path ("/sd-slot-a/Games/x") into device + device path ("/Games/x").
+/* Split a normalized FTP path ("/sdcard-a/Games/x") into device + device path ("/Games/x").
  * Returns device index, -1 for the root "/", -2 for an unknown/unmounted device. */
 static int split_path(const char *path, char *rest)
 {
@@ -711,8 +728,8 @@ static int x_listdir(const char *path, dirlist *dl)
 	int dev = split_path(path, rest);
 
 	if (dev == -1) {
-		for (int i = 0; i < NDEV; i++)
-			if (dev_shown(i) && dirlist_add(dl, devices[i].folder, 1, 0, 2026, 1, 1) < 0) return -1;
+		for (int k = 0; k < NDEV; k++)
+			if (dev_shown(dev_order[k]) && dirlist_add(dl, devices[dev_order[k]].folder, 1, 0, 2026, 1, 1) < 0) return -1;
 		return 0;
 	}
 	if (dev < 0) return FLIPPY_RESULT_NO_PATH;
@@ -1439,8 +1456,8 @@ static void site_log(session *s)
 static void site_info(session *s)
 {
 	char cards[64] = "";
-	for (int i = 0; i < NDEV; i++)
-		if (devices[i].mounted) { strcat(cards, " "); strcat(cards, devices[i].folder); }
+	for (int k = 0; k < NDEV; k++)
+		if (devices[dev_order[k]].mounted) { strcat(cards, " "); strcat(cards, devices[dev_order[k]].folder); }
 	int n = 0;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
 	reply(s, "211-gcremote " BUILD);
@@ -1528,10 +1545,13 @@ static void site_run(session *s, const char *arg)
 static void site_cards(session *s)
 {
 	reply(s, "211-Card slots");
+#ifdef GCREMOTE_HOST
 	reply(s, " %s: %s", devices[0].folder, devices[0].mounted ? "mounted" : "not found");
-#ifndef GCREMOTE_HOST
+#else
 	static u8 sec[512] ATTRIBUTE_ALIGN(32);
-	for (int i = 1; i < NDEV; i++) {
+	for (int k = 0; k < NDEV; k++) {
+		int i = dev_order[k];
+		if (devices[i].kind == DEV_FLIPPY) { reply(s, " %s: %s", devices[i].folder, devices[i].mounted ? "mounted" : "not found"); continue; }
 		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? dvd_state : "not found"); continue; }
 		if (devices[i].kind == DEV_GBA) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "connected" : "not found"); continue; }
 		if (devices[i].kind == DEV_MEMCARD) {
@@ -1632,9 +1652,9 @@ static void site_format(session *s, char *arg)
 	if (b) { *b++ = 0; while (*b == ' ') b++; } else b = "";
 	int dev = -1;
 	for (int i = 0; i < NDEV; i++) if (!strcasecmp(a, devices[i].folder)) dev = i;
-	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. sd-slot-b sd-slot-b"); return; }
+	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. " DEVN_SDCARD_B " " DEVN_SDCARD_B); return; }
 	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive card cannot be formatted from here"); return; }
-	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (sd-slot-a, sd-slot-b, sd2sp2, gcloader, mmce-a, mmce-b, mmce-sp2)"); return; }
+	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (" DEVN_FORMAT_LIST ")"); return; }
 	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_path); return; }
 	if (strcmp(a, b)) { reply(s, "501 Type the slot name twice to confirm: SITE FORMAT %s %s", a, a); return; }
 #ifdef GCREMOTE_HOST
@@ -2024,8 +2044,8 @@ static void draw_screen(void)
 	st->net_ready = server_ready; st->status = status_text;
 	st->ip = localip; st->host = host_name;
 	st->dhcp = cfg.dhcp; st->netbios = cfg.netbios; st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
-	for (int i = 0; i < NDEV && st->nfolders < TV_MAX_FOLDERS; i++)
-		if (dev_shown(i)) st->folders[st->nfolders++].name = devices[i].folder;
+	for (int k = 0; k < NDEV && st->nfolders < TV_MAX_FOLDERS; k++)
+		if (dev_shown(dev_order[k])) st->folders[st->nfolders++].name = devices[dev_order[k]].folder;
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
 	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
 	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns;
@@ -2246,6 +2266,7 @@ static void *background_thread(void *arg)
 
 int main(int argc, char **argv)
 {
+	dev_order_build();
 	LWP_MutexInit(&log_lock, false);
 	LWP_MutexInit(&st_lock, true);
 	LWP_MutexInit(&sess_lock, false);
@@ -2258,7 +2279,7 @@ int main(int argc, char **argv)
 	boot_time = gettime();
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
-		/* gcremote's own folder and short names ("sd-slot-a:/..."), then Swiss' (sdc: = SD2SP2, fldrv:,
+		/* gcremote's own folder and short names ("sdcard-a:/..."), then Swiss' (sdc: = SD2SP2, fldrv:,
 		 * gcldr:, mcpa: mcpb: mcpc: = MMCE) and libogc's (carda: cardb: sd:) */
 		static const struct { const char *prefix; int dev; } other[] = {
 			{ "sdc:", 3 }, { "sd:", 3 }, { "fldrv:", 0 }, { "gcldr:", 6 }, { "mcpa:", 7 }, { "mcpb:", 8 }, { "mcpc:", 9 },
@@ -2266,8 +2287,8 @@ int main(int argc, char **argv)
 		};
 		const char *a0 = argv[0];
 		for (int i = 0; i < NDEV && launch_dev < 0; i++) {
-			int fl = strlen(devices[i].folder), nl = strlen(devices[i].name);
-			if ((!strncasecmp(a0, devices[i].folder, fl) && a0[fl] == ':') || (!strncmp(a0, devices[i].name, nl) && a0[nl] == ':')) launch_dev = i;
+			int fl = strlen(devices[i].folder);
+			if ((!strncasecmp(a0, devices[i].folder, fl) && a0[fl] == ':')) launch_dev = i;
 		}
 		for (unsigned i = 0; i < sizeof(other) / sizeof(other[0]) && launch_dev < 0; i++)
 			if (!strncmp(a0, other[i].prefix, strlen(other[i].prefix))) launch_dev = other[i].dev;

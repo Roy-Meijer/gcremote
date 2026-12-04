@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """wget and update tests against local HTTP/HTTPS servers. usage: test_web.py <host binary> <parent dir> <a real .dol>"""
+import devnames as D
 import hashlib, http.server, io, json, os, random, shutil, socketserver, ssl, subprocess, sys, tempfile, threading, time, zipfile
 BIN, PARENT, DOL = sys.argv[1:4]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
@@ -107,36 +108,36 @@ def ssh(cmd):
                         "-o", "BatchMode=yes", "-o", "PubkeyAuthentication=no", "gc@127.0.0.1", cmd], capture_output=True, timeout=120)
     return p.stdout.decode(errors="replace") + p.stderr.decode(errors="replace")
 
-s = Server("flippy:/apps/gcremote/default.dol")
+s = Server((D.FLIPPY + ":/apps/gcremote/default.dol"))
 fl = lambda *p: os.path.join(s.run, "flippyroot", *p)
 rd = lambda *p: open(fl(*p), "rb").read() if os.path.exists(fl(*p)) else None
-out = ssh("cd /flippy && wget -q http://localhost:%d/file.bin" % HTTP)
+out = ssh(("cd /" + D.FLIPPY + " && wget -q http://localhost:%d/file.bin") % HTTP)
 check("wget http, name from the address", rd("file.bin") == blob, out)
-out = ssh("cd /flippy && wget http://localhost:%d/file.bin" % HTTP)
+out = ssh(("cd /" + D.FLIPPY + " && wget http://localhost:%d/file.bin") % HTTP)
 check("wget will not overwrite without -O", "exists" in out and rd("file.bin") == blob, out)
-out = ssh("wget -q https://localhost:%d/file.bin -O /flippy/tls.bin" % HTTPS)
+out = ssh(("wget -q https://localhost:%d/file.bin -O /" + D.FLIPPY + "/tls.bin") % HTTPS)
 check("wget https with a trusted certificate", rd("tls.bin") == blob, out)
-out = ssh("wget -q https://localhost:%d/redirect -O /flippy/redir.bin" % HTTPS)
+out = ssh(("wget -q https://localhost:%d/redirect -O /" + D.FLIPPY + "/redir.bin") % HTTPS)
 check("wget follows a redirect", rd("redir.bin") == blob, out)
-out = ssh("wget -q https://localhost:%d/chunked -O /flippy/chunked.bin" % HTTPS)
+out = ssh(("wget -q https://localhost:%d/chunked -O /" + D.FLIPPY + "/chunked.bin") % HTTPS)
 check("wget chunked transfer", rd("chunked.bin") == blob, out)
-out = ssh("wget -q http://localhost:%d/nolen -O /flippy/nolen.bin" % HTTP)
+out = ssh(("wget -q http://localhost:%d/nolen -O /" + D.FLIPPY + "/nolen.bin") % HTTP)
 check("wget without a length (until the end)", rd("nolen.bin") == blob[:100000], out)
-out = ssh("wget -q https://localhost:%d/missing -O /flippy/missing.bin" % HTTPS)
+out = ssh(("wget -q https://localhost:%d/missing -O /" + D.FLIPPY + "/missing.bin") % HTTPS)
 check("wget reports a 404 and keeps no file", "404" in out and rd("missing.bin") is None, out)
-out = ssh("wget -q https://localhost:%d/file.bin -O /flippy/bad.bin" % BADTLS)
+out = ssh(("wget -q https://localhost:%d/file.bin -O /" + D.FLIPPY + "/bad.bin") % BADTLS)
 check("wget refuses an untrusted certificate", "unknown authority" in out and rd("bad.bin") is None, out)
-out = ssh("wget -q http://localhost:1/x -O /flippy/x.bin")
+out = ssh(("wget -q http://localhost:1/x -O /" + D.FLIPPY + "/x.bin"))
 check("wget reports a refused connection", "cannot connect" in out, out)
 
 # unzip and git
-out = ssh("wget -q https://localhost:%d/test.zip -O /flippy/test.zip && unzip /flippy/test.zip -d /flippy/unz" % HTTPS)
+out = ssh(("wget -q https://localhost:%d/test.zip -O /" + D.FLIPPY + "/test.zip && unzip /" + D.FLIPPY + "/test.zip -d /" + D.FLIPPY + "/unz") % HTTPS)
 check("unzip -d (stored and deflated entries, folders)", rd("unz", "README.md") == b"plain zip\n" and rd("unz", "bin", "data.bin") == data
       and rd("unz", "sub", "dir", "x.txt") == b"deep\n" * 1000 and "3 files" in out, out)
-out = ssh("wget -q https://localhost:%d/evil.zip -O /flippy/evil.zip && unzip /flippy/evil.zip -d /flippy/ev" % HTTPS)
+out = ssh(("wget -q https://localhost:%d/evil.zip -O /" + D.FLIPPY + "/evil.zip && unzip /" + D.FLIPPY + "/evil.zip -d /" + D.FLIPPY + "/ev") % HTTPS)
 check("unzip skips names that would leave the folder", rd("ev", "README.md") == b"ok\n" and not os.path.exists(fl("evil.txt"))
       and not os.path.exists(fl("evil2.txt")) and "2 entries skipped" in out, out)
-out = ssh("cd /flippy && zip -r packed.zip unz && zip nodir.zip unz")
+out = ssh(("cd /" + D.FLIPPY + " && zip -r packed.zip unz && zip nodir.zip unz"))
 try:
     z = zipfile.ZipFile(fl("packed.zip")); bad = z.testzip()
     names = sorted(z.namelist())
@@ -145,21 +146,21 @@ try:
 except Exception as e:
     check("zip -r makes an archive any tool reads", False, (str(e), out))
 check("zip of a folder without -r is refused", "use -r" in out, out)
-out = ssh("cd /flippy && unzip packed.zip -d roundtrip")
+out = ssh(("cd /" + D.FLIPPY + " && unzip packed.zip -d roundtrip"))
 check("zip, then unzip on the console gives the same files", rd("roundtrip", "unz", "bin", "data.bin") == data and rd("roundtrip", "unz", "sub", "dir", "x.txt") == b"deep\n" * 1000, out)
-out = ssh("cd /flippy && git clone https://github.com/owner/repo")
+out = ssh(("cd /" + D.FLIPPY + " && git clone https://github.com/owner/repo"))
 check("git clone (top folder of the archive dropped)", rd("repo", "README.md") == repo["readme"] and rd("repo", "bin", "data.bin") == data
       and not os.path.exists(fl("repo.zip.part")), out)
-out = ssh("cd /flippy && git clone https://github.com/owner/repo")
+out = ssh(("cd /" + D.FLIPPY + " && git clone https://github.com/owner/repo"))
 check("git clone into an existing folder is refused", "exists" in out, out)
-out = ssh("git clone owner/repo.git /flippy/devcopy -b dev")
+out = ssh(("git clone owner/repo.git /" + D.FLIPPY + "/devcopy -b dev"))
 check("git clone owner/repo -b branch", rd("devcopy", "README.md") == b"# dev branch\n", out)
-out = ssh("git clone https://github.com/owner/missing /flippy/missing")
+out = ssh(("git clone https://github.com/owner/missing /" + D.FLIPPY + "/missing"))
 check("git clone of an unknown repository says so", "no such repository" in out, out)
 repo["readme"] = b"# version 2\n"
-out = ssh("cd /flippy/repo && git pull")
+out = ssh(("cd /" + D.FLIPPY + "/repo && git pull"))
 check("git pull fetches the new version", rd("repo", "README.md") == b"# version 2\n" and "updated" in out, out)
-out = ssh("git clone https://gitlab.com/a/b /flippy/gl")
+out = ssh(("git clone https://gitlab.com/a/b /" + D.FLIPPY + "/gl"))
 check("other hosts are refused clearly", "only GitHub" in out, out)
 
 out = ssh("update")
@@ -176,7 +177,7 @@ check("the old file stays until the new one has run", rd("apps", "gcremote", "de
 check("the update note is saved", os.path.exists(fl(".gcremote", "update")))
 s.stop()
 
-s2 = Server("flippy:/apps/gcremote/default-next.dol", run=s.run, env={"GCREMOTE_TEST_PROMOTE_MS": "1500"})
+s2 = Server((D.FLIPPY + ":/apps/gcremote/default-next.dol"), run=s.run, env={"GCREMOTE_TEST_PROMOTE_MS": "1500"})
 time.sleep(3)
 check("the new build replaces the old file after running a while", rd("apps", "gcremote", "default.dol") == newdol and not os.path.exists(fl(".gcremote", "update")))
 s2.stop()
@@ -212,14 +213,14 @@ def shell(answer, wait=8):
 
 fast = {"GCREMOTE_TEST_UPDATE_MS": "500"}
 before = hits["api"]
-so = Server("flippy:/apps/gcremote/default.dol", env=fast, ini="[update]\nmode = off\n")
+so = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=fast, ini="[update]\nmode = off\n")
 time.sleep(3)
 check("mode = off: GitHub is not asked", hits["api"] == before, hits)
 check("mode = off: no question at an SSH login", "[y/N]" not in shell(None, wait=4))
 so.stop()
 
 before = hits["api"]
-sp = Server("flippy:/apps/gcremote/default.dol", env=fast, ini="[update]\nmode = prompt\n")
+sp = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=fast, ini="[update]\nmode = prompt\n")
 time.sleep(3)
 check("mode = prompt: GitHub is asked after the start", hits["api"] > before, hits)
 check("mode = prompt: the log says a release is available", "v9.9.9 is available" in open(os.path.join(sp.run, "server.log"), errors="replace").read())
@@ -237,7 +238,7 @@ code = sp.p.wait(15) if sp.p.poll() is None else sp.p.returncode
 check("mode = prompt: y installs and starts the new build", os.path.exists(os.path.join(sp.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and code == 77, (out, code))
 sp.stop()
 
-sa = Server("flippy:/apps/gcremote/default.dol", env=fast, ini="[update]\nmode = auto\n")
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=fast, ini="[update]\nmode = auto\n")
 time.sleep(4)
 code = sa.p.wait(15) if sa.p.poll() is None else sa.p.returncode
 check("mode = auto: the new build is installed without asking", os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and code == 77, code)
@@ -247,13 +248,13 @@ check("mode = auto: the tag it tried is noted", os.path.exists(tried) and open(t
 
 # the same tag is never installed by itself again (a build that crashes would be installed over and over)
 os.remove(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol"))
-sa = Server("flippy:/apps/gcremote/default.dol", run=sa.run, env=fast, ini="[update]\nmode = auto\n")
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), run=sa.run, env=fast, ini="[update]\nmode = auto\n")
 time.sleep(4)
 t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
 check("mode = auto: the same tag again is not installed", sa.p.poll() is None and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and "not again by itself" in t, t[-400:])
 sa.stop()
 open(tried, "w").write("v9.9.8")                                                  # an older tag was tried: this one is new
-sa = Server("flippy:/apps/gcremote/default.dol", run=sa.run, env=fast, ini="[update]\nmode = auto\n")
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), run=sa.run, env=fast, ini="[update]\nmode = auto\n")
 time.sleep(4)
 code = sa.p.wait(15) if sa.p.poll() is None else sa.p.returncode
 check("mode = auto: another tag is installed", os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and code == 77, code)
@@ -261,7 +262,7 @@ sa.stop()
 
 # no sha256 checksum from GitHub: not installed by itself; by hand it works, with a warning
 digest["omit"] = True
-sa = Server("flippy:/apps/gcremote/default.dol", env=fast, ini="[update]\nmode = auto\n")
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=fast, ini="[update]\nmode = auto\n")
 time.sleep(4)
 t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
 check("mode = auto without a checksum: not installed", sa.p.poll() is None and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and "no sha256 checksum" in t, t[-400:])
@@ -274,7 +275,7 @@ digest["omit"] = False
 
 # an open connection holds the automatic update back; it comes when the connection is gone
 import ftplib as _ft
-sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="5000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500"), ini="[update]\nmode = auto\n")
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_MS="5000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500"), ini="[update]\nmode = auto\n")
 hold = _ft.FTP()
 for _ in range(50):
     try: hold.connect("127.0.0.1", PORT, timeout=20); break
@@ -290,7 +291,7 @@ sa.stop()
 
 
 # an idle connection does not hold it back for ever: no command for the (shortened) window and it is installed
-sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="6000", GCREMOTE_TEST_UPDATE_RETRY_MS="1000", GCREMOTE_TEST_UPDATE_IDLE_MS="2500"), ini="[update]\nmode = auto\n")
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_MS="6000", GCREMOTE_TEST_UPDATE_RETRY_MS="1000", GCREMOTE_TEST_UPDATE_IDLE_MS="2500"), ini="[update]\nmode = auto\n")
 hold = _ft.FTP()
 for _ in range(50):
     try: hold.connect("127.0.0.1", PORT, timeout=20); break
@@ -304,10 +305,10 @@ sa.stop()
 
 # a slow SMB write (longer than the idle window) holds the automatic update back; it comes after the write is done
 nx = lambda r: os.path.join(r, "flippyroot", "apps", "gcremote", "default-next.dol")
-sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="5000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500",
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_MS="5000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500",
             GCREMOTE_TEST_UPDATE_IDLE_MS="2500", GCREMOTE_TEST_SMB_WRITE_MS="7000"), ini="[update]\nmode = auto\n[smb]\nguest = on\n")
 open(os.path.join(sa.run, "up.bin"), "wb").write(b"x" * 4000)
-sm = subprocess.Popen(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gamecube", "-m", "SMB3", "-N", "-c", "put %s /flippy/up.bin" % os.path.join(sa.run, "up.bin")],
+sm = subprocess.Popen(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gamecube", "-m", "SMB3", "-N", "-c", ("put %s /" + D.FLIPPY + "/up.bin") % os.path.join(sa.run, "up.bin")],
                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 time.sleep(6.5)                                                                   # the first look at GitHub (5 s) fell inside the write
 t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
@@ -319,7 +320,7 @@ check("... and after the write (plus the window) the update is installed", code 
 sa.stop()
 
 # busy again after the download: the automatic update does not start, cleans up, and comes later
-sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="1000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500",
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_MS="1000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500",
             GCREMOTE_TEST_UPDATE_IDLE_MS="4000", GCREMOTE_TEST_UPDATE_PRESTART_MS="6000"), ini="[update]\nmode = auto\n")
 time.sleep(3)                                                                     # looked at about 1.5 s, downloaded, waiting before the start until about 8 s
 hold = _ft.FTP()
@@ -337,7 +338,7 @@ sa.stop()
 # by hand, the update note cannot be written: update-tried is not left marked (the automatic mode would skip the tag for good)
 mn = tempfile.mkdtemp(prefix="websrv.", dir=PARENT)
 os.makedirs(os.path.join(mn, "flippyroot", ".gcremote", "update"))                       # a folder where the note should be
-sm_ = Server("flippy:/apps/gcremote/default.dol", run=mn, env={}, ini="[update]\nmode = off\n")
+sm_ = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), run=mn, env={}, ini="[update]\nmode = off\n")
 open(os.path.join(mn, "flippyroot", "apps", "gcremote", "default.dol"), "wb").write(dol)
 out = ssh("update install")
 check("by hand with no note possible: an error, nothing started", "update note" in out and sm_.p.poll() is None, out)
@@ -347,13 +348,13 @@ sm_.stop()
 # update-tried that cannot be read (not "missing") or written: nothing is installed by itself
 ut = tempfile.mkdtemp(prefix="websrv.", dir=PARENT)
 os.makedirs(os.path.join(ut, "flippyroot", ".gcremote", "update-tried"))                 # a folder where the file should be: a read fails, but not with "missing"
-sa = Server("flippy:/apps/gcremote/default.dol", run=ut, env=fast, ini="[update]\nmode = auto\n")
+sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), run=ut, env=fast, ini="[update]\nmode = auto\n")
 time.sleep(4)
 t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
 check("update-tried unreadable: not installed by itself, the log says so", sa.p.poll() is None and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and "could not read update-tried" in t, t[-400:])
 sa.stop()
 
-so = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
+so = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
 time.sleep(4)
 check("no internet: it says so once and keeps running", "could not check (no internet?)" in open(os.path.join(so.run, "server.log"), errors="replace").read() and so.p.poll() is None)
 ftp = ftplib.FTP(); ftp.connect("127.0.0.1", PORT, timeout=20); ftp.login("a", "b"); ftp.quit()

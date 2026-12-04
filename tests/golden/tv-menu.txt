@@ -1,5 +1,5 @@
 # menu 72x27
-{T} gcremote 0.1                 Y: settings  START: back to the loader |
+{T} gcremote 0.1                   Y: settings  START: back to the loader |
 {T} Settings   D-pad, A: change, START: save and restart, B: back|
 |
 {L}  FTP                                  {G}on|

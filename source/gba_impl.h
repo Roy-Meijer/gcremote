@@ -1,5 +1,5 @@
 /*
- * gba_impl.h - a GBA as a folder: /gb-player (inside a Game Boy Player) or /gba-link-<port> (link cable),
+ * gba_impl.h - a GBA as a folder: DEVN_GBPLAYER (inside a Game Boy Player) or DEVN_GBALINK_FMT (link cable, by port), see devnames.h,
  * included into main.c after config_impl.h.
  *   <title> [<ID><maker>].gba   the cartridge's ROM: dumped once into .gcremote/gba, then read from there
  *   <title> [<ID><maker>].sav   its save: read, written (old one backed up first) or deleted (cleared)
@@ -415,10 +415,10 @@ static void gba_poll(void)
 	static char shown[96];
 	if (gbpl_note[0] && strcmp(shown, gbpl_note)) say("Game Boy Player: %s\n", gbpl_note);
 	snprintf(shown, sizeof(shown), "%s", gbpl_note);
-	static char folder[16] = "gba";                           /* gb-player, or gba-link-2..4 by controller port */
+	static char folder[16] = DEVN_GBPLAYER;                   /* gbplayer, or gba-link-2..4 by controller port */
 	char want[16];
-	if (gba_gbp) snprintf(want, sizeof(want), "gb-player");
-	else if (chn >= 0) snprintf(want, sizeof(want), "gba-link-%d", chn + 1);
+	if (gba_gbp) snprintf(want, sizeof(want), DEVN_GBPLAYER);
+	else if (chn >= 0) snprintf(want, sizeof(want), DEVN_GBALINK_FMT, chn + 1);
 	else snprintf(want, sizeof(want), "%s", folder);
 	LWP_MutexLock(gba_state);
 	int changed = (chn >= 0) != devices[GBA_DEV].mounted || g.cart != gba_cur.cart || memcmp(g.hdr, gba_cur.hdr, sizeof(g.hdr)) || strcmp(want, folder);

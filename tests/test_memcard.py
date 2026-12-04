@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Memory card tests against the emulated card (fakecard.c). usage: test_memcard.py <run dir>"""
+import devnames as D
 import ftplib, io, os, struct, subprocess, sys, time
 RUN = sys.argv[1]
 BASE = int(os.environ.get("FTP_PORT", "2121"))
@@ -90,155 +91,155 @@ def make_raw(gcis, mbits=16):
     return bytes(img)                     # directory and BAT copy 0 are zeros (broken): copy 1 must be used
 
 f = ftp()
-check("no memory card yet", "memcard-b" not in names(f, "/"))
+check("no memory card yet", D.MEMCARD_B not in names(f, "/"))
 open(os.path.join(RUN, "mcb.present"), "w").close()
 time.sleep(3.3)
-check("inserted memory card found", "memcard-b" in names(f, "/"), names(f, "/"))
-check("slot A holds an SD card, so no memory card is looked for there", "memcard-a" not in names(f, "/"))
-check("new card is empty", saves(f, "/memcard-b") == {})
+check("inserted memory card found", D.MEMCARD_B in names(f, "/"), names(f, "/"))
+check("slot A holds an SD card, so no memory card is looked for there", D.MEMCARD_A not in names(f, "/"))
+check("new card is empty", saves(f, ("/" + D.MEMCARD_B)) == {})
 
 save = gci(b"GALE", b"01", b"SuperSmashBros0110290334", 3, 5)
-put(f, "/memcard-b/whatever.gci", save)
-ls = saves(f, "/memcard-b")
+put(f, ("/" + D.MEMCARD_B + "/whatever.gci"), save)
+ls = saves(f, ("/" + D.MEMCARD_B))
 check("import: listed under its Dolphin-style name", ls == {"01-GALE-SuperSmashBros0110290334.gci": len(save)}, ls)
-back = get(f, "/memcard-b/01-GALE-SuperSmashBros0110290334.gci")
+back = get(f, ("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci"))
 same = len(back) == len(save) and back[64:] == save[64:] and back[:0x35] == save[:0x35] and back[0x38:] [:2] == save[0x38:0x3A] and back[0x3C:0x40] == save[0x3C:0x40]
 check("export gives the same save back (header fields and data)", same, (back[:64].hex(), save[:64].hex()))
-BK = os.path.join(RUN, "flippyroot", ".gcremote", "backups", "memcard-b")
+BK = os.path.join(RUN, "flippyroot", ".gcremote", "backups", D.MEMCARD_B)
 def backups(): return sorted(os.listdir(BK)) if os.path.isdir(BK) else []
 def newest(): return open(os.path.join(BK, backups()[-1]), "rb").read() if backups() else b""
 check("no backups before anything was deleted or replaced", backups() == [], backups())
-check("ls hides .gcremote, ls -a shows it", ".gcremote" not in ssh("ls /flippy") and ".gcremote" in ssh("ls -a /flippy"))
-l = []; f.retrlines("LIST /flippy", l.append); la = []; f.retrlines("LIST -a /flippy", la.append)
+check("ls hides .gcremote, ls -a shows it", ".gcremote" not in ssh(("ls /" + D.FLIPPY)) and ".gcremote" in ssh(("ls -a /" + D.FLIPPY)))
+l = []; f.retrlines(("LIST /" + D.FLIPPY), l.append); la = []; f.retrlines(("LIST -a /" + D.FLIPPY), la.append)
 check("FTP LIST hides .gcremote, LIST -a shows it", not any(".gcremote" in x for x in l) and any(".gcremote" in x for x in la), (l, la))
 # uploading a save that is already there replaces it, after a backup of the old one
 save_v2 = gci(b"GALE", b"01", b"SuperSmashBros0110290334", 3, 77)
-put(f, "/memcard-b/again.gci", save_v2)
-ls = saves(f, "/memcard-b")
+put(f, ("/" + D.MEMCARD_B + "/again.gci"), save_v2)
+ls = saves(f, ("/" + D.MEMCARD_B))
 check("replace: still one save", ls == {"01-GALE-SuperSmashBros0110290334.gci": len(save)}, ls)
-check("replace: the card has the new data", get(f, "/memcard-b/01-GALE-SuperSmashBros0110290334.gci")[64:] == save_v2[64:])
+check("replace: the card has the new data", get(f, ("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci"))[64:] == save_v2[64:])
 check("replace: one backup made", len(backups()) == 1 and backups()[0].endswith("-01-GALE-SuperSmashBros0110290334.gci"), backups())
 check("replace: the backup is the old save", newest() == back, (len(newest()), len(back)))
 # a replacement that does not fit puts the old save back
-before = get(f, "/memcard-b/01-GALE-SuperSmashBros0110290334.gci")
+before = get(f, ("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci"))
 try:
-    put(f, "/memcard-b/x.gci", gci(b"GALE", b"01", b"SuperSmashBros0110290334", 300, 4)); check("too big replacement refused", False)
+    put(f, ("/" + D.MEMCARD_B + "/x.gci"), gci(b"GALE", b"01", b"SuperSmashBros0110290334", 300, 4)); check("too big replacement refused", False)
 except ftplib.error_perm as e:
     check("too big replacement refused, with the reason", "Not enough room" in str(e), str(e))
-check("too big replacement: the old save is still on the card, unchanged", get(f, "/memcard-b/01-GALE-SuperSmashBros0110290334.gci") == before)
+check("too big replacement: the old save is still on the card, unchanged", get(f, ("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci")) == before)
 check("too big replacement: backup made first", len(backups()) == 2, backups())
 # restore = copy a backup back onto the card
-out = ssh("cp /flippy/.gcremote/backups/memcard-b/%s /memcard-b/" % backups()[0])
-check("restore a backup with cp", get(f, "/memcard-b/01-GALE-SuperSmashBros0110290334.gci")[64:] == save[64:], out)
+out = ssh(("cp /" + D.FLIPPY + "/.gcremote/backups/" + D.MEMCARD_B + "/%s /" + D.MEMCARD_B + "/") % backups()[0])
+check("restore a backup with cp", get(f, ("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci"))[64:] == save[64:], out)
 check("restore: the save it replaced equals its newest backup, so no second copy", len(backups()) == 2, backups())
 # no backup possible -> no delete
 os.rename(BK, BK + ".moved"); open(BK, "w").close()      # a file where the folder should be
 try:
-    f.delete("/memcard-b/01-GALE-SuperSmashBros0110290334.gci"); check("delete refused without a backup", False)
+    f.delete(("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci")); check("delete refused without a backup", False)
 except ftplib.error_perm as e:
     check("delete refused without a backup, with the reason", "backup" in str(e), str(e))
-out = ssh("rm /memcard-b/01-GALE-SuperSmashBros0110290334.gci")
+out = ssh(("rm /" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci"))
 check("shell rm refused without a backup", "backup" in out, out)
 try:
-    put(f, "/memcard-b/again.gci", save_v2); check("replace refused without a backup", False)
+    put(f, ("/" + D.MEMCARD_B + "/again.gci"), save_v2); check("replace refused without a backup", False)
 except ftplib.error_perm as e:
     check("replace refused without a backup, with the reason", "backup" in str(e), str(e))
-check("save still there after the refusals", get(f, "/memcard-b/01-GALE-SuperSmashBros0110290334.gci")[64:] == save[64:])
+check("save still there after the refusals", get(f, ("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci"))[64:] == save[64:])
 os.remove(BK); os.rename(BK + ".moved", BK)
-back = get(f, "/memcard-b/01-GALE-SuperSmashBros0110290334.gci")
+back = get(f, ("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci"))
 for label, junk in (("not a gci", b"hello"), ("wrong block count", save[:64] + save[64:64 + 8192])):
     try:
-        put(f, "/memcard-b/junk.gci", junk); check("refused: " + label, False)
+        put(f, ("/" + D.MEMCARD_B + "/junk.gci"), junk); check("refused: " + label, False)
     except ftplib.error_perm:
         check("refused: " + label, True)
-check("nothing extra on the card after refusals", len(saves(f, "/memcard-b")) == 1)
+check("nothing extra on the card after refusals", len(saves(f, ("/" + D.MEMCARD_B))) == 1)
 # GameShark .gcs and MaxDrive .sav are converted on import
 g3 = gci(b"GMSE", b"01", b"mario sunshine", 2, 3)
-put(f, "/memcard-b/from-gameshark.gcs", b"GCSAVE" + b"\0" * (0x110 - 6) + g3)
-got = get(f, "/memcard-b/01-GMSE-mario sunshine.gci") if "01-GMSE-mario sunshine.gci" in saves(f, "/memcard-b") else b""
-check(".gcs is converted and imported", got[64:] == g3[64:] and got[:0x35] == g3[:0x35], saves(f, "/memcard-b"))
-f.delete("/memcard-b/01-GMSE-mario sunshine.gci")
+put(f, ("/" + D.MEMCARD_B + "/from-gameshark.gcs"), b"GCSAVE" + b"\0" * (0x110 - 6) + g3)
+got = get(f, ("/" + D.MEMCARD_B + "/01-GMSE-mario sunshine.gci")) if "01-GMSE-mario sunshine.gci" in saves(f, ("/" + D.MEMCARD_B)) else b""
+check(".gcs is converted and imported", got[64:] == g3[64:] and got[:0x35] == g3[:0x35], saves(f, ("/" + D.MEMCARD_B)))
+f.delete(("/" + D.MEMCARD_B + "/01-GMSE-mario sunshine.gci"))
 sav = bytearray(g3[:64])
 sav[6], sav[7] = sav[7], sav[6]
 for i in range(0x2C, 0x40, 2):
     sav[i], sav[i + 1] = sav[i + 1], sav[i]
-put(f, "/memcard-b/from-maxdrive.sav", b"\0" * 0x80 + bytes(sav) + g3[64:])
-got = get(f, "/memcard-b/01-GMSE-mario sunshine.gci") if "01-GMSE-mario sunshine.gci" in saves(f, "/memcard-b") else b""
+put(f, ("/" + D.MEMCARD_B + "/from-maxdrive.sav"), b"\0" * 0x80 + bytes(sav) + g3[64:])
+got = get(f, ("/" + D.MEMCARD_B + "/01-GMSE-mario sunshine.gci")) if "01-GMSE-mario sunshine.gci" in saves(f, ("/" + D.MEMCARD_B)) else b""
 check(".sav (byte-swapped fields) is converted and imported", got[64:] == g3[64:] and got[:0x35] == g3[:0x35] and got[0x38:0x3A] == g3[0x38:0x3A], (got[:64].hex(), g3[:64].hex()))
-f.delete("/memcard-b/01-GMSE-mario sunshine.gci")
+f.delete(("/" + D.MEMCARD_B + "/01-GMSE-mario sunshine.gci"))
 save2 = gci(b"GZLE", b"01", b"gczelda", 2, 9)
-put(f, "/memcard-b/z.gci", save2)
-check("second save", len(saves(f, "/memcard-b")) == 2)
-for label, fn in (("mkdir on a memory card", lambda: f.mkd("/memcard-b/folder")),
-                  ("rename a save", lambda: f.rename("/memcard-b/01-GZLE-gczelda.gci", "/memcard-b/x.gci")),
-                  ("resume upload", lambda: f.storbinary("STOR /memcard-b/r.gci", io.BytesIO(save2), rest=100))):
+put(f, ("/" + D.MEMCARD_B + "/z.gci"), save2)
+check("second save", len(saves(f, ("/" + D.MEMCARD_B))) == 2)
+for label, fn in (("mkdir on a memory card", lambda: f.mkd(("/" + D.MEMCARD_B + "/folder"))),
+                  ("rename a save", lambda: f.rename(("/" + D.MEMCARD_B + "/01-GZLE-gczelda.gci"), ("/" + D.MEMCARD_B + "/x.gci"))),
+                  ("resume upload", lambda: f.storbinary(("STOR /" + D.MEMCARD_B + "/r.gci"), io.BytesIO(save2), rest=100))):
     try:
         fn(); check("refused: " + label, False)
     except ftplib.error_perm:
         check("refused: " + label, True)
 # copy a save to an SD card and back with the shell
-out = ssh("cp /memcard-b/01-GZLE-gczelda.gci /sd-slot-a/ && rm /memcard-b/01-GZLE-gczelda.gci && ls /memcard-b")
+out = ssh(("cp /" + D.MEMCARD_B + "/01-GZLE-gczelda.gci /" + D.SDCARD_A + "/ && rm /" + D.MEMCARD_B + "/01-GZLE-gczelda.gci && ls /" + D.MEMCARD_B))
 check("cp save to SD, rm from card", open(os.path.join(RUN, "sda:", "01-GZLE-gczelda.gci"), "rb").read()[64:] == save2[64:] and "gczelda" not in out, out)
-out = ssh("cp /sd-slot-a/01-GZLE-gczelda.gci /memcard-b/ && ls /memcard-b")
+out = ssh(("cp /" + D.SDCARD_A + "/01-GZLE-gczelda.gci /" + D.MEMCARD_B + "/ && ls /" + D.MEMCARD_B))
 check("cp from SD imports onto the card", "01-GZLE-gczelda.gci" in out, out)
 os.remove(os.path.join(RUN, "sda:", "01-GZLE-gczelda.gci"))
 # card.raw: the whole card as a Dolphin raw image
-check("card.raw listed with the card's size", names(f, "/memcard-b").get("card.raw") == 256 * 8192, names(f, "/memcard-b"))
-raw = get(f, "/memcard-b/card.raw")
+check("card.raw listed with the card's size", names(f, ("/" + D.MEMCARD_B)).get("card.raw") == 256 * 8192, names(f, ("/" + D.MEMCARD_B)))
+raw = get(f, ("/" + D.MEMCARD_B + "/card.raw"))
 bad, inraw = read_raw(raw)
 check("card.raw passes Dolphin's checks", bad == [] and len(raw) == 256 * 8192, bad)
-mine = {n: get(f, "/memcard-b/" + n) for n in saves(f, "/memcard-b")}
+mine = {n: get(f, ("/" + D.MEMCARD_B + "/") + n) for n in saves(f, ("/" + D.MEMCARD_B))}
 check("card.raw holds exactly the saves on the card", set(inraw) == set(mine) and
       all(inraw[n][64:] == mine[n][64:] and inraw[n][:0x36] == mine[n][:0x36] and inraw[n][0x38:64] == mine[n][0x38:64] for n in mine), (sorted(inraw), sorted(mine)))
-out = ssh("cp /memcard-b/card.raw /sd-slot-a/ && ls -l /sd-slot-a/card.raw")
+out = ssh(("cp /" + D.MEMCARD_B + "/card.raw /" + D.SDCARD_A + "/ && ls -l /" + D.SDCARD_A + "/card.raw"))
 check("cp card.raw to an SD card", open(os.path.join(RUN, "sda:", "card.raw"), "rb").read() == raw, out)
 os.remove(os.path.join(RUN, "sda:", "card.raw"))
 try:
-    f.delete("/memcard-b/card.raw"); check("card.raw cannot be deleted", False)
+    f.delete(("/" + D.MEMCARD_B + "/card.raw")); check("card.raw cannot be deleted", False)
 except ftplib.error_perm:
     check("card.raw cannot be deleted", True)
 b1 = set(backups())
-put(f, "/memcard-b/MemoryCardB.USA.raw", raw)
-check("raw upload of the same card: every save unchanged, nothing written or backed up", saves(f, "/memcard-b") == {n: len(mine[n]) for n in mine} and not (set(backups()) - b1), sorted(set(backups()) - b1))
-check("raw upload of the same card: contents unchanged", all(get(f, "/memcard-b/" + n) == mine[n] for n in mine))
-for n in mine: f.delete("/memcard-b/" + n)
-put(f, "/memcard-b/back.raw", raw)
-check("raw upload onto an empty card brings every save back", {n: get(f, "/memcard-b/" + n) for n in saves(f, "/memcard-b")} == mine, sorted(saves(f, "/memcard-b")))
+put(f, ("/" + D.MEMCARD_B + "/MemoryCardB.USA.raw"), raw)
+check("raw upload of the same card: every save unchanged, nothing written or backed up", saves(f, ("/" + D.MEMCARD_B)) == {n: len(mine[n]) for n in mine} and not (set(backups()) - b1), sorted(set(backups()) - b1))
+check("raw upload of the same card: contents unchanged", all(get(f, ("/" + D.MEMCARD_B + "/") + n) == mine[n] for n in mine))
+for n in mine: f.delete(("/" + D.MEMCARD_B + "/") + n)
+put(f, ("/" + D.MEMCARD_B + "/back.raw"), raw)
+check("raw upload onto an empty card brings every save back", {n: get(f, ("/" + D.MEMCARD_B + "/") + n) for n in saves(f, ("/" + D.MEMCARD_B))} == mine, sorted(saves(f, ("/" + D.MEMCARD_B))))
 for label, junk in (("bad header checksum", raw[:0x1FC] + b"\0\0\0\0" + raw[0x200:]), ("odd size", raw[:-8192]),
                     ("broken directory and BAT", raw[:8192] + bytes(4 * 8192) + raw[5 * 8192:])):
     try:
-        put(f, "/memcard-b/junk.raw", junk); check("raw refused: " + label, False)
+        put(f, ("/" + D.MEMCARD_B + "/junk.raw"), junk); check("raw refused: " + label, False)
     except ftplib.error_perm as e:
         check("raw refused: " + label, ".raw" in str(e), str(e))
-check("refused raw images change nothing", {n: get(f, "/memcard-b/" + n) for n in saves(f, "/memcard-b")} == mine)
+check("refused raw images change nothing", {n: get(f, ("/" + D.MEMCARD_B + "/") + n) for n in saves(f, ("/" + D.MEMCARD_B))} == mine)
 g4 = gci(b"GFZE", b"8P", b"f-zero", 4, 11)
-put(f, "/memcard-b/indep.raw", make_raw([g4, mine["01-GZLE-gczelda.gci"]]))
-check("raw image from another writer (second directory copy) imports", get(f, "/memcard-b/8P-GFZE-f-zero.gci")[64:] == g4[64:] and len(saves(f, "/memcard-b")) == 3, sorted(saves(f, "/memcard-b")))
-before = {n: get(f, "/memcard-b/" + n) for n in saves(f, "/memcard-b")}
+put(f, ("/" + D.MEMCARD_B + "/indep.raw"), make_raw([g4, mine["01-GZLE-gczelda.gci"]]))
+check("raw image from another writer (second directory copy) imports", get(f, ("/" + D.MEMCARD_B + "/8P-GFZE-f-zero.gci"))[64:] == g4[64:] and len(saves(f, ("/" + D.MEMCARD_B))) == 3, sorted(saves(f, ("/" + D.MEMCARD_B))))
+before = {n: get(f, ("/" + D.MEMCARD_B + "/") + n) for n in saves(f, ("/" + D.MEMCARD_B))}
 try:
-    put(f, "/memcard-b/huge.raw", make_raw([gci(b"GHUG", b"01", b"huge", 245, 3)])); check("raw with no room refused", False)
+    put(f, ("/" + D.MEMCARD_B + "/huge.raw"), make_raw([gci(b"GHUG", b"01", b"huge", 245, 3)])); check("raw with no room refused", False)
 except ftplib.error_perm as e:
-    check("raw with no room refused before anything changes", "Not enough room" in str(e) and {n: get(f, "/memcard-b/" + n) for n in saves(f, "/memcard-b")} == before, str(e))
-f.delete("/memcard-b/8P-GFZE-f-zero.gci")
+    check("raw with no room refused before anything changes", "Not enough room" in str(e) and {n: get(f, ("/" + D.MEMCARD_B + "/") + n) for n in saves(f, ("/" + D.MEMCARD_B))} == before, str(e))
+f.delete(("/" + D.MEMCARD_B + "/8P-GFZE-f-zero.gci"))
 b0 = set(backups())
-f.delete("/memcard-b/01-GALE-SuperSmashBros0110290334.gci")
+f.delete(("/" + D.MEMCARD_B + "/01-GALE-SuperSmashBros0110290334.gci"))
 added = sorted(set(backups()) - b0)
 check("delete of a save equal to its newest backup: no second copy, the backup is that save", not added and any(open(os.path.join(BK, n), "rb").read()[64:] == back[64:] for n in backups() if "SuperSmashBros" in n), added)
-f.delete("/memcard-b/01-GZLE-gczelda.gci")
-check("delete saves", saves(f, "/memcard-b") == {})
+f.delete(("/" + D.MEMCARD_B + "/01-GZLE-gczelda.gci"))
+check("delete saves", saves(f, ("/" + D.MEMCARD_B)) == {})
 # card full
 big = gci(b"GBIG", b"01", b"big", 200, 1)
-put(f, "/memcard-b/big.gci", big)
+put(f, ("/" + D.MEMCARD_B + "/big.gci"), big)
 try:
-    put(f, "/memcard-b/big2.gci", gci(b"GBG2", b"01", b"big2", 100, 2)); check("full card refuses", False)
+    put(f, ("/" + D.MEMCARD_B + "/big2.gci"), gci(b"GBG2", b"01", b"big2", 100, 2)); check("full card refuses", False)
 except ftplib.error_perm:
     check("full card refuses", True)
-f.delete("/memcard-b/01-GBIG-big.gci")
-out = ssh("format memcard-b memcard-b")
+f.delete(("/" + D.MEMCARD_B + "/01-GBIG-big.gci"))
+out = ssh(("format " + D.MEMCARD_B + " " + D.MEMCARD_B))
 check("memory cards are not formatted", "Only SD cards" in out, out)
 os.remove(os.path.join(RUN, "mcb.present"))
 time.sleep(3.3)
-check("removed memory card disappears", "mcb" not in names(f, "/"))
+check("removed memory card disappears", D.MEMCARD_B not in names(f, "/"))
 f.quit()
 print("\nmemcard: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
