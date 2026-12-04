@@ -84,4 +84,11 @@ static inline s32 if_config(char *ip, char *nm, char *gw, bool dhcp)
 	strcpy(ip, "127.0.0.1"); strcpy(nm, "255.0.0.0"); strcpy(gw, "127.0.0.1");
 	return 0;
 }
+/* libogc2's netif names: the Broadband Adapter is "en" and its index 1 (the test build has just that one) */
+static inline char *if_indextoname(unsigned ifindex, char *ifname)
+{
+	if (ifindex != 1) return NULL;
+	strcpy(ifname, "en0");
+	return ifname;
+}
 #endif
