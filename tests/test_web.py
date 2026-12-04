@@ -334,6 +334,16 @@ code = sa.p.wait(25) if sa.p.poll() is None else sa.p.returncode
 check("... and when it is quiet again the update is installed", code == 77, code)
 sa.stop()
 
+# by hand, the update note cannot be written: update-tried is not left marked (the automatic mode would skip the tag for good)
+mn = tempfile.mkdtemp(prefix="websrv.", dir=PARENT)
+os.makedirs(os.path.join(mn, "flippyroot", ".gcremote", "update"))                       # a folder where the note should be
+sm_ = Server("flippy:/apps/gcremote/default.dol", run=mn, env={}, ini="[update]\nmode = off\n")
+open(os.path.join(mn, "flippyroot", "apps", "gcremote", "default.dol"), "wb").write(dol)
+out = ssh("update install")
+check("by hand with no note possible: an error, nothing started", "update note" in out and sm_.p.poll() is None, out)
+check("... update-tried is not left behind", not os.path.exists(os.path.join(mn, "flippyroot", ".gcremote", "update-tried")), os.listdir(os.path.join(mn, "flippyroot", ".gcremote")))
+sm_.stop()
+
 # update-tried that cannot be read (not "missing") or written: nothing is installed by itself
 ut = tempfile.mkdtemp(prefix="websrv.", dir=PARENT)
 os.makedirs(os.path.join(ut, "flippyroot", ".gcremote", "update-tried"))                 # a folder where the file should be: a read fails, but not with "missing"
