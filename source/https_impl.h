@@ -510,7 +510,7 @@ static const char *update_install(const release_info *ri, flippyfileinfo *fi, te
 		say("Update %s saved as %s\n", ri->tag, next);
 		update_note(t, "Starting %s. It replaces %s once it has run for a minute.\n", ri->tag, target);
 		u32 len;
-		err = start_dol(next, fi, &len);
+		err = start_dol(next, fi, &len, NULL);
 	}
 	atomic_store(&busy, 0);
 	return err;

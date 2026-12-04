@@ -920,7 +920,7 @@ static void save_write_end(void) { atomic_fetch_sub(&saves_writing, 1); }
 /* File transfers running right now, for the Leave overlay and the refusal of remote exits (PLAN-crt-video.md 5.9): one xfer_begin and exactly one xfer_end each, on every
  * exit path. FTP RETR and STOR, copies, SCP, SFTP file handles and SMB file handles count; no slot table, no speed, no per-client data. */
 static atomic_int xfers_running;
-static int leave_force;                   /* leaving on purpose with something running (the START hold, or a FORCE command): do_action does not wait for a save write */
+static atomic_int leave_force;            /* leaving on purpose with something running (the START hold, or a FORCE command): do_action does not wait for a save write. Set only together with the accepted action (request_action_f) */
 static void xfer_begin(void) { atomic_fetch_add(&xfers_running, 1); }
 static void xfer_end(void) { atomic_fetch_sub(&xfers_running, 1); }
 static u8 *run_image;
@@ -955,8 +955,13 @@ static u32 now_ms(void)
 
 #include "gba_impl.h"
 
-/* Only the first request wins. For ACT_RUN the image is handed over with it. */
-static int request_action(int act, u8 *img, u32 len, const char *name)
+/* Leaving on purpose with something running (a FORCE command, or the START hold): `on` and the warning text for the log. It takes effect only when the action is really accepted,
+ * so a FORCE command that fails (a missing file, "already stopping") leaves no flag and no false warning behind. */
+typedef struct { int on; char warn[200]; } exit_force;
+
+/* Only the first request wins. For ACT_RUN the image is handed over with it. With `ef` on, an accepted request sets leave_force (before the action is visible to the main
+ * thread, so do_action does not wait for a save write) and logs the warning; a refused one does neither. */
+static int request_action_f(int act, u8 *img, u32 len, const char *name, const exit_force *ef)
 {
 	LWP_MutexLock(sess_lock);
 	int ok = pending_action == ACT_NONE;
@@ -966,11 +971,14 @@ static int request_action(int act, u8 *img, u32 len, const char *name)
 			run_len = len;
 			snprintf(run_name, sizeof(run_name), "%s", name);
 		}
+		if (ef && ef->on) atomic_store(&leave_force, 1);
 		pending_action = act;
 	}
 	LWP_MutexUnlock(sess_lock);
+	if (ok && ef && ef->on) say_warn("%s", ef->warn);
 	return ok;
 }
+static int request_action(int act, u8 *img, u32 len, const char *name) { return request_action_f(act, img, len, name, NULL); }
 
 /* ---------- card I/O in the background ----------
  * One worker does the card reads and writes handed to it, so a transfer can read the next block
@@ -1564,7 +1572,7 @@ static void site_info(session *s)
 /* Reads a DOL from a card into memory and hands it to the main thread to start. */
 /* Reads and checks a DOL and asks the main thread to start it. NULL when that is under way,
  * else why not. */
-static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out)
+static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out, const exit_force *ef)
 {
 	static char why[96];
 	vfile vf;
@@ -1586,7 +1594,7 @@ static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out)
 	if (r) { free(img); return "read error on card"; }
 	const char *bad = dol_check(img, len);
 	if (bad) { free(img); snprintf(why, sizeof(why), "cannot start it: %s", bad); return why; }
-	if (!request_action(ACT_RUN, img, len, path)) { free(img); return "already stopping or restarting"; }
+	if (!request_action_f(ACT_RUN, img, len, path, ef)) { free(img); return "already stopping or restarting"; }
 	*len_out = len;
 	return NULL;
 }
@@ -1626,11 +1634,13 @@ static int strip_force(char *s)
 
 /* The remote ways out (SITE EXIT, REBOOT, RESTART, RUN and the shell's stop, reboot, restart, run) are refused while a transfer or a save write runs, unless the command
  * ends in FORCE (PLAN-crt-video.md 5.9 part 9). Returns 1 = refused: msg holds the reply text, nothing was changed. 0 = go ahead: with FORCE and something running, note holds
- * " (FORCE: 2 transfers and 1 save write are cut)", the warning is in the log and leave_force is set so do_action does not wait for a save write. `upper`: FORCE in capitals (FTP). */
-static int exit_gate(const char *peer, const char *cmd, int force, int upper, char *msg, size_t n, char *note, size_t nn)
+ * " (FORCE: 2 transfers and 1 save write are cut)" and `ef` says so: the caller hands it to the action (request_action_f, start_dol, restart_self), which sets leave_force and
+ * logs the warning only once the action is accepted. `upper`: FORCE in capitals (FTP). */
+static int exit_gate(const char *peer, const char *cmd, int force, int upper, char *msg, size_t n, char *note, size_t nn, exit_force *ef)
 {
 	char busy[96];
 	note[0] = 0;
+	ef->on = 0; ef->warn[0] = 0;
 	tv_busy_text(busy, sizeof(busy), xfers_running, saves_writing);
 	if (!busy[0]) return 0;
 	if (!force) {
@@ -1648,25 +1658,25 @@ static int exit_gate(const char *peer, const char *cmd, int force, int upper, ch
 	if (p) strcpy(p, " was running");
 	else if ((p = strstr(was, " are running"))) strcpy(p, " were running");
 	snprintf(note, nn, " (FORCE: %s)", cut);
-	say_warn("Left gcremote on purpose by a FORCE command from %s while %s\n", peer, was);
-	leave_force = 1;
+	snprintf(ef->warn, sizeof(ef->warn), "Left gcremote on purpose by a FORCE command from %s while %s\n", peer, was);
+	ef->on = 1;
 	return 0;
 }
 
-static const char *restart_self(flippyfileinfo *fi)
+static const char *restart_self(flippyfileinfo *fi, const exit_force *ef)
 {
 	char path[PATH_MAX_LEN];
 	u32 len;
 	if (own_path(path)) return "gcremote does not know which file it was started from: start it again by hand";
-	return start_dol(path, fi, &len);
+	return start_dol(path, fi, &len, ef);
 }
 
-static void site_run(session *s, const char *arg)
+static void site_run(session *s, const char *arg, const exit_force *ef)
 {
 	char path[PATH_MAX_LEN];
 	u32 len = 0;
 	if (!*arg || join_path(s->cwd, arg, path) < 0) { reply(s, "550 Cannot open file"); return; }
-	const char *why = start_dol(path, s->fi, &len);
+	const char *why = start_dol(path, s->fi, &len, ef);
 	if (why) { reply(s, "%s %s", strstr(why, "already") ? "450" : "550", why); return; }
 	reply(s, "200 Starting %s (%u bytes). This connection will close.", path, len);
 }
@@ -1864,9 +1874,10 @@ static void cmd_site(session *s, char *arg)
 	else if (!strcmp(sub, "RUN")) {
 		int force = strip_force(rest);
 		char cmd[PATH_MAX_LEN + 16], msg[200], note[120];
+		exit_force ef;
 		snprintf(cmd, sizeof(cmd), "SITE RUN %s", rest);
-		if (exit_gate(s->peer, cmd, force, 1, msg, sizeof(msg), note, sizeof(note))) reply(s, "450 %s", msg);
-		else site_run(s, rest);
+		if (exit_gate(s->peer, cmd, force, 1, msg, sizeof(msg), note, sizeof(note), &ef)) reply(s, "450 %s", msg);
+		else site_run(s, rest, &ef);
 	}
 	else if (!strcmp(sub, "SCREENSHOT")) {
 		char shot[PATH_MAX_LEN];
@@ -1876,19 +1887,20 @@ static void cmd_site(session *s, char *arg)
 	else if (!strcmp(sub, "RESTART") || !strcmp(sub, "EXIT") || !strcmp(sub, "REBOOT")) {
 		int force = strip_force(rest);
 		char cmd[24], msg[200], note[120];
+		exit_force ef;
 		snprintf(cmd, sizeof(cmd), "SITE %s", sub);
-		if (exit_gate(s->peer, cmd, force, 1, msg, sizeof(msg), note, sizeof(note))) { reply(s, "450 %s", msg); return; }
+		if (exit_gate(s->peer, cmd, force, 1, msg, sizeof(msg), note, sizeof(note), &ef)) { reply(s, "450 %s", msg); return; }
 		const char *wait = note[0] ? note : saves_writing ? " (after the save write that is running)" : "";
 		if (!strcmp(sub, "RESTART")) {
-			const char *why = restart_self(s->fi);
+			const char *why = restart_self(s->fi, &ef);
 			reply(s, why ? "550 %s" : "200 Restarting gcremote%s. This connection will close.", why ? why : wait);
 		}
 		else if (!strcmp(sub, "EXIT")) {
-			if (request_action(ACT_EXIT, NULL, 0, NULL)) reply(s, "200 Leaving gcremote%s. This connection will close.", wait);
+			if (request_action_f(ACT_EXIT, NULL, 0, NULL, &ef)) reply(s, "200 Leaving gcremote%s. This connection will close.", wait);
 			else reply(s, "450 Already stopping or restarting");
 		}
 		else {
-			if (request_action(ACT_REBOOT, NULL, 0, NULL)) reply(s, "200 Resetting the console%s. This connection will close.", wait);
+			if (request_action_f(ACT_REBOOT, NULL, 0, NULL, &ef)) reply(s, "200 Resetting the console%s. This connection will close.", wait);
 			else reply(s, "450 Already stopping or restarting");
 		}
 	}
@@ -2203,7 +2215,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		say("Settings saved\n");
 		if (!restart) { menu_open = 0; tv_update_ask = 0; return; }
 		static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
-		const char *why = restart_self(&fi);
+		const char *why = restart_self(&fi, NULL);
 		if (why) { say("Restart: %s\n", why); menu_msg = "Saved. Start gcremote again to use them"; }
 		else menu_open = 0;
 	}
@@ -2256,11 +2268,12 @@ static void leave_key(u32 down, u32 held)
 	switch (tv_leave_step(hold, xf, sv)) {
 	case TV_LEAVE_GO: {
 		char c[120];
+		exit_force ef;
 		leave_counts_text(c, sizeof(c));
-		say_warn("Left gcremote on purpose while %s\n", c);
-		leave_force = 1;
+		ef.on = 1;
+		snprintf(ef.warn, sizeof(ef.warn), "Left gcremote on purpose while %s\n", c);
 		leave_open = 0; leave_since = 0;
-		request_action(ACT_EXIT, NULL, 0, NULL);
+		request_action_f(ACT_EXIT, NULL, 0, NULL, &ef);                   /* the flag and the warning only when the request is accepted */
 		return;
 	}
 	case TV_LEAVE_NOW:
