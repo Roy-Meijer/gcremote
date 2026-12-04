@@ -566,6 +566,7 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 	}
 	rep->data = buf;
 	rep->data_length = len;
+	net_count_tx(len);                                        /* the payload only: the small SMB control traffic is not counted, so the number is about 1 to 2 percent low */
 	return 0;
 }
 
@@ -592,6 +593,7 @@ static int smb_write_run(struct smb2_server *srv, struct smb2_context *smb2, str
 	h->mtime = time(NULL);
 	smb_dc_forget();
 	rep->count = req->length;
+	net_count_rx(req->length);
 	return 0;
 }
 
