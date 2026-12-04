@@ -21,7 +21,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/gcloader` | GC Loader SD card |
   | `/mmce-a`, `/mmce-b`, `/mmce-sp2` | the SD card inside an MMCE memory card emulator (such as the MemCard PRO GC); its current virtual card also shows as `/memcard-a` or `/memcard-b` |
   | `/disc` | the disc in the original drive, as `<title> [<ID>].iso` (read only) |
-  | `/gba-player` | the GBA cartridge in a Game Boy Player (no cable, no Player disc), see below |
+  | `/gb-player` | the GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (no cable, no Player disc), see below |
   | `/gba-link-2` to `/gba-link-4` | a GBA on the link cable in controller port 2 to 4 |
 
 - Copy and move between cards, rename, delete, resume interrupted transfers
@@ -33,17 +33,29 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   Download to back up, upload to restore. `.gcs` (GameShark) and `.sav` (MaxDrive / Action Replay)
   are converted on upload. Uploading a save that is already on the card replaces it.
   `card.raw` is the whole card as one Dolphin image; uploading a `.raw` imports every save in it.
-- **GBA cartridges:** in a Game Boy Player (`/gba-player`) or in a GBA on the link cable (`/gba-link-2` to `-4`).
-  The folder shows the cartridge as `<title> [<ID>].gba`, its save as `.sav` and `gba_bios.bin`.
-  The ROM is dumped once and then read from `.gcremote/gba`: 16 MB takes about 4 minutes in the Player
-  and about 25 over the cable. Uploading a `.sav` of the right size writes it to the cartridge,
-  deleting it clears it; the old save is backed up first.
-  The Player's GBA is started by gcremote itself, with a small program sent over the Player's serial port.
-  It is switched on only while it is needed (the first look at a cartridge takes about 8 seconds) and off
-  again after 20 seconds, so cartridges can be swapped while gcremote runs.
-- **Save backups:** before a save is deleted or replaced, a copy goes to
-  `.gcremote/backups/memcard-a` (or `memcard-b`) on the card gcremote was started from.
-  If that copy cannot be made, nothing is changed. To restore, copy the file back to `/memcard-a` or `/memcard-b`.
+- **Cartridges:** a GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (`/gb-player`), or a GBA on
+  the link cable (`/gba-link-2` to `-4`). The folder shows the cartridge as `<title>.gb` or `<title> [<ID>].gba`
+  and its save as `.sav`; a GBA also shows `gba_bios.bin`.
+  - **The save** is read when the cartridge goes in and kept in memory, so copying it is instant.
+    Copy a `.sav` into the folder, under any name, and it is written to the cartridge (the size must match);
+    deleting it clears it. The old save is backed up first, the new one is read back from the cartridge and
+    compared, and if that goes wrong the old one is put back. Writing a save to a Game Boy cartridge takes
+    about a minute for 32 KB, so a copy may seem to hang at 100% for that long.
+  - **The ROM** is read from the cartridge every time you copy it: 16 MB takes about 4 minutes in the Player
+    and about 25 over the cable, a Game Boy game about 2 minutes per MB. While the cartridge stays in, the last ROM read may
+    stay in memory for the next copy. With `cache_roms = on` it is kept on the card gcremote was started from,
+    so the next copy is fast.
+  - **Game Boy cartridges** need the Player in Game Boy mode before the cartridge goes in: start gcremote
+    with the slot empty, then put the cartridge in (a cartridge that was already in is read after taking it out
+    and putting it in again). `[gameboy] player = gba` leaves Game Boy cartridges alone.
+  - The Player's GBA is started by gcremote itself, with a small program sent over the Player's serial port.
+    It is switched on only while it is needed (the first look at a GBA cartridge takes about 8 seconds) and off
+    again after 20 seconds, so cartridges can be swapped while gcremote runs.
+- **Save backups:** before a save (memory card, GBA or Game Boy cartridge) is deleted or replaced, a copy goes to
+  `.gcremote/backups/` on the card gcremote was started from, one folder per kind (`memcard-a`, `memcard-b`,
+  `gba`, `gb`). If that copy cannot be made, nothing is changed. A save that is the same as the newest backup
+  is not copied again, and only the newest 20 backups of each save are kept.
+  To restore, copy the file back to the memory card or cartridge folder.
   With `[backup] target = \\\\pc\\share\\folder` in `config.ini` every backup is also copied to a PC or NAS
   (tried again every 10 minutes while the PC is off; `backup now` tries at once).
 - **Shell** (SSH or telnet): `ls cd cp mv rm mkdir cat head tail hexdump md5sum crc32 vi df cards
@@ -55,7 +67,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   (fetches the files, no history or pushing), and `update`, which installs the newest gcremote release
   from GitHub: checksum checked, the new build started, and the old file replaced only after the new one has run a minute
 - **Screenshots** of the TV picture as a 640x480 PNG (`screenshot`, or `SITE SCREENSHOT` over FTP)
-- **Game Boy Player** detection (`gbp`)
+- **Game Boy Player** check (`gbp`)
 
 ## Play from the console in Dolphin or mGBA
 
@@ -88,38 +100,26 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | `[security]` | `password`: one password for FTP, telnet, SSH, SFTP and SMB (also set with `passwd`) |
 | `[ftp]` `[telnet]` `[ssh]` `[netbios]` | `enabled` |
 | `[smb]` | `enabled`, `guest` |
-| `[clock]` | `timezone` (`+60 eu`), `sync` |
-| `[memcard]` | `backup` (copy before delete or replace), `replace` (uploads may replace saves) |
-| `[backup]` | `target` (`\\pc\share\folder`), `user`, `password`: copy every save backup to a PC or NAS |
+| `[clock]` | `timezone` (`auto`: looked up online from the internet address, or hours from UTC: `+1`, `-5`, `+5:30`; add `eu` for European summer time), `sync` |
+| `[memcard]` | `replace` (uploads may replace saves) |
+| `[backup]` | `autobackup_saves` (on: copy a save before it is replaced or deleted), `save_backups_kept` (per save, 0 keeps all), `cache_roms` (off: copying a cartridge ROM always reads the cartridge), `target` (`\\pc\share\folder`), `user`, `password`: copy every save backup to a PC or NAS |
 | `[disc]` | `enabled`: look for the original disc drive |
-| `[gba]` | `enabled`: look for a Game Boy Player and for a GBA on the link cable |
+| `[gba]` | `enabled`: look for a GBA on the link cable |
+| `[gameboy]` | `player`: `gb` (GBA and Game Boy cartridges in a Game Boy Player), `gba` (GBA only) or `off` |
 | `[cards]` | `sd_sectors`: SD card sectors per read (8 to 128; more is faster, some adapters fail at 64). `bench <file>` measures it |
 | `[update]` | `repo`: the GitHub repository `update` looks in |
 
-Also in `.gcremote/`: the SSH host key and `backups/`.
-
-## Build
-
-Needs [devkitPPC](https://devkitpro.org) with [libogc2](https://github.com/extremscorner/libogc2), and devkitARM for the program sent to the GBA.
-
-```
-git clone --recursive https://github.com/Roy-Meijer/gcremote
-cd gcremote
-make
-```
-
-`tests/run.sh <temp dir>` builds a Linux version with emulated cards and runs the protocol tests
-(needs gcc, python3, the OpenSSH client, sshpass and smbclient).
-`tools/deploy.py` installs a new build on a running console over FTP and only replaces the
-working copy once the new build answers.
-
-A release is tagged `v<VERSION>` (the `VERSION` in `source/main.c`) and carries the two files `make dist` makes:
-`gcremote-<VERSION>.zip` and `gcremote.dol` (the one `update` downloads).
+Also in `.gcremote/`: `config-example.ini` (every setting with its explanation, always the current one), the SSH host key and `backups/`.
+When gcremote is updated, settings that are new are added to your `config.ini` with their explanation; your own values are kept.
 
 ## Not tested on real hardware yet
 
 These work in the emulated test setup but have not run on a console yet:
 
+- Writing a save to a Game Boy or Game Boy Color cartridge (reading is tested on a console)
+- Clearing a save through the Game Boy Player (reading the ROM, the save and the BIOS, and writing a GBA save are tested)
+- `cache_roms` off (copying a ROM straight from the cartridge) and the saves kept in memory
+- The timezone lookup (`timezone = auto`) and the config.ini upgrade
 - GC Loader, MMCE memory card emulators; the disc drive without a FlippyDrive (with one it is tested)
 - Writing to a real memory card (import, replace, delete, `card.raw` upload); reading and `card.raw` download are tested
 - The settings menu on the TV, a fixed IP address, services switched off
@@ -129,9 +129,12 @@ These work in the emulated test setup but have not run on a console yet:
 - Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
 - Network adapters other than the Broadband Adapter (W5500, W6100/W6300, ENC28J60): libogc2 looks for them, so they should work
 - The GBA link cable (`/gba-link-2` to `-4`, tested with an emulated GBA)
-- Clearing a save through the Game Boy Player (reading the ROM, the save and the BIOS, and writing a save are tested)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers)
+
+## Developing
+
+Build instructions, the tests and the developer tools are in [DEVELOPING.md](DEVELOPING.md).
 
 ## License
 
