@@ -98,7 +98,7 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 	if (scp_byte(t) != 0) return -1;                     /* the 0 behind the data */
 	if (bad || r < 0) { scp_error(t, "write error on card"); return 1; }
 	if (r > 0) { scp_error(t, refusal_text(r)); return 1; }
-	say("%s: received %s (%llu bytes)\n", svc(t->s), path, (unsigned long long)size);
+	say_c(t->s, "%s: received %s (%llu bytes)\n", svc(t->s), path, (unsigned long long)size);
 	return 0;
 }
 
@@ -191,7 +191,7 @@ static int scp_send_path(scp_ctx *c, const char *path, const char *name, int top
 	if (r || t->closed) return -1;
 	scp_ok(t);
 	if (scp_ack(t)) return -1;
-	say("%s: sent %s (%llu bytes)\n", svc(t->s), path, (unsigned long long)vf.size);
+	say_c(t->s, "%s: sent %s (%llu bytes)\n", svc(t->s), path, (unsigned long long)vf.size);
 	return 0;
 }
 

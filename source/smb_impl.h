@@ -51,8 +51,20 @@ static smb_open smb_files[SMB_MAX_OPEN];
 static session smb_sess;                 /* buffers for moves across cards */
 static void *smb_scratch;                /* last reply buffer: libsmb2 does not free it */
 static atomic_int smb_running;
-static struct smb2_context *smb_ctx[4];  /* accepted clients, until destroyed */
-static u32 smb_seen[4];                  /* when each last sent something */
+#define SMB_MAX_CLIENTS 4
+static struct smb2_context *smb_ctx[SMB_MAX_CLIENTS];  /* accepted clients, until destroyed */
+static u32 smb_seen[SMB_MAX_CLIENTS];                  /* when each last sent something */
+
+/* a log line of an SMB client: its number is its slot in smb_ctx[] plus one (a line before the client has a slot stays a system line) */
+static void say_smb(const struct smb2_context *ctx, const char *fmt, ...)
+{
+	int client = TV_CL_NONE;
+	for (int i = 0; i < SMB_MAX_CLIENTS && ctx; i++) if (smb_ctx[i] == ctx) client = tv_client_byte(TV_PROTO_SMB, i + 1);
+	va_list ap;
+	va_start(ap, fmt);
+	say_level(0, client, fmt, ap);
+	va_end(ap);
+}
 
 #ifndef GCREMOTE_HOST
 int gethostname(char *name, size_t len)           /* libsmb2 links to it; libogc has none */
@@ -243,7 +255,7 @@ static int smb_authorize(struct smb2_server *srv, struct smb2_context *smb2, con
 {
 	srv->allow_anonymous = !ssh_password[0] && cfg.smb_guest;    /* guests only while no password is set */
 	smb2_set_password(smb2, smb_password());
-	say("SMB: login %s%s%s\n", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
+	say_smb(smb2, "SMB: login %s%s%s\n", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
 	return 0;
 }
 
@@ -259,7 +271,7 @@ static int smb_tree_connect(struct smb2_server *srv, struct smb2_context *smb2, 
 static int smb_destroyed(struct smb2_server *srv, struct smb2_context *smb2)
 {
 	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used && smb_files[i].ctx == smb2) smb_release(&smb_files[i]);
-	for (int i = 0; i < 4; i++) if (smb_ctx[i] == smb2) { smb_ctx[i] = NULL; smb_conns--; }
+	for (int i = 0; i < SMB_MAX_CLIENTS; i++) if (smb_ctx[i] == smb2) { smb_ctx[i] = NULL; smb_conns--; }
 	return 0;
 }
 
@@ -947,7 +959,7 @@ static struct smb2_server_request_handlers smb_handlers = {
 static void smb_new_client(struct smb2_context *smb2, void *arg)
 {
 	int free_slot = -1, quiet = -1;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < SMB_MAX_CLIENTS; i++) {
 		if (!smb_ctx[i]) free_slot = i;
 		else if (now_ms() - smb_seen[i] > SMB_QUIET_MS && (quiet < 0 || smb_seen[i] < smb_seen[quiet])) quiet = i;
 	}
@@ -966,7 +978,7 @@ static void smb_new_client(struct smb2_context *smb2, void *arg)
 
 static void smb_activity(struct smb2_server *srv, fd_set *rfds, fd_set *wfds)
 {
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < SMB_MAX_CLIENTS; i++)
 		if (smb_ctx[i] && smb2_get_fd(smb_ctx[i]) >= 0 && FD_ISSET(smb2_get_fd(smb_ctx[i]), rfds)) smb_seen[i] = now_ms();
 }
 

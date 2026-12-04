@@ -126,13 +126,14 @@ static u32 log_pos, log_fill;
 static int log_dirty = 1;
 static u32 log_lines;                 /* every line ever said: once the ring is full the lines in it stay flat, the scrolled-back view follows this */
 
-static void say(const char *fmt, ...)
+static atomic_uint log_err_count, log_warn_count;     /* errors and warnings said since start (the status page and the blinking box, PLAN-crt-video.md 5.7 and 5.8) */
+
+/* One log line. The ring stores TWO prefix bytes in front of every line (they can not occur in the text: control characters become '?'):
+ * the level (TV_LV_INFO / WARN / ERR) and the client (TV_CL_NONE, or tv_client_byte(): protocol and client number). Only the TV reads them. */
+static void say_level(int level, int client, const char *fmt, va_list ap)
 {
 	char line[320];
-	va_list ap;
-	va_start(ap, fmt);
 	int n = vsnprintf(line, sizeof(line), fmt, ap);
-	va_end(ap);
 	if (n < 0) return;
 	if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
 	for (int i = 0; i < n; i++) {                       /* text from the network (an SMB user name) must not carry escape sequences or extra lines to the TV */
@@ -140,19 +141,38 @@ static void say(const char *fmt, ...)
 		if (ch == '\t') line[i] = ' ';
 		else if ((ch < 0x20 && !(ch == '\n' && i == n - 1)) || ch == 0x7f) line[i] = '?';
 	}
+	line[n] = 0;
+	if (!level) level = tv_log_level(line);
+	if (level == TV_LV_ERR) atomic_fetch_add(&log_err_count, 1);
+	else if (level == TV_LV_WARN) atomic_fetch_add(&log_warn_count, 1);
 	LWP_MutexLock(log_lock);
 #ifdef GCREMOTE_HOST
 	fputs(line, stdout);
 #endif
 	log_dirty = 1;
+	logbuf[log_pos] = (char)level; log_pos = (log_pos + 1) % LOG_SIZE;
+	logbuf[log_pos] = (char)client; log_pos = (log_pos + 1) % LOG_SIZE;
 	for (int i = 0; i < n; i++) {
 		logbuf[log_pos] = line[i];
 		log_pos = (log_pos + 1) % LOG_SIZE;
 	}
-	log_fill = log_fill + n > LOG_SIZE ? LOG_SIZE : log_fill + n;
+	log_fill = log_fill + n + 2 > LOG_SIZE ? LOG_SIZE : log_fill + n + 2;
 	for (int i = 0; i < n; i++) if (line[i] == '\n') log_lines++;
 	LWP_MutexUnlock(log_lock);
 }
+
+/* the ring without the two prefix bytes of every line: for SITE LOG and the shell (only the TV wants them). Returns the new length. */
+static u32 log_plain(char *copy, u32 n)
+{
+	u32 k = 0;
+	for (u32 i = 0; i < n; i++) if ((u8)copy[i] >= 0x20 || copy[i] == '\n') copy[k++] = copy[i];
+	return k;
+}
+
+static void say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(0, TV_CL_NONE, fmt, ap); va_end(ap); }
+/* for the sites the hot-swap work adds (save write retried, card nearly full ...) */
+__attribute__((unused)) static void say_warn(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, TV_CL_NONE, fmt, ap); va_end(ap); }
+static void say_err(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, TV_CL_NONE, fmt, ap); va_end(ap); }
 
 /* ======================================================================
  * Storage devices
@@ -836,6 +856,20 @@ typedef struct {
 
 static session sessions[MAX_SESSIONS];
 static const char *svc(const session *s) { return s && s->svc ? s->svc : "SSH"; }
+
+/* a line that belongs to a client: FTP sessions have id 1 to MAX_SESSIONS, the SSH family MAX_SESSIONS + 1 and up (SFTP, SCP and the shell are SSH sessions) */
+static void say_c(const session *s, const char *fmt, ...)
+{
+	int client = TV_CL_NONE;
+	if (s && s->svc) {
+		if (!strcmp(s->svc, "FTP")) client = tv_client_byte(TV_PROTO_FTP, s->id);
+		else if (!strcmp(s->svc, "SSH") || !strcmp(s->svc, "SFTP") || !strcmp(s->svc, "SCP") || !strcmp(s->svc, "Shell")) client = tv_client_byte(TV_PROTO_SSH, s->id - MAX_SESSIONS);
+	}
+	va_list ap;
+	va_start(ap, fmt);
+	say_level(0, client, fmt, ap);
+	va_end(ap);
+}
 static mutex_t sess_lock;
 static int pasv_next;
 static atomic_int quitting;
@@ -984,10 +1018,10 @@ static int copy_file(session *s, const char *from, const char *to)
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
 		if (v_read(&in, s->buf, n, (u32)off)) {
-			say("%s: copy: reading %s at %llu failed (%d)\n", svc(s), from, (unsigned long long)off, x_last);
+			say_c(s, "%s: copy: reading %s at %llu failed (%d)\n", svc(s), from, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		} else if (v_write(&out, s->buf, n, (u32)off)) {
-			say("%s: copy: writing %s at %llu failed (%d)\n", svc(s), to, (unsigned long long)off, x_last);
+			say_c(s, "%s: copy: writing %s at %llu failed (%d)\n", svc(s), to, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		}
 		off += n;
@@ -1007,7 +1041,7 @@ static int copy_tree(session *s, const char *from, const char *to, int depth, in
 {
 	if (depth > 16) return FLIPPY_RESULT_DENIED;
 	if (!v_isdir(from)) {
-		say("%s: %s %s -> %s\n", svc(s), del ? "MOVE" : "COPY", from, to);
+		say_c(s, "%s: %s %s -> %s\n", svc(s), del ? "MOVE" : "COPY", from, to);
 		int r = copy_file(s, from, to);
 		return r || !del ? r : v_delete(from);
 	}
@@ -1307,8 +1341,8 @@ static const char *refusal_text(int r)
 static void transfer_done(session *s, int fail, const char *what, u64 bytes, u64 t0, u32 card_ms)
 {
 	u32 ms = diff_msec(t0, gettime());
-	if (fail == 2) say("%s: %s error on card after %llu bytes (%d)\n", svc(s), what, (unsigned long long)bytes, x_last);
-	else if (fail) say("%s: transfer aborted after %llu bytes\n", svc(s), (unsigned long long)bytes);
+	if (fail == 2) say_c(s, "%s: %s error on card after %llu bytes (%d)\n", svc(s), what, (unsigned long long)bytes, x_last);
+	else if (fail) say_c(s, "%s: transfer aborted after %llu bytes\n", svc(s), (unsigned long long)bytes);
 	if (fail == 2) reply(s, "451 %s error on card", what);
 	else if (fail) reply(s, "426 Transfer aborted");
 	else reply(s, "226 Transfer complete: %llu bytes in %u ms (card %u ms), %u KB/s",
@@ -1328,7 +1362,7 @@ static void cmd_retr(session *s, const char *arg)
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
-	say("%s: RETR %s\n", svc(s), path);
+	say_c(s, "%s: RETR %s\n", svc(s), path);
 	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
 	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
@@ -1380,7 +1414,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
-	say("%s: STOR %s\n", svc(s), path);
+	say_c(s, "%s: STOR %s\n", svc(s), path);
 	int fail = 0, cur = 0, pending = 0;
 	u32 fill = 0, start = off, card_ms = 0, done_to = off;
 	u64 t0 = gettime(), c0;
@@ -1439,6 +1473,7 @@ static void site_log(session *s)
 	u32 n = log_fill, start = (log_pos + LOG_SIZE - log_fill) % LOG_SIZE;
 	for (u32 i = 0; i < n; i++) copy[i] = logbuf[(start + i) % LOG_SIZE];
 	LWP_MutexUnlock(log_lock);
+	n = log_plain(copy, n);
 	copy[n] = 0;
 
 	/* multi-line reply: every log line is indented so it cannot look like a reply code */
@@ -1776,7 +1811,7 @@ static void handle_session(session *s)
 		else if (!strcmp(line, "PASS")) {
 			s->authed = !ssh_password[0] || !strcmp(arg, ssh_password);
 			if (s->authed) reply(s, "230 Logged in");
-			else { say("%s: wrong password from %s\n", svc(s), s->peer); reply(s, "530 Wrong password"); }
+			else { say_c(s, "%s: wrong password from %s\n", svc(s), s->peer); reply(s, "530 Wrong password"); }
 		}
 		else if (!strcmp(line, "SYST")) reply(s, "215 UNIX Type: L8");
 		else if (!strcmp(line, "QUIT")) { reply(s, "221 Bye"); s->in_cmd = 0; close_pasv(s); return; }
@@ -1827,13 +1862,13 @@ static void handle_session(session *s)
 		}
 		else if (!strcmp(line, "MKD") || !strcmp(line, "XMKD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_mkdir(path) : FLIPPY_RESULT_INVALID_NAME;
-			say("%s: MKD %s -> %d\n", svc(s), r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			say_c(s, "%s: MKD %s -> %d\n", svc(s), r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
 			if (r == 0) reply(s, "257 \"%s\" created", path);
 			else reply(s, "550 mkdir failed (%d)", r);
 		}
 		else if (!strcmp(line, "DELE") || !strcmp(line, "RMD") || !strcmp(line, "XRMD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_delete(path) : FLIPPY_RESULT_INVALID_NAME;
-			say("%s: %s %s -> %d\n", svc(s), line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			say_c(s, "%s: %s %s -> %d\n", svc(s), line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
 			if (r == 0) reply(s, "250 Deleted");
 			else if (r == MC_RESULT_NO_BACKUP) reply(s, "550 Could not make a backup of the save, so it was not deleted");
 			else if (r >= GBA_RESULT_INUSE && r <= SAVE_RESULT_STOPPING) reply(s, "550 %s", refusal_text(r));   /* a save change that was refused or failed */
@@ -1868,7 +1903,7 @@ static void *session_thread(void *arg)
 		LWP_SemWait(s->wake);
 		handle_session(s);
 		net_close(s->ctrl);
-		say("%s: %s disconnected\n", svc(s), s->peer);
+		say_c(s, "%s: %s disconnected\n", svc(s), s->peer);
 		LWP_MutexLock(sess_lock);
 		s->active = 0;
 		LWP_MutexUnlock(sess_lock);
@@ -1945,7 +1980,7 @@ static void *accept_thread(void *arg)
 		LWP_MutexUnlock(sess_lock);
 
 		if (slot) {
-			say("%s: %s connected\n", svc(slot), slot->peer);
+			say_c(slot, "%s: %s connected\n", svc(slot), slot->peer);
 			LWP_SemPost(slot->wake);
 		} else {
 			static const char full[] = "421 All connections are in use, try again in a moment\r\n";
@@ -2057,7 +2092,7 @@ static void draw_screen(void)
 		if (dev_shown(dev_order[k])) st->folders[st->nfolders++].name = devices[dev_order[k]].folder;
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
 	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
-	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns;
+	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns; st->smb_max = SMB_MAX_CLIENTS;
 	st->save_note = tv_save_note;
 	st->update_tag = update_offer[0] && !update_tv_later ? update_offer : NULL;
 	st->log = copy;
