@@ -81,6 +81,17 @@ int main(void)
 	check("0.1.1 newer than 0.1", version_cmp("v0.1.1", "0.1") > 0 && version_cmp("0.1", "v0.1.1") < 0);
 	check("0.1 equals v0.1 and 0.1.0", version_cmp("v0.1", "0.1") == 0 && version_cmp("0.1", "0.1.0") == 0);
 	check("1.0 equals 1.0.0, 0.2 newer than 0.1", version_cmp("1.0", "1.0.0") == 0 && version_cmp("0.2", "0.1") > 0);
+	/* what the log says when the look at GitHub fails or finds nothing */
+	{
+		char b[80];
+		check("a release: no message", gh_check_kind(0, 200, 1) == GH_CHECK_OK && !gh_check_text(b, sizeof(b), GH_CHECK_OK, 200));
+		check("no network, a timeout or a TLS error (no status): no connection", gh_check_kind(1, 0, 0) == GH_CHECK_NOCONN && !strcmp(gh_check_text(b, sizeof(b), GH_CHECK_NOCONN, 0), "could not check (no connection)"));
+		check("the body broke off after a 200: no connection", gh_check_kind(1, 200, 0) == GH_CHECK_NOCONN);
+		check("HTTP 404: no release found", gh_check_kind(1, 404, 0) == GH_CHECK_NOREL && !strcmp(gh_check_text(b, sizeof(b), GH_CHECK_NOREL, 404), "no release found"));
+		check("200 without a tag: no release found", gh_check_kind(0, 200, 0) == GH_CHECK_NOREL);
+		check("HTTP 403 (rate limit): named", gh_check_kind(1, 403, 0) == GH_CHECK_HTTP && !strcmp(gh_check_text(b, sizeof(b), GH_CHECK_HTTP, 403), "could not check (HTTP 403)"));
+		check("HTTP 500: named", !strcmp(gh_check_text(b, sizeof(b), gh_check_kind(1, 500, 0), 500), "could not check (HTTP 500)"));
+	}
 	printf("ghjson: %d failed\n", fails);
 	return fails != 0;
 }

@@ -925,6 +925,7 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 			else {
 				const char *mode = st->update_mode == 2 ? "auto" : "prompt";
 				if (st->update_check == 0 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, not checked yet", mode);
+				else if (st->update_check == 2 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, no release found", mode);
 				else if (st->update_check < 0 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, check failed", mode);
 				else if (st->update_newer) snprintf(u, sizeof(u), "%s, %s pending", mode, tag);
 				else snprintf(u, sizeof(u), "%s, latest %s", mode, tag);

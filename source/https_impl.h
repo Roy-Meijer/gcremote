@@ -206,8 +206,9 @@ static const char *web_connect(web_conn *c, const web_url *u)
 typedef int (*web_sink)(void *arg, const u8 *data, int n, s64 total);
 
 /* GET with redirects; the body goes to sink. 0 when the whole body arrived, else why not. */
-static const char *http_get(const char *url, const char *accept, web_sink sink, void *arg)
+static const char *http_get_ex(const char *url, const char *accept, web_sink sink, void *arg, int *status_out)
 {
+	if (status_out) *status_out = 0;
 	static char why[160];
 	char cur[640], line[1024];
 	snprintf(cur, sizeof(cur), "%s", url);
@@ -227,7 +228,7 @@ static const char *http_get(const char *url, const char *accept, web_sink sink, 
 		char location[640] = "";
 		if (n >= (int)sizeof(req) || web_write(c, req, n) || web_line(c, line, sizeof(line)) < 0 || sscanf(line, "HTTP/%*s %d", &status) != 1) {
 			err = "no answer from the server";
-		}
+		} else if (status_out) *status_out = status;
 		while (!err && web_line(c, line, sizeof(line)) > 0) {
 			char *v = strchr(line, ':');
 			if (!v) continue;
@@ -275,6 +276,8 @@ static const char *http_get(const char *url, const char *accept, web_sink sink, 
 	LWP_MutexUnlock(web_lock);
 	return err;
 }
+
+static const char *http_get(const char *url, const char *accept, web_sink sink, void *arg) { return http_get_ex(url, accept, sink, arg, NULL); }
 
 /* ---------- wget ---------- */
 
@@ -415,9 +418,13 @@ static int tz_lookup(void)
 	return 0;
 }
 
+static char update_check_line[64];             /* why the last update_check found nothing, as the log says it (gh_check_text); "" when it found a release */
+
 static const char *update_check(release_info *ri)
 {
 	static char why[160];
+	int status = 0;
+	update_check_line[0] = 0;
 	char repo[96] = UPDATE_REPO, api[256], *text = malloc(CONF_MAX);
 	if (text && conf_text(text, CONF_MAX) >= 0) { char v[96]; if (!ini_get(text, "update", "repo", v, sizeof(v)) && v[0]) snprintf(repo, sizeof(repo), "%s", v); }
 	free(text);
@@ -427,14 +434,21 @@ static const char *update_check(release_info *ri)
 #endif
 	mem_sink m = { malloc(WEB_MAX_JSON + 1), 0, WEB_MAX_JSON };
 	if (!m.buf) return "out of memory";
-	const char *err = http_get(api, "application/vnd.github+json", mem_sink_fn, &m);
-	if (err) { free(m.buf); snprintf(why, sizeof(why), "GitHub: %s", err); return why; }
+	const char *err = http_get_ex(api, "application/vnd.github+json", mem_sink_fn, &m, &status);
+	if (err) {
+		free(m.buf);
+		int kind = gh_check_kind(1, status, 0);
+		gh_check_text(update_check_line, sizeof(update_check_line), kind, status);
+		if (kind == GH_CHECK_NOREL) return "no release found";
+		snprintf(why, sizeof(why), "GitHub: %s", err);
+		return why;
+	}
 	m.buf[m.len] = 0;
 	const char *j = (const char *)m.buf, *end = j + m.len;
 	memset(ri, 0, sizeof(*ri));
 	gh_release_parse(j, end, ri);
 	free(m.buf);
-	if (!ri->tag[0]) return "no release found";
+	if (gh_check_kind(0, status, ri->tag[0] != 0) == GH_CHECK_NOREL) { gh_check_text(update_check_line, sizeof(update_check_line), GH_CHECK_NOREL, status); return "no release found"; }
 	return NULL;
 }
 
@@ -629,8 +643,9 @@ static void update_poll(void)
 	release_info ri;
 	const char *err = update_check(&ri);
 	if (err) {
-		update_checked = -1;
-		say("Update: could not check (no internet?)\n");
+		int norel = !strcmp(err, "no release found");
+		update_checked = norel ? 2 : -1;                          /* 2: GitHub answered, there is no release (yet) */
+		say("Update: %s\n", update_check_line[0] ? update_check_line : "could not check (no connection)");
 		next = now_ms() + 3600000;
 		return;
 	}
