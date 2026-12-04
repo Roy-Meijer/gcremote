@@ -13,6 +13,7 @@ typedef volatile uint32_t vu32;
 
 #define REG_BASE      0x04000000
 #define REG_DISPCNT   (*(vu16 *)(REG_BASE + 0x000))
+#define REG_VCOUNT    (*(vu16 *)(REG_BASE + 0x006))     /* read only: the scanline, 160..227 is the vertical blank */
 #define REG_SNDSTAT   (*(vu16 *)(REG_BASE + 0x084))
 #define REG_SNDBIAS   (*(vu16 *)(REG_BASE + 0x088))
 #define REG_DMA3SAD   (*(vu32 *)(REG_BASE + 0x0d4))
