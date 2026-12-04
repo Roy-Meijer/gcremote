@@ -223,6 +223,24 @@
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
 # rows=16 log_rows=0 back=0 status=0/0 menu=14/20
+# menu transfers running notice 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Settings 1-14/20 A:change B:back|
+{D} {O}Transfers running, try again|
+ {O}when they are done|
+{T}>{D} {V}Install v0.2 available|
+  {L}FTP                      {G}on|
+  {L}SSH and SFTP             {G}on|
+  {L}SMB (Windows sharing)    {G}on|
+  {L}SMB guests               {G}on|
+  {L}NetBIOS name             {G}on|
+  {L}Clock from the internet  {G}on|
+  {L}DHCP (off: fixed IP)     {G}on|
+  {L}Back up saves first      {G}on|
+  {L}Keep cartridge ROMs      {G}on|
+  {L}Uploads replace saves    {G}on|
+  {L}GBA on the link cable    {G}on|
+# rows=16 log_rows=0 back=0 status=0/0 menu=14/20
 # menu confirm 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Settings 1-14/18 A:change B:back|

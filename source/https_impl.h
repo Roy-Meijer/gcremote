@@ -454,8 +454,9 @@ static void update_note(term *t, const char *fmt, ...)
  * new build is on its way, else why not. Used by the update command, the answer to an offer and auto mode. */
 static int update_busy(void);
 static const char update_busy_again[] = "someone started a transfer or command while it was downloaded, not started (it will try again later)";
+static const char update_busy_manual[] = "a transfer or save write started while it was downloaded, not started (try again when it is done, or add force)";
 
-static const char *update_install(const release_info *ri, flippyfileinfo *fi, term *t, int auto_mode)
+static const char *update_install(const release_info *ri, flippyfileinfo *fi, term *t, int auto_mode, const exit_force *ef)
 {
 	static char why[160];
 	static atomic_int busy;
@@ -500,17 +501,18 @@ static const char *update_install(const release_info *ri, flippyfileinfo *fi, te
 #ifdef GCREMOTE_HOST
 	if (auto_mode && !err && getenv("GCREMOTE_TEST_UPDATE_PRESTART_MS")) { usleep(atoi(getenv("GCREMOTE_TEST_UPDATE_PRESTART_MS")) * 1000); unsetenv("GCREMOTE_TEST_UPDATE_PRESTART_MS"); }
 #endif
-	if (!err && auto_mode && update_busy()) {                /* the download took a while: look again right before the restart */
+	/* the download took a while: look again right before the restart (the restart cuts transfers: a deliberate FORCE install says it is meant) */
+	if (!err && (auto_mode ? update_busy() : !(ef && ef->on) && (xfers_active() > 0 || saves_writing > 0))) {
 		conf_remove("update");
 		conf_remove("update-tried");
 		v_delete(next);
-		err = update_busy_again;
+		err = auto_mode ? update_busy_again : update_busy_manual;
 	}
 	if (!err) {
 		say("Update %s saved as %s\n", ri->tag, next);
 		update_note(t, "Starting %s. It replaces %s once it has run for a minute.\n", ri->tag, target);
 		u32 len;
-		err = start_dol(next, fi, &len, NULL);
+		err = start_dol(next, fi, &len, ef);
 	}
 	atomic_store(&busy, 0);
 	return err;
@@ -520,7 +522,8 @@ static void cmd_update(cmdctx *c)
 {
 	term *t = c->t;
 	int install = c->argc > 1 && !strcmp(c->argv[1], "install");
-	int force = c->argc > 2 && !strcmp(c->argv[2], "-f");
+	int force = 0, go = 0;                                   /* force: -f installs the same version again; go: the word "force" starts it although a transfer or save write runs */
+	for (int i = 2; i < c->argc; i++) { if (!strcmp(c->argv[i], "-f")) force = 1; else if (!strcasecmp(c->argv[i], "force")) go = 1; }
 	release_info ri;
 	const char *err = update_check(&ri);
 	if (err) { term_err(t, "update: %s\n", err); return; }
@@ -531,7 +534,11 @@ static void cmd_update(cmdctx *c)
 		return;
 	}
 	if (!newer && !force) { term_puts(t, "Nothing to install (update install -f installs it anyway).\n"); return; }
-	if ((err = update_install(&ri, c->s->fi, t, 0))) term_err(t, "update: %s\n", err);
+	char msg[200], note[120], typed[40];
+	exit_force ef;
+	snprintf(typed, sizeof(typed), "update install%s", force ? " -f" : "");
+	if (exit_gate(c->s->peer, typed, go, 0, msg, sizeof(msg), note, sizeof(note), &ef)) { term_err(t, "update: %s\n", msg); return; }   /* the restart cuts transfers: the same rule as the other exits */
+	if ((err = update_install(&ri, c->s->fi, t, 0, &ef))) term_err(t, "update: %s\n", err);
 }
 
 /* ---------- looking for updates by itself: [update] mode = off | prompt | auto ---------- */
@@ -557,6 +564,7 @@ static int update_busy(void)
 	if (getenv("GCREMOTE_TEST_UPDATE_IDLE_MS")) window = atoi(getenv("GCREMOTE_TEST_UPDATE_IDLE_MS"));
 #endif
 	if (saves_writing > 0) return 1;
+	if (xfers_active() > 0) return 1;                               /* a file being sent, received or copied */
 	if (smb_ops > 0 || smb_write_open > 0) return 1;
 	if (smb_last_op && now - smb_last_op < window) return 1;        /* an SMB open, close, read or write just now */
 	for (int i = 0; i < MAX_SESSIONS; i++) if (sessions[i].active && (sessions[i].in_cmd || now - sessions[i].last_cmd < window)) return 1;
@@ -581,8 +589,11 @@ static void update_ask(term *t)
 	if (saves_writing) { term_printf(t, "gcremote %s is available, but a save is being written: ask again when that is done\n", update_offer); return; }
 	term_printf(t, "gcremote %s is available (this is %s). Install it now? [y/N]\n", update_offer, VERSION);
 	if (shell_readline(t, "", line) < 0 || (line[0] != 'y' && line[0] != 'Y')) return;
+	char msg[200], note[120];
+	exit_force ef;
+	if (exit_gate(t->s->peer, "update install", 0, 0, msg, sizeof(msg), note, sizeof(note), &ef)) { term_err(t, "update: %s\n", msg); return; }     /* answered y while a transfer runs: refused, the offer stays */
 	release_info ri = update_ri_get();
-	const char *err = update_install(&ri, t->s->fi, t, 0);
+	const char *err = update_install(&ri, t->s->fi, t, 0, NULL);
 	if (err) term_err(t, "update: %s\n", err);
 	else update_offer[0] = 0;
 }
@@ -607,8 +618,9 @@ static void update_poll(void)
 	if (update_go && update_offer[0]) {                           /* A on the TV */
 		if (saves_writing) return;                                /* waits for the write; the answer stays */
 		update_go = 0;
+		if (xfers_active() > 0) { say("Update: not started, a transfer is running\n"); return; }       /* the TV refuses the key itself; this is a transfer that began since */
 		release_info ri = update_ri_get();
-		const char *err = update_install(&ri, &fi, NULL, 0);
+		const char *err = update_install(&ri, &fi, NULL, 0, NULL);
 		if (err) say("Update: %s\n", err);
 		else update_offer[0] = 0;
 		return;
@@ -654,7 +666,7 @@ static void update_poll(void)
 			return;
 		}
 		say("Update: %s is available (this is %s), installing it\n", ri.tag, VERSION);
-		if ((err = update_install(&ri, &fi, NULL, 1))) {
+		if ((err = update_install(&ri, &fi, NULL, 1, NULL))) {
 			say("Update: %s\n", err);
 			if (err == update_busy_again) next = now_ms() + update_retry_ms();
 		}

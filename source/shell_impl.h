@@ -641,8 +641,8 @@ static const helpentry helptab[] = {
 	                                                                             "git pull [folder] fetches them again. Only fetching: no commits or pushing." },
 	{ "backup",  "backup [now]",                "backups on a PC or NAS",        "Every save backup is also copied to the share in config.ini ([backup] target, user, password). "
 	                                                                             "Copies that fail are tried again every 10 minutes; backup now tries straight away." },
-	{ "update",  "update [install [-f]]",       "update gcremote from GitHub",   "update shows the newest release; update install downloads it, checks its checksum, starts it, and "
-	                                                                             "replaces the old file once the new one has run for a minute. The old file stays until then." },
+	{ "update",  "update [install [-f] [force]]", "update gcremote from GitHub",   "update shows the newest release; update install downloads it, checks its checksum, starts it, and "
+	                                                                             "replaces the old file once the new one has run for a minute. The old file stays until then. The restart cuts running transfers, so it is refused while one runs (or a save is written): add force to do it anyway." },
 	{ "bench",   "bench file [MB]",             "card read speed",               "Reads the file (or its first MB megabytes) from the card only, no network, and shows the speed." },
 	{ "screenshot", "screenshot",               "save the TV picture as a PNG",  "640x480, in screenshots/ on the card gcremote was started from." },
 	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether a Game Boy Player is attached and what is in its slot. Only reads; switches nothing on." },

@@ -2178,6 +2178,16 @@ static const menu_item menu_items[] = {
 static int menu_open, menu_pos, menu_top, menu_val[MENU_N];
 static const char *menu_msg = "";
 static u32 tv_update_ask_since;                 /* when the first A on the Install row was pressed */
+static u32 menu_notice_until;                   /* until when the "Transfers running" line (menu_msg) is shown */
+/* an install or a restart while a transfer runs would cut it: the same rule as the other exits, here as a line on the settings page for 5 seconds and nothing done */
+static const char menu_busy_msg[] = TV_NOTICE_BUSY;
+static int tv_refuse_busy(void)
+{
+	if (xfers_active() <= 0) return 0;
+	menu_msg = menu_busy_msg;
+	menu_notice_until = now_ms() + TV_NOTICE_MS;
+	return 1;
+}
 static int test_open, test_dirty;               /* the test picture is on the screen / has to be drawn again */
 
 /* the margin in percent per side: the value being changed while the settings page is open, else the saved one */
@@ -2215,7 +2225,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 	int key = (down & PAD_BUTTON_A) ? TV_KEY_A : (down & PAD_BUTTON_B) ? TV_KEY_B : TV_KEY_OTHER;
 	int r = tv_update_key(&tv_update_ask, &update_tv_later, off, off && menu_pos == 0 ? TV_UPD_ROW : TV_UPD_MENU, key);
 	if (r == TV_UPD_CONSUMED) { if (tv_update_ask) tv_update_ask_since = now_ms() ? now_ms() : 1; return; }
-	if (r == TV_UPD_INSTALL) { update_go = 1; menu_open = 0; return; }       /* the same install the A key of the home page ran before; unsaved changes are dropped */
+	if (r == TV_UPD_INSTALL) { if (tv_refuse_busy()) return; update_go = 1; menu_open = 0; return; }       /* the same install the A key of the home page ran before; unsaved changes are dropped */
 	int move = ((down & PAD_BUTTON_DOWN) ? 1 : 0) - ((down & PAD_BUTTON_UP) ? 1 : 0);
 	if (move) {                                                                 /* the cursor stops at the first and the last row; the view follows it */
 		if (move > 0 && menu_pos == nrow - 1 && menu_top + shown < total) menu_top++;     /* down on "Save and restart": Version and the SSH key come into view */
@@ -2239,6 +2249,9 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 	}
 	if ((down & PAD_BUTTON_START) || ((down & PAD_BUTTON_A) && it == MENU_N)) {
 		int restart = 0;
+		for (int i = 0; i < MENU_N; i++) if (menu_val[i] != *menu_items[i].val && menu_items[i].kind != MENU_MARGIN) restart = 1;
+		if (restart && tv_refuse_busy()) return;                            /* the restart would cut a transfer: nothing is saved either */
+		restart = 0;
 		for (int i = 0; i < MENU_N; i++) {
 			if (menu_val[i] == *menu_items[i].val) continue;
 			char v[8];
@@ -2792,6 +2805,10 @@ int main(int argc, char **argv)
 				last_x = xfers_active(); last_s = saves_writing; leave_drawn = now_ms();
 				draw_screen();
 			}
+		}
+		if (menu_notice_until && (s32)(now_ms() - menu_notice_until) >= 0) {      /* the "Transfers running" line has been shown for 5 seconds */
+			menu_notice_until = 0;
+			if (menu_msg == menu_busy_msg) { menu_msg = ""; draw_screen(); }
 		}
 		if (tv_update_ask && now_ms() - tv_update_ask_since >= 10000) { tv_update_ask = 0; draw_screen(); }      /* 10 seconds without the second A cancel the ask */
 #endif

@@ -118,6 +118,10 @@ int tv_menu_top(int sel_row, int top, int rows_shown, int total);    /* the smal
 #define TV_XFER_WINDOW_MS 30000
 int tv_xfers_active(const unsigned *last, int n, unsigned now_ms, unsigned window_ms);
 
+/* the one line of the TV when an install or a restart is asked while a transfer runs (it is shown for 5 seconds, nothing is done) */
+#define TV_NOTICE_BUSY      "Transfers running, try again when they are done"
+#define TV_NOTICE_MS        5000
+
 #define TV_LEAVE_HOLD_MS 5000
 typedef enum { TV_LEAVE_NOW, TV_LEAVE_ASK, TV_LEAVE_HOLD, TV_LEAVE_GO } tv_leave_state;
 tv_leave_state tv_leave_step(int held_ms, int xfers, int saves);
