@@ -137,6 +137,13 @@ int tv_update_key(int *ask, int *hidden, int offer, int where, int key)
 	return TV_UPD_PASS;
 }
 
+int tv_key_owner(int leave_open, int menu_open, int y_down)
+{
+	if (leave_open) return TV_OWN_LEAVE;
+	if (menu_open || y_down) return TV_OWN_MENU;
+	return TV_OWN_PAGE;
+}
+
 int tv_menu_top(int sel_row, int top, int rows_shown, int total)
 {
 	int max = total > rows_shown ? total - rows_shown : 0;
@@ -167,6 +174,34 @@ tv_leave_state tv_leave_step(int held_ms, int xfers, int saves)
 	if (held_ms <= 0) return TV_LEAVE_ASK;
 	if (held_ms >= TV_LEAVE_HOLD_MS) return TV_LEAVE_GO;
 	return TV_LEAVE_HOLD;
+}
+
+int tv_leave_key(tv_leave_ctx *c, int start_down, int a_down, int other_down, int start_held, unsigned now, int xf, int sv)
+{
+	if (!c->open) {
+		if (!start_down) return TV_LK_NONE;
+		if (tv_leave_step(0, xf, sv) == TV_LEAVE_NOW) return TV_LK_EXIT;
+		c->open = 1; c->wait = 0; c->armed = 0; c->since = 0; c->cancel_until = 0;
+		return TV_LK_REDRAW;
+	}
+	if (!start_held) {
+		c->armed = 1;                                                     /* the press that opened the overlay never counts: only the next one starts the hold */
+		if (c->since) { c->since = 0; c->cancel_until = now + 2000; }
+	} else if (c->armed && !c->since) c->since = now ? now : 1;
+	int hold = c->since ? (int)(now - c->since) : 0;
+	switch (tv_leave_step(hold, xf, sv)) {
+	case TV_LEAVE_GO:
+		c->open = 0; c->since = 0;
+		return TV_LK_EXIT_FORCE;
+	case TV_LEAVE_NOW:
+		c->since = 0; c->armed = 0;
+		if (c->wait || start_down) { c->open = 0; return TV_LK_EXIT; }
+		break;
+	default: break;
+	}
+	if (a_down) c->wait = 1;
+	else if (other_down) { c->open = 0; c->wait = 0; c->since = 0; return TV_LK_REDRAW; }
+	return TV_LK_NONE;
 }
 
 int tv_leave_secs(int held_ms)

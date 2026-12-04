@@ -108,6 +108,11 @@ int tv_client_decode(int byte, int *proto, int *num);                /* 1 when i
 int tv_page_key(int page, int key);                                  /* the new page for TV_KEY_X / TV_KEY_B */
 void tv_title_row(char *out, size_t n, const tv_state *st, int w);
 
+/* who owns the buttons of one frame (5.9, 7.2): the Leave overlay owns every button, also the one that closes it; else the settings page, also the press that opens it (Y)
+ * and the one that closes it; else the pages. Decided from the state at the START of the frame, so the press that closes an overlay or page never also does its normal job. */
+enum { TV_OWN_PAGE, TV_OWN_MENU, TV_OWN_LEAVE };
+int tv_key_owner(int leave_open, int menu_open, int y_down);
+
 enum { TV_UPD_MAIN, TV_UPD_ROW, TV_UPD_MENU, TV_UPD_OTHER };
 enum { TV_UPD_PASS, TV_UPD_CONSUMED, TV_UPD_INSTALL };
 int tv_update_key(int *ask, int *hidden, int offer, int where, int key);
@@ -129,6 +134,14 @@ int tv_leave_secs(int held_ms);
 int tv_leave_cells(int held_ms, int width);
 void tv_leave_counts(char *out, int n, int xfers, int saves, int with_running);
 void tv_busy_text(char *out, int n, int xfers, int saves);
+
+/* The START key of the console (5.9) as a state machine, so it can be tested without a console: `lk` is the Leave overlay (open, A pressed = waiting, the opening START let go = armed,
+ * when the hold began, until when "Cancelled" shows). Called once per frame with the pad edges and the counts; the result is what main.c has to do. Nothing running leaves at once;
+ * with something running a short START opens the overlay, the next START hold of 5 seconds leaves (TV_LK_EXIT_FORCE: on purpose, with a warning), letting go early cancels, A
+ * waits for everything to finish and then leaves (TV_LK_EXIT), any other button closes the overlay (TV_LK_REDRAW). */
+typedef struct { int open, wait, armed; unsigned since, cancel_until; } tv_leave_ctx;
+enum { TV_LK_NONE, TV_LK_EXIT, TV_LK_EXIT_FORCE, TV_LK_REDRAW };
+int tv_leave_key(tv_leave_ctx *lk, int start_down, int a_down, int other_down, int start_held, unsigned now_ms, int xfers, int saves);
 
 /* scrolling: held keys in, lines to move out; repeat and the C-stick speed live here */
 typedef struct { int up, down, left, right, stick_y; } tv_input;
