@@ -12,5 +12,6 @@ ${R}rgbfix -C -v -p 0 -t GBDUMP gbdump.gbc
 rm -f /tmp/gbdump.o
 $P test_gbdump.py gbdump.gbc
 $P test_gbwrite.py gbdump.gbc
+$P test_gbwrite_c.py gbdump.gbc
 $P test_gbwrite_fail.py gbdump.gbc
 rm -f gbdump.gbc
