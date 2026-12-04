@@ -22,6 +22,7 @@ enum { ATTR_SIZE = 1, ATTR_PERMISSIONS = 4, ATTR_ACMODTIME = 8 };
 
 typedef struct {
 	int used, isdir, write;
+	int xfer;                    /* its slot in the transfer table (xfer_begin), file handles only */
 	vfile vf;
 	flippyfileinfo *fi;          /* 32-byte aligned, one per handle */
 	char path[PATH_MAX_LEN];
@@ -194,7 +195,7 @@ static int close_handle(sftp_ctx *c, sftp_handle *h)
 	int r = 0;
 	if (!h->used) return 0;
 	if (h->isdir) free(h->dl.e);
-	else { r = v_close(&h->vf); xfer_end(); }
+	else { r = v_close(&h->vf); xfer_end(h->xfer); }
 	if (h->write) say_c(c->s, "%s: wrote %s (%llu bytes)\n", svc(c->s), h->path, (unsigned long long)h->vf.size);
 	free(h->fi);
 	memset(h, 0, sizeof(*h));
@@ -299,7 +300,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		int res = v_open(path, &h->vf, h->fi, write, truncate ? 0 : 1);   /* offset 0 = start empty */
 		if (res) { free(h->fi); h->fi = NULL; return send_status(c, id, res == GBA_RESULT_INUSE ? FX_FAILURE : fx_code(res), res == GBA_RESULT_INUSE ? refusal_text(res) : "cannot open"); }
 		h->used = 1;
-		xfer_begin();                                     /* a file handle is a transfer until it is closed; a folder handle is not */
+		h->xfer = xfer_begin();                                     /* a file handle is a transfer until it is closed; a folder handle is not */
 		h->write = write;
 		snprintf(h->path, sizeof(h->path), "%s", path);
 		if (write) say_c(c->s, "%s: open for writing: %s\n", svc(c->s), path);
@@ -328,6 +329,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		if (c->olen + len > SFTP_MAX_PACKET) return send_status(c, id, FX_FAILURE, "too big");
 		if (v_read(&h->vf, c->out + c->olen, len, (u32)off)) return send_status(c, id, FX_FAILURE, "read error on card");
 		c->olen += len;
+		xfer_touch(h->xfer);
 		return o_send(c);
 	}
 
@@ -340,6 +342,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		if (off > 0xFFFFFFFFULL || len > 0xFFFFFFFFULL - off) return send_status(c, id, FX_FAILURE, "file too big: gcremote writes up to 4 GB");
 		if (len && v_write(&h->vf, data, len, (u32)off)) return send_status(c, id, FX_FAILURE, "write error on card");
 		if (off + len > h->vf.size) h->vf.size = off + len;
+		xfer_touch(h->xfer);
 		return send_status(c, id, FX_OK, "");
 	}
 

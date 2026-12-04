@@ -151,6 +151,14 @@ int tv_menu_top(int sel_row, int top, int rows_shown, int total)
 	return top;
 }
 
+int tv_xfers_active(const unsigned *last, int n, unsigned now, unsigned window)
+{
+	int count = 0;
+	for (int i = 0; i < n; i++)
+		if (last[i] && (int)(now - last[i]) < (int)window) count++;          /* a stamp a little ahead of now (another thread) counts as just now */
+	return count;
+}
+
 tv_leave_state tv_leave_step(int held_ms, int xfers, int saves)
 {
 	if (xfers < 0) xfers = 0;

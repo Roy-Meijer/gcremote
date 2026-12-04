@@ -113,6 +113,11 @@ enum { TV_UPD_PASS, TV_UPD_CONSUMED, TV_UPD_INSTALL };
 int tv_update_key(int *ask, int *hidden, int offer, int where, int key);
 int tv_menu_top(int sel_row, int top, int rows_shown, int total);    /* the smallest scroll that keeps the cursor row visible */
 
+/* the transfers that count for the Leave overlay, the remote exits and the update: a transfer counts while it moved data in the last TV_XFER_WINDOW_MS. `last[i]` is the stamp
+ * (milliseconds, never 0) of the last data of slot i, 0 for a free slot; the difference is taken wrap safe. */
+#define TV_XFER_WINDOW_MS 30000
+int tv_xfers_active(const unsigned *last, int n, unsigned now_ms, unsigned window_ms);
+
 #define TV_LEAVE_HOLD_MS 5000
 typedef enum { TV_LEAVE_NOW, TV_LEAVE_ASK, TV_LEAVE_HOLD, TV_LEAVE_GO } tv_leave_state;
 tv_leave_state tv_leave_step(int held_ms, int xfers, int saves);
