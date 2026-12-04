@@ -23,22 +23,35 @@ static int conf_path(const char *name, char *out, int len)
 
 /* Everything in .gcremote goes through conf_buf and conf_fi, so every user holds st_lock (recursive) while it
  * does: the background thread (update check, backup copies) and the sessions never mix their reads and writes. */
-static int conf_read(const char *name, u8 *out, int max)
+/* *err (if given) says why -1 came back: CONF_MISSING for "there is no such file", else some other trouble */
+#define CONF_MISSING 1
+#define CONF_TROUBLE 2
+static int conf_read_ex(const char *name, u8 *out, int max, int *err)
 {
 	char path[PATH_MAX_LEN];
 	vfile vf;
+	if (err) *err = CONF_TROUBLE;
 	if (!conf_card[0] || conf_path(name, path, sizeof(path))) return -1;
 	int n = -1;
 	ST_LOCK();
-	if (!x_open(path, &vf, &conf_fi, 0, 0)) {
+	int orr = x_open(path, &vf, &conf_fi, 0, 0);
+	if (orr) { if (err) *err = orr == FLIPPY_RESULT_NO_FILE || orr == FLIPPY_RESULT_NO_PATH || orr == 100 + ENOENT ? CONF_MISSING : CONF_TROUBLE; }
+	else {
 		n = vf.size < (u64)max ? (int)vf.size : max;
 		int r = n > 0 ? x_read(&vf, conf_buf, n, 0) : 0;
 		x_close(&vf);
-		if (r) n = -1;
+		if (r) { n = -1; if (err) *err = CONF_TROUBLE; }
 		else memcpy(out, conf_buf, n);
 	}
 	ST_UNLOCK();
 	return n;
+}
+
+static int conf_read(const char *name, u8 *out, int max) { return conf_read_ex(name, out, max, NULL); }
+static int conf_exists(const char *name)
+{
+	char path[PATH_MAX_LEN];
+	return conf_card[0] && !conf_path(name, path, sizeof(path)) && v_exists(path);
 }
 
 static int conf_write_plain(const char *name, const u8 *data, int n)
@@ -358,25 +371,26 @@ example:
 	free(out);
 }
 
-/* At start: config.ini missing or empty (a reset or a full card in the middle of a write) while config.ini.new or
- * config.ini.bak holds text: that is used, and config.ini made again from it. .new comes first when the file is
- * missing (it was complete: it is only renamed after a read-back), .bak first when the file is there but empty. */
+/* At start: config.ini missing or empty while config.ini.new holds text. conf_write_ini always leaves .new behind in
+ * its crash windows, so a missing file WITHOUT a .new is not a crash: someone deleted it (to get rid of a forgotten
+ * password, say) and it is never brought back from .bak (the config from before the last change, often the old
+ * password). An empty file takes .new, and .bak only when there is no .new at all. The log says which file was used. */
 static void conf_recover(void)
 {
 	char path[PATH_MAX_LEN];
 	if (conf_path("config.ini", path, sizeof(path))) return;
 	s64 sz = v_filesize(path);
 	if (sz > 0) return;
+	const char *what = sz < 0 ? "missing" : "empty";
 	char *buf = malloc(CONF_MAX);
 	if (!buf) return;
-	const char *order[2] = { sz < 0 ? "config.ini.new" : "config.ini.bak", sz < 0 ? "config.ini.bak" : "config.ini.new" };
-	for (int i = 0; i < 2; i++) {
-		int n = conf_read(order[i], (u8 *)buf, CONF_MAX - 1);
-		if (n <= 0) continue;
-		if (conf_write_ini((const u8 *)buf, n)) say("Settings: config.ini is %s and %s could not be put back\n", sz < 0 ? "missing" : "empty", order[i]);
-		else say("Settings: config.ini was %s, restored from %s\n", sz < 0 ? "missing" : "empty", order[i]);
-		break;
-	}
+	const char *use = "config.ini.new";
+	int n = conf_read(use, (u8 *)buf, CONF_MAX - 1);
+	if (n <= 0 && sz == 0 && !conf_exists(use)) { use = "config.ini.bak"; n = conf_read(use, (u8 *)buf, CONF_MAX - 1); }
+	if (n > 0) {
+		if (conf_write_ini((const u8 *)buf, n)) say("Settings: config.ini is %s and %s could not be put back\n", what, use);
+		else say("Settings: config.ini was %s, restored from %s\n", what, use);
+	} else say("Settings: config.ini is %s and there is nothing to restore it from (config.ini.new): the defaults are used\n", what);
 	free(buf);
 }
 

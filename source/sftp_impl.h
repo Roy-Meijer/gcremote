@@ -206,6 +206,7 @@ static int close_handle(sftp_ctx *c, sftp_handle *h)
 static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 {
 	u32 id = type == SSH_FXP_INIT ? 0 : r_u32(r);
+	c->s->last_cmd = now_ms();                   /* busy, as far as an automatic update goes */
 	char path[PATH_MAX_LEN], path2[PATH_MAX_LEN];
 	int isdir;
 	u64 size;
@@ -335,7 +336,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		u32 len;
 		const u8 *data = r_bytes(r, &len);
 		if (!h || h->isdir || !h->write || r->bad) return send_status(c, id, FX_FAILURE, "bad handle");
-		if (off + len > 0xFFFFFFFFULL) return send_status(c, id, FX_FAILURE, "file too big: gcremote writes up to 4 GB");
+		if (off > 0xFFFFFFFFULL || len > 0xFFFFFFFFULL - off) return send_status(c, id, FX_FAILURE, "file too big: gcremote writes up to 4 GB");
 		if (len && v_write(&h->vf, data, len, (u32)off)) return send_status(c, id, FX_FAILURE, "write error on card");
 		if (off + len > h->vf.size) h->vf.size = off + len;
 		return send_status(c, id, FX_OK, "");

@@ -211,6 +211,16 @@ s = Server(files={"config.ini.new": "[security]\npassword = secret88\n", "config
 check("missing config.ini: restored from config.ini.new", "restored from config.ini.new" in s.text() and "password = secret88" in s.ini(), (s.text()[-400:], s.ini()[:200]))
 s.stop()
 
+# config.ini deleted by the user (no .new): never brought back from the .bak (the old password)
+s = Server(files={"config.ini.bak": "[security]\npassword = secret77\n"})
+check("missing config.ini without a .new: not restored from the .bak", "restored from" not in s.text() and "secret77" not in s.ini() and "nothing to restore" in s.text(), (s.text()[-400:], s.ini()[:200]))
+s.stop()
+
+# an empty config.ini with both: the .new is newer than the .bak; the log names it
+s = Server(ini="", files={"config.ini.new": "[security]\npassword = secret88\n", "config.ini.bak": "[security]\npassword = secret77\n"})
+check("empty config.ini with .new and .bak: the .new is used", "restored from config.ini.new" in s.text() and "password = secret88" in s.ini(), (s.text()[-400:], s.ini()[:200]))
+s.stop()
+
 print("\nconfig: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
 sys.exit(1 if fails else 0)

@@ -99,6 +99,7 @@ static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
+static atomic_uint smb_last_op;           /* when an SMB client last opened, read or wrote a file (ms since start; 0 = never) */
 static int sockets_in_use(void);
 static char ssh_fingerprint[64] = "(no key yet)";
 static int ssh_ready;                     /* 0 not (yet) started, 1 running, -1 failed */

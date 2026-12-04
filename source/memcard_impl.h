@@ -157,7 +157,8 @@ static int bk_number_of(const char *rest, const char *name)
 }
 
 /* Backups of a cartridge save are named "<title> [<fingerprint>].sav"; before the fingerprint they were "<title>.sav":
- * those older ones belong to the same save (retention and the "unchanged" check count them). */
+ * those older ones count for the "unchanged since the newest" check only (retention never deletes them: a hack can share
+ * its original's title). */
 static int bk_number(const char *e, const char *name)
 {
 	for (int i = 0; i < 15; i++)
@@ -255,10 +256,14 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 	if (!r && x_filesize(path) != (s64)n) r = -1;
 	if (r) { x_delete(path); free(old.e); say("Backup: could not write %s\n", path); return -1; }
 	say("Backup saved: %s\n", path);
-	for (int i = 0; cfg.save_keep > 0 && i < old.n + 1 - cfg.save_keep; i++) {   /* only the newest ones are kept */
+	int own = 0;                                  /* old-style names ("<title>.sav") only count for "unchanged since the newest": a hack and its original can share a title, so they are never deleted here */
+	for (int i = 0; i < old.n; i++) own += bk_number_of(old.e[i].name + 16, name) > 0;
+	for (int i = 0, excess = own + 1 - cfg.save_keep; cfg.save_keep > 0 && i < old.n && excess > 0; i++) {   /* only the newest ones are kept */
+		if (!bk_number_of(old.e[i].name + 16, name)) continue;
 		char p2[PATH_MAX_LEN];
 		snprintf(p2, sizeof(p2), "%s/%s", dir, old.e[i].name);
 		if (!x_delete(p2)) say("Backup: removed the old %s\n", old.e[i].name);
+		excess--;
 	}
 	free(old.e);
 	pcb_queue(path);

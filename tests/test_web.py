@@ -282,12 +282,34 @@ for _ in range(50):
 hold.login("a", "b")                                     # open before the first look at GitHub (5 s after the start)
 time.sleep(4)
 t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
-check("mode = auto with an FTP connection open: nothing is installed, the log says why", sa.p.poll() is None and "nobody is connected" in t and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")), t[-300:])
+check("mode = auto with an FTP connection open: nothing is installed, the log says why", sa.p.poll() is None and "nobody is busy" in t and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")), t[-300:])
 hold.quit()
 code = sa.p.wait(15) if sa.p.poll() is None else sa.p.returncode
 check("... and when the connection is gone the update is installed", code == 77, code)
 sa.stop()
 
+
+# an idle connection does not hold it back for ever: no command for the (shortened) window and it is installed
+sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="6000", GCREMOTE_TEST_UPDATE_RETRY_MS="1000", GCREMOTE_TEST_UPDATE_IDLE_MS="2500"), ini="[update]\nmode = auto\n")
+hold = _ft.FTP()
+for _ in range(50):
+    try: hold.connect("127.0.0.1", PORT, timeout=20); break
+    except OSError: time.sleep(0.2)
+hold.login("a", "b")
+code = sa.p.wait(20) if sa.p.poll() is None else sa.p.returncode
+check("mode = auto with an idle FTP connection: installed anyway", code == 77, code)
+try: hold.close()
+except Exception: pass
+sa.stop()
+
+# update-tried that cannot be read (not "missing") or written: nothing is installed by itself
+ut = tempfile.mkdtemp(prefix="websrv.", dir=PARENT)
+os.makedirs(os.path.join(ut, "flippyroot", ".gcremote", "update-tried"))                 # a folder where the file should be: a read fails, but not with "missing"
+sa = Server("flippy:/apps/gcremote/default.dol", run=ut, env=fast, ini="[update]\nmode = auto\n")
+time.sleep(4)
+t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
+check("update-tried unreadable: not installed by itself, the log says so", sa.p.poll() is None and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and "could not read update-tried" in t, t[-400:])
+sa.stop()
 
 so = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
 time.sleep(4)
