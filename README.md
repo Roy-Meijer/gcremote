@@ -7,7 +7,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 
 ## What it does
 
-- **SMB** (Windows file sharing): open `\\gamecube` in Explorer (it shows the share `gc`) or map `\\gamecube\gc` as a network drive.
+- **SMB** (Windows file sharing): open `\\gamecube` in Explorer (it shows the share `gamecube`) or map `\\gamecube\gamecube` as a network drive.
   The user is `gamecube` (any name is accepted) and the password is `gamecube` until you set your own with `passwd`.
 - **FTP** (port 21), **SFTP** and **SSH** (port 22, `ssh gamecube@gamecube`). No password needed until you set one; if you do, the user is `gamecube`.
 - Every card shows up as a folder:
@@ -74,17 +74,17 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 
 No extra software needed: point the emulator at the share.
 
-- **Dolphin:** Options > Configuration > Paths > Add `\\gamecube\gc\flippy\Games` (or any card folder),
+- **Dolphin:** Options > Configuration > Paths > Add `\\gamecube\gamecube\flippy\Games` (or any card folder),
   then start games from the list. Dolphin reads only what the game needs; random reads take
   about 30 ms over the network, faster than a real disc drive seeks.
-- **mGBA:** File > Load ROM from `\\gamecube\gc\sd-slot-b\...`. The ROM is loaded once; the `.sav` is written
+- **mGBA:** File > Load ROM from `\\gamecube\gamecube\sd-slot-b\...`. The ROM is loaded once; the `.sav` is written
   next to it on the card.
-- On Linux and macOS: mount `//gamecube/gc` (smb) and use the mounted folder.
+- On Linux and macOS: mount `//gamecube/gamecube` (smb) and use the mounted folder.
 
 ## Install
 
 Copy `apps/gcremote/` from the release zip to your SD card and start `default.dol` (`config-example.ini` in that folder lists every setting; to prepare your own, copy it to `.gcremote/config.ini` on the card first) from Swiss,
-the FlippyDrive menu or any other loader. The screen shows how to connect (`\\gamecube\gc` and the IP address), the folders, and what happens. The D-pad or the C-stick scrolls back through the activity; Y opens the settings, which also show the SSH key.
+the FlippyDrive menu or any other loader. The screen shows how to connect (`\\gamecube\gamecube` and the IP address), the folders, and what happens. The D-pad or the C-stick scrolls back through the activity; Y opens the settings, which also show the SSH key.
 
 Press START on the controller to quit gcremote and go back to the loader (`stop` in a shell, `SITE EXIT` in FTP do the same), Y for the settings menu.
 `exit` in a shell only closes that session; gcremote keeps running.

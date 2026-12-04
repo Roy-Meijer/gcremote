@@ -10,7 +10,7 @@ def check(n, c, d=""):
     if c: passes += 1
     else: fails.append(n); print("FAIL", n, repr(d)[:600])
 def smb(cmds, user="gc%gamecube", extra=()):
-    args = ["smbclient", "-p", PORT, "//127.0.0.1/gc", "-m", "SMB3", "-c", cmds] + (["-N"] if user is None else ["-U", user]) + list(extra)
+    args = ["smbclient", "-p", PORT, "//127.0.0.1/gamecube", "-m", "SMB3", "-c", cmds] + (["-N"] if user is None else ["-U", user]) + list(extra)
     p = subprocess.run(args, capture_output=True, timeout=120)
     return p.returncode, (p.stdout + p.stderr).decode(errors="replace")
 def md5(p): return hashlib.md5(open(p, "rb").read()).hexdigest()
@@ -21,10 +21,10 @@ rc, out = smb("ls")
 check("login with the default password, cards listed", rc == 0 and " flippy " in out and " sd-slot-a " in out, out)
 p = subprocess.run(["smbclient", "-L", "//127.0.0.1", "-p", PORT, "-U", "gc%gamecube", "-m", "SMB3"], capture_output=True, timeout=60)
 out = p.stdout.decode(errors="replace")
-check("share list (what Explorer shows for \\\\gamecube)", "gc" in out and "Disk" in out and "GameCube" in out and "IPC$" in out, out)
-p = subprocess.run(["rpcclient", "-p", PORT, "127.0.0.1", "-U", "gc%gamecube", "-c", "netshareenumall; netsharegetinfo gc 1; netsharegetinfo nope 1; netsharegetinfo gc 502"], capture_output=True, timeout=60)
+check("share list (what Explorer shows for \\\\gamecube)", "gamecube" in out and "Disk" in out and "GameCube" in out and "IPC$" in out, out)
+p = subprocess.run(["rpcclient", "-p", PORT, "127.0.0.1", "-U", "gc%gamecube", "-c", "netshareenumall; netsharegetinfo gamecube 1; netsharegetinfo nope 1; netsharegetinfo gamecube 502"], capture_output=True, timeout=60)
 out = p.stdout.decode(errors="replace")
-check("share list levels 1/2, share info, unknown share and level", out.count("netname: gc") == 2 and "NETNAMENOTFOUND" in out and "INVALID_LEVEL" in out, out)
+check("share list levels 1/2, share info, unknown share and level", out.count("netname: gamecube") == 2 and "NETNAMENOTFOUND" in out and "INVALID_LEVEL" in out, out)
 rc, out = smb("ls", extra=["--client-protection=sign"])
 check("signed connection (what Windows 11 asks for)", rc == 0 and " flippy " in out, out)
 rc, out = smb("ls", user="gc%wrong")
@@ -114,7 +114,7 @@ check("password removed again: default works", rc == 0, out)
 # the Linux kernel client (much closer to Windows: compound requests, SMB 3, signing), when this machine can mount
 MNT = os.path.join(RUN, "mnt")
 os.makedirs(MNT, exist_ok=True)
-m = subprocess.run(["mount", "-t", "cifs", "//127.0.0.1/gc", MNT, "-o", "port=%s,username=gc,password=gamecube,vers=3.0,cache=none" % PORT], capture_output=True)
+m = subprocess.run(["mount", "-t", "cifs", "//127.0.0.1/gamecube", MNT, "-o", "port=%s,username=gc,password=gamecube,vers=3.0,cache=none" % PORT], capture_output=True)
 if m.returncode == 0:
     try:
         src = os.path.join(W, "big.bin")

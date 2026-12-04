@@ -88,7 +88,7 @@ static void connect_row(const tv_state *st, tv_screen *o, int rows, int cols)
 	char buf[TEXT_BYTES] = "", piece[300];
 	int pieces = 0;
 	if (st->smb) {
-		snprintf(piece, sizeof(piece), C_VALUE "\\\\%s\\gc", st->netbios ? st->host : st->ip);
+		snprintf(piece, sizeof(piece), C_VALUE "\\\\%s\\gamecube", st->netbios ? st->host : st->ip);
 		add(buf, sizeof(buf), piece);
 		pieces++;
 	}

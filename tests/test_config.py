@@ -35,7 +35,7 @@ def port_open(p):
 def ftp(user="a", pw="b"):
     f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=20); f.login(user, pw); return f
 def smb(cmd, user="gc%gamecube"):
-    p = subprocess.run(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gc", "-m", "SMB3", "-U", user, "-c", cmd], capture_output=True, timeout=60)
+    p = subprocess.run(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gamecube", "-m", "SMB3", "-U", user, "-c", cmd], capture_output=True, timeout=60)
     return p.returncode, (p.stdout + p.stderr).decode(errors="replace")
 def ssh(cmd, pw=None):
     base = ["-p", str(PORT + 1), "-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "PubkeyAuthentication=no", "-o", "LogLevel=ERROR"]
