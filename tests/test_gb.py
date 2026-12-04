@@ -11,17 +11,21 @@ def check(n, c, d=""):
     if c: passes += 1
     else: fails.append(n); print("FAIL", n, repr(d)[:500])
 
-def header(title, ctype):
+def header(title, ctype, code=None, entry=b""):
     h = bytearray(0x150)
+    h[0x100:0x100 + len(entry)] = entry
     h[0x134:0x134 + len(title)] = title
+    if code:
+        h[0x13F:0x143] = code
+        h[0x143] = 0x80
     h[0x147] = ctype
     return bytes(h)
 
-def start(ctype, save, title=b"TESTGB", extra_ini=""):
+def start(ctype, save, title=b"TESTGB", extra_ini="", code=None, entry=b""):
     run = tempfile.mkdtemp(prefix="gb.", dir=PARENT)
     os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
     open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[gba]\nenabled = off\n" + extra_ini)
-    open(os.path.join(run, "gb.rom"), "wb").write(header(title, ctype) + bytes(0x8000 - 0x150))
+    open(os.path.join(run, "gb.rom"), "wb").write(header(title, ctype, code, entry) + bytes(0x8000 - 0x150))
     open(os.path.join(run, "gb.sav"), "wb").write(save)
     log = open(os.path.join(run, "server.log"), "wb")
     p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
@@ -59,6 +63,9 @@ check("the save reads as it is on the cartridge", get(f, "/gb-player/TESTGB.sav"
 
 f.storbinary("STOR /gb-player/Pokemon - Red Version (USA).sav", io.BytesIO(new))
 check("a .sav under any name is written to the cartridge", sav(run) == new)
+import re
+check("a backup is named with a fingerprint of the cartridge", len(backups(run)) == 1 and re.search(r"-TESTGB \[[0-9a-f]{8}\]\.sav$", backups(run)[0]), backups(run))
+fp1 = backups(run)[0][-17:]
 check("the old save was backed up first", len(backups(run)) == 1 and
       open(os.path.join(run, "flippyroot", ".gcremote", "backups", "gb", backups(run)[0]), "rb").read() == save, backups(run))
 check("it was read back after the write", "gb save verify" in cable(run), cable(run))
@@ -112,6 +119,18 @@ n = len(backups(run))
 f.delete("/gb-player/TESTGB.sav")
 check("delete clears the save after a backup", sav(run) == bytes(0x8000) and len(backups(run)) == n + 1, (n, backups(run)))
 check("a cleared save reads as zeros", get(f, "/gb-player/TESTGB.sav") == bytes(0x8000))
+stop(p, f, run)
+
+# ---- a hack with the same title: its backups do not mix with the original's ----
+run, p, f = start(0x03, save, entry=b"\xC3\x50\x01")
+f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
+bk = backups(run)
+check("a cartridge with another header gets another fingerprint", len(bk) == 1 and bk[0][-17:] != fp1, (bk, fp1))
+stop(p, f, run)
+
+# ---- a colour game with a game code ----
+run, p, f = start(0x03, save, title=b"TESTGBC", code=b"ABCD")
+check("a colour game shows its game code", sorted(f.nlst("/gb-player")) == ["TESTGBC [ABCD].gb", "TESTGBC [ABCD].sav"], f.nlst("/gb-player"))
 stop(p, f, run)
 
 # ---- autobackup_saves = off: nothing kept, the save is still replaced ----

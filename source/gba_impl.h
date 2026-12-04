@@ -84,6 +84,19 @@ static void gba_snapshot(gba_info_t *out)
 	LWP_MutexUnlock(gba_state);
 }
 
+/* a short fingerprint of a cartridge header: hacks often keep the title and code of the game they come from */
+static u32 header_fp(const u8 *p, u32 n)
+{
+	u32 c = 0xFFFFFFFF;
+	for (u32 i = 0; i < n; i++) {
+		c ^= p[i];
+		for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+	}
+	return ~c;
+}
+
+static u32 cart_fp(const gba_info_t *g) { return header_fp(g->hdr, g->gb ? 0x50 : 0xC0); }
+
 static void gba_make_names(gba_info_t *g)
 {
 	char title[13];
@@ -94,7 +107,7 @@ static void gba_make_names(gba_info_t *g)
 	for (char *p = title; *p; p++) if ((u8)*p < 0x20 || (u8)*p > 0x7E || strchr("\\/:*?\"<>|", *p)) *p = '_';
 	snprintf(g->name, sizeof(g->name), "%s [%.4s%.2s]", n ? title : "GBA", (char *)g->hdr + 0xAC, (char *)g->hdr + 0xB0);
 	for (char *p = g->name; *p; p++) if ((u8)*p < 0x20 || (u8)*p > 0x7E) *p = '_';
-	snprintf(g->cache, sizeof(g->cache), "%.4s%.2s-%02x-%u.gba", (char *)g->hdr + 0xAC, (char *)g->hdr + 0xB0, g->hdr[0xBD], g->romsize);
+	snprintf(g->cache, sizeof(g->cache), "%.4s%.2s-%02x-%u-%08x.gba", (char *)g->hdr + 0xAC, (char *)g->hdr + 0xB0, g->hdr[0xBD], g->romsize, (unsigned)header_fp(g->hdr, 0xC0));
 	for (char *p = g->cache; *p; p++) if (!isalnum((u8)*p) && *p != '-' && *p != '.') *p = '_';
 }
 
@@ -165,13 +178,20 @@ static u32 gb_saved_at;
 /* "<title>" and the cache name "<title>-<global checksum>-<header checksum>" */
 static void gb_names(const u8 *hdr, char *name, int nmax, char *key, int kmax)
 {
-	char t[17];
-	int n = 0;
-	for (int i = 0x34; i < 0x44 && hdr[i] >= 0x20 && hdr[i] < 0x7F; i++) t[n++] = strchr("\\/:*?\"<>|", hdr[i]) ? '_' : hdr[i];
+	char t[17], code[5] = "";
+	int n = 0, cgb = hdr[0x43] & 0x80;
+	int tlen = 0x44;
+	if (cgb && isalnum(hdr[0x3F]) && isalnum(hdr[0x40]) && isalnum(hdr[0x41]) && isalnum(hdr[0x42])) {   /* later colour games: 4 character game code */
+		memcpy(code, hdr + 0x3F, 4);
+		code[4] = 0;
+		tlen = 0x3F;
+	}
+	for (int i = 0x34; i < tlen && hdr[i] >= 0x20 && hdr[i] < 0x7F; i++) t[n++] = strchr("\\/:*?\"<>|", hdr[i]) ? '_' : hdr[i];
 	while (n && t[n - 1] == ' ') n--;
 	t[n] = 0;
-	snprintf(name, nmax, "%s", n ? t : "Game Boy");
-	snprintf(key, kmax, "%s-%02x%02x-%02x", n ? t : "GB", hdr[0x4E], hdr[0x4F], hdr[0x4D]);
+	if (code[0]) snprintf(name, nmax, "%s [%s]", n ? t : "Game Boy", code);
+	else snprintf(name, nmax, "%s", n ? t : "Game Boy");
+	snprintf(key, kmax, "%s%s-%02x%02x-%02x-%08x", n ? t : "GB", code, hdr[0x4E], hdr[0x4F], hdr[0x4D], (unsigned)header_fp(hdr, 0x50));
 	for (char *p = key; *p; p++) if (!isalnum((u8)*p) && *p != '-') *p = '_';
 }
 
@@ -801,7 +821,7 @@ static int gba_change_save(const gba_info_t *g, const u8 *data)
 	int r = gba_request(GREQ_SAVE_READ, old, g->savesize);
 	ST_LOCK();
 	char n[64];
-	snprintf(n, sizeof(n), "%s.sav", g->name);
+	snprintf(n, sizeof(n), "%s [%08x].sav", g->name, (unsigned)cart_fp(g));        /* the fingerprint keeps a hack apart from its original */
 	if (!r && data && save_same(g, old, data, g->savesize)) {          /* the same save: nothing to do */
 		say("GBA: save of %s is already on the cartridge, unchanged\n", g->name);
 		free(old);
