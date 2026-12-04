@@ -24,6 +24,7 @@ static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c
 #define GBA_RESULT_BUSY 91       /* refused: the ROM is being dumped */
 #define GBA_RESULT_SIZE 92       /* refused: not the size of this cartridge's save */
 #define GBA_RESULT_LINK 93       /* the GBA did not answer */
+#define GBA_RESULT_TYPE 95       /* a Game Boy cartridge whose save cannot be written (only read) */
 #define GBA_RESULT_VERIFY 94     /* the save did not read back right; the old one was put back */
 #define GBA_CHUNK       65536
 #define GBA_BIOS_SIZE   0x4000
@@ -552,7 +553,7 @@ static void gba_serve_request(void)
 		case GREQ_BIOS: r = link_bios(gba_chn, gba_req.buf); break;
 		}
 	}
-	gba_req.result = r == 0 ? 0 : r > 0 ? FLIPPY_RESULT_NO_FILE : GBA_RESULT_LINK;
+	gba_req.result = r == 0 ? 0 : r == 2 && gba_req.op != GREQ_SAVE_READ ? GBA_RESULT_TYPE : r > 0 ? FLIPPY_RESULT_NO_FILE : GBA_RESULT_LINK;
 	gba_req.state = 2;
 }
 
@@ -816,6 +817,7 @@ static int save_same(const gba_info_t *g, const u8 *a, const u8 *b, u32 n)
 /* a save on the cartridge is replaced or cleared only after a backup of the old one */
 static int gba_change_save(const gba_info_t *g, const u8 *data)
 {
+	if (g->gb && !gbpl_gb_writable(g->hdr)) return GBA_RESULT_TYPE;      /* before anything is backed up */
 	u8 *old = memalign(32, g->savesize);
 	if (!old) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
 	ST_UNLOCK();

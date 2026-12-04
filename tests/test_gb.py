@@ -139,6 +139,16 @@ f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
 check("autobackup_saves = off: written, no backup", sav(run) == new and not backups(run), backups(run))
 stop(p, f, run)
 
+# ---- a cartridge type whose save is behind chip registers: read only ----
+run, p, f = start(0xFC, save, title=b"TESTCAM")
+check("a camera cartridge's save can be read", get(f, "/gb-player/TESTCAM.sav") == save)
+try:
+    f.storbinary("STOR /gb-player/TESTCAM.sav", io.BytesIO(new)); check("a camera cartridge's save cannot be written", False)
+except ftplib.error_perm as e:
+    check("a camera cartridge's save cannot be written: says why", "only be read" in str(e), str(e))
+check("nothing was backed up or written", not backups(run) and sav(run) == save and "gb save write" not in cable(run), cable(run))
+stop(p, f, run)
+
 # ---- an MBC2 cartridge: 4 bits per byte, the upper half does not count ----
 mbc2 = bytes(0xF0 | (i & 15) for i in range(512))
 run, p, f = start(0x06, mbc2, title=b"TESTMBC2")

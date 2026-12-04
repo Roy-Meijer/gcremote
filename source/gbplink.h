@@ -31,6 +31,7 @@ int gbpl_gb_collect(u32 ms, gbpl_gb_t *st);                        /* -> new blo
 int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got);                  /* the buffers, one got flag per block (ROM, then save) */
 void gbpl_gb_forget(void);
 u32 gbpl_gb_save_got(u32 *of);                                    /* save blocks in so far */
+int gbpl_gb_writable(const u8 *hdr);                              /* a save on this cartridge type can be written (hdr = $0100-$014F) */
 int gbpl_gb_save_write(const u8 *save, u32 size);                 /* through the keys, block by block; 0 when every block was acknowledged */
 int gbpl_gb_save_fresh(u8 *save, u32 size);                       /* the save as the pictures show it now (after a write) */
 void gbpl_gb_want_rom(int on);                                    /* collect ROM blocks (fresh) or drop them */
