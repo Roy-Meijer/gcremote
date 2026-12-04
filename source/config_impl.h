@@ -96,13 +96,15 @@ static void conf_remove(const char *name);
 /* config.ini is never overwritten in place (a full card or a reset half way would leave it empty, and the next start
  * would take the defaults: no password): the new text goes to config.ini.new and is read back and compared, the old
  * file becomes config.ini.bak, then the new one takes its name. A start that finds config.ini missing or empty
- * uses config.ini.new / config.ini.bak (conf_recover). 0 when config.ini holds exactly data. */
+ * uses config.ini.new / config.ini.bak (conf_recover). 0 when config.ini holds exactly data, plus a final newline
+ * when data had none (conf_recover takes a .new only when it ends in a newline, so a cut-off one is told apart). */
 static int conf_write_ini(const u8 *data, int n)
 {
 	char path[PATH_MAX_LEN];
-	if (n <= 0 || n >= CONF_MAX || !conf_card[0] || conf_path("config.ini", path, sizeof(path))) return -1;
-	u8 *chk = malloc(n + 1);
-	if (!chk) return -1;
+	if (n <= 0 || n >= CONF_MAX - 1 || !conf_card[0] || conf_path("config.ini", path, sizeof(path))) return -1;
+	u8 *chk = malloc(n + 2), *nl = data[n - 1] == '\n' ? NULL : malloc(n + 1);
+	if (!chk || (data[n - 1] != '\n' && !nl)) { free(chk); free(nl); return -1; }
+	if (nl) { memcpy(nl, data, n); nl[n++] = '\n'; data = nl; }
 	int r = -1;
 	ST_LOCK();
 	conf_remove("config.ini.new");
@@ -119,6 +121,7 @@ static int conf_write_ini(const u8 *data, int n)
 	if (r) conf_remove("config.ini.new");
 	ST_UNLOCK();
 	free(chk);
+	free(nl);
 	return r;
 }
 
@@ -371,22 +374,32 @@ example:
 	free(out);
 }
 
-/* At start: config.ini missing or empty while config.ini.new holds text. conf_write_ini always leaves .new behind in
- * its crash windows, so a missing file WITHOUT a .new is not a crash: someone deleted it (to get rid of a forgotten
+/* At start: config.ini missing or empty while config.ini.new holds text. conf_write_ini replaces in this order: .new
+ * written and checked, the old config.ini renamed to .bak, .new renamed to config.ini. So a crash leaves a .new next to
+ * a good config.ini (before the first rename, or half written: stale) or no config.ini and a complete .new (between
+ * the two renames). A missing file WITHOUT a .new is not a crash: someone deleted it (to get rid of a forgotten
  * password, say) and it is never brought back from .bak (the config from before the last change, often the old
- * password). An empty file takes .new, and .bak only when there is no .new at all. The log says which file was used. */
+ * password). An empty file takes .new, and .bak only when there is no usable .new. A .new is usable when it ends in a
+ * newline (a half written one does not). A .new beside a non-empty config.ini is stale by definition and removed, or
+ * it would come back with an old password once config.ini is deleted. The log says which file was used. */
 static void conf_recover(void)
 {
 	char path[PATH_MAX_LEN];
 	if (conf_path("config.ini", path, sizeof(path))) return;
 	s64 sz = v_filesize(path);
-	if (sz > 0) return;
+	if (sz > 0) {
+		if (conf_exists("config.ini.new")) { conf_remove("config.ini.new"); say("Settings: removed a leftover config.ini.new (a change that did not finish)\n"); }
+		return;
+	}
 	const char *what = sz < 0 ? "missing" : "empty";
 	char *buf = malloc(CONF_MAX);
 	if (!buf) return;
 	const char *use = "config.ini.new";
 	int n = conf_read(use, (u8 *)buf, CONF_MAX - 1);
-	if (n <= 0 && sz == 0 && !conf_exists(use)) { use = "config.ini.bak"; n = conf_read(use, (u8 *)buf, CONF_MAX - 1); }
+	int cut = n > 0 && buf[n - 1] != '\n';                        /* a half written .new */
+	if (cut) say("Settings: config.ini.new is cut off, not used\n");
+	if ((n <= 0 || cut) && sz == 0 && (cut || !conf_exists(use))) { use = "config.ini.bak"; n = conf_read(use, (u8 *)buf, CONF_MAX - 1); }
+	else if (cut) n = 0;
 	if (n > 0) {
 		if (conf_write_ini((const u8 *)buf, n)) say("Settings: config.ini is %s and %s could not be put back\n", what, use);
 		else say("Settings: config.ini was %s, restored from %s\n", what, use);
