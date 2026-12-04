@@ -916,6 +916,12 @@ static int save_write_begin(void)
 	return 0;
 }
 static void save_write_end(void) { atomic_fetch_sub(&saves_writing, 1); }
+
+/* File transfers running right now, for the Leave overlay and the refusal of remote exits (PLAN-crt-video.md 5.9): one xfer_begin and exactly one xfer_end each, on every
+ * exit path. FTP RETR and STOR, copies, SCP, SFTP file handles and SMB file handles count; no slot table, no speed, no per-client data. */
+static atomic_int xfers_running;
+static void xfer_begin(void) { atomic_fetch_add(&xfers_running, 1); }
+static void xfer_end(void) { atomic_fetch_sub(&xfers_running, 1); }
 static u8 *run_image;
 static u32 run_len;
 static char run_name[PATH_MAX_LEN];
@@ -1017,7 +1023,7 @@ static int aio_finish(aio_req *r)
 
 /* ---------- move across cards (copy + delete) ---------- */
 
-static int copy_file(session *s, const char *from, const char *to)
+static int copy_file_run(session *s, const char *from, const char *to)
 {
 	vfile in, out;
 	char fr[PATH_MAX_LEN], tr[PATH_MAX_LEN];
@@ -1063,6 +1069,14 @@ static int copy_file(session *s, const char *from, const char *to)
 	char rest[PATH_MAX_LEN];
 	int tdev = split_path(to, rest);
 	if (r && !(tdev >= 0 && (devices[tdev].kind == DEV_MEMCARD || devices[tdev].kind == DEV_GBA))) v_delete(to);
+	return r;
+}
+
+static int copy_file(session *s, const char *from, const char *to)
+{
+	xfer_begin();                                  /* one copy, whatever way out copy_file_run takes */
+	int r = copy_file_run(s, from, to);
+	xfer_end();
 	return r;
 }
 
@@ -1394,6 +1408,7 @@ static void cmd_retr(session *s, const char *arg)
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
 	say_c(s, "%s: RETR %s\n", svc(s), path);
+	xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
 	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
@@ -1424,6 +1439,7 @@ static void cmd_retr(session *s, const char *arg)
 	if (pending) aio_finish(&rq);
 	v_close(&vf);
 	net_close(d);
+	xfer_end();
 	transfer_done(s, fail, "Read", off > start ? off - start : 0, t0, card_ms);
 }
 
@@ -1446,6 +1462,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
 	say_c(s, "%s: STOR %s\n", svc(s), path);
+	xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u32 fill = 0, start = off, card_ms = 0, done_to = off;
 	u64 t0 = gettime(), c0;
@@ -1490,6 +1507,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 	int cr = v_close(&vf);
 	card_ms += diff_msec(c0, gettime());
 	net_close(d);
+	xfer_end();
 	if (cr > 0 && !fail) { reply(s, "550 %s", refusal_text(cr)); return; }
 	if (cr && !fail) fail = 2;
 	transfer_done(s, fail, "Write", off - start, t0, card_ms);
