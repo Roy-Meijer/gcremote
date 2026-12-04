@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Save changes on a GBA cartridge (tests/fakegba.c): ROM reads during a change, requests that never reach the
+cartridge, busy verifies, two changes at once, leaving while a write runs.
+usage: test_savechange.py <host binary> <parent dir>"""
+import ftplib, io, os, subprocess, sys, tempfile, threading, time
+BIN, PARENT = sys.argv[1:3]
+PORT = int(os.environ.get("FTP_PORT", "2121"))
+passes, fails = 0, []
+def check(n, c, d=""):
+    global passes
+    if c: passes += 1
+    else: fails.append(n); print("FAIL", n, repr(d)[:500])
+
+hdr = bytearray(0xC0); hdr[0xA0:0xAC] = b"TESTGAME    "; hdr[0xAC:0xB0] = b"ATSE"; hdr[0xB0:0xB2] = b"01"
+rom = bytes(hdr) + bytes((i * 13) & 0xFF for i in range((1 << 20) - 0xC0))
+save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
+new = bytes((i * 3) & 0xFF for i in range(0x8000))
+SAV = "/gba-link-2/TESTGAME [ATSE01].sav"
+ROM = "/gba-link-2/TESTGAME [ATSE01].gba"
+
+def start(env=None):
+    run = tempfile.mkdtemp(prefix="savechg.", dir=PARENT)
+    os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
+    open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[backup]\ncache_roms = on\n")
+    open(os.path.join(run, "gba.rom"), "wb").write(rom)
+    open(os.path.join(run, "gba.sav"), "wb").write(save)
+    log = open(os.path.join(run, "server.log"), "wb")
+    p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
+                         env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"), **(env or {})))
+    time.sleep(4)
+    return run, p, conn()
+def conn():
+    f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=120); f.login("a", "b"); return f
+def stop(p, run):
+    p.send_signal(15)
+    try: p.wait(10)
+    except subprocess.TimeoutExpired: p.kill()
+    t = open(os.path.join(run, "server.log"), errors="replace").read()
+    check("server clean", "Sanitizer" not in t and "runtime error" not in t, t[-500:])
+    return t
+def cable(run):
+    q = os.path.join(run, "gba.log")
+    return open(q).read().split("\n") if os.path.exists(q) else []
+def sav(run): return open(os.path.join(run, "gba.sav"), "rb").read()
+def get(f, path):
+    b = io.BytesIO(); f.retrbinary("RETR " + path, b.write); return b.getvalue()
+def stor_async(f, data, res):
+    def go():
+        try: f.storbinary("STOR " + SAV, io.BytesIO(data)); res["r"] = True
+        except Exception as e: res["r"] = str(e)
+    th = threading.Thread(target=go); th.start(); return th
+
+# ---- a ROM read by another client during a failing save change: the old save still goes back ----
+run, p, f = start({"GCREMOTE_TEST_WRITE_MS": "2500"})
+open(os.path.join(run, "gba.failwrite"), "w").write("1\n")
+res = {}
+th = stor_async(f, new, res)
+time.sleep(1.0)
+g = conn()
+rom_res = {}
+def rd():
+    try: rom_res["d"] = get(g, ROM)
+    except Exception as e: rom_res["d"] = str(e)
+th2 = threading.Thread(target=rd); th2.start()
+th.join(60); th2.join(60)
+check("ROM read during a failing change: the restore still happened", "put back" in str(res.get("r")), res)
+check("... the cartridge holds the old save, whole", sav(run) == save)
+check("... the ROM read finished after the change", rom_res.get("d") == rom, str(rom_res)[:100])
+stop(p, run)
+
+# ---- a request that never reached the cartridge: nothing written, nothing "restored" ----
+run, p, f = start({"GCREMOTE_TEST_DROP_WRITE": "1"})
+try:
+    f.storbinary("STOR " + SAV, io.BytesIO(new)); check("a write that is not taken: an error", False)
+except ftplib.error_perm as e:
+    check("a write that is not taken: an error that says the GBA did not answer", "did not answer" in str(e), str(e))
+check("nothing was written to the cartridge (and no restore write)", "save write" not in cable(run) and sav(run) == save, cable(run))
+f.storbinary("STOR " + SAV, io.BytesIO(new))
+check("the next write works", sav(run) == new)
+t = stop(p, run)
+check("the log says nothing was written", "was not written" in t, t[-300:])
+
+# ---- verifies that get BUSY are retried; the write is not taken for failed ----
+run, p, f = start({"GCREMOTE_TEST_BUSY_VERIFY": "3"})
+f.storbinary("STOR " + SAV, io.BytesIO(new))
+check("busy verifies: the write counts as done", sav(run) == new and cable(run).count("save write") == 1, cable(run))
+check("busy verifies: the cached save is the new one", get(f, SAV) == new)
+stop(p, run)
+
+# ---- a clear while an upload is being written: refused, the upload is not disturbed ----
+run, p, f = start({"GCREMOTE_TEST_WRITE_MS": "3000"})
+res = {}
+th = stor_async(f, new, res)
+time.sleep(1.2)
+g = conn()
+try:
+    g.delete(SAV); dele = "ok"
+except ftplib.Error as e:
+    dele = str(e)
+th.join(60)
+check("a clear during a write is refused", "changing this save" in dele, dele)
+check("the upload finished and the cartridge holds it", res.get("r") is True and sav(run) == new, (res, cable(run)))
+check("only one write reached the cartridge", cable(run).count("save write") == 1 and cable(run).count("save clear") == 0, cable(run))
+stop(p, run)
+
+# ---- leaving while a save write runs: SITE EXIT waits, holding START for 5 s leaves anyway ----
+run, p, f = start({"GCREMOTE_TEST_WRITE_MS": "20000", "GCREMOTE_TEST_HOLD_START": "1"})
+res = {}
+th = stor_async(f, new, res)
+time.sleep(1.5)
+g = conn()
+t0 = time.time()
+reply = g.sendcmd("SITE EXIT")
+try: rc = p.wait(40)
+except subprocess.TimeoutExpired: rc = None
+el = time.time() - t0
+t = open(os.path.join(run, "server.log"), errors="replace").read()
+check("holding START leaves after about 5 s, not after the write", rc == 0 and 4 < el < 15, (rc, el))
+check("the log warns that a save write was cut", "WARNING: leaving while a save write" in t, t[-400:])
+if rc is None: p.kill()
+th.join(5)
+print("test_savechange: %d passed, %d failed" % (passes, len(fails)))
+sys.exit(1 if fails else 0)

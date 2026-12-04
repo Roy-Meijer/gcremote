@@ -43,6 +43,7 @@ for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null || break; 
 FTP_PORT=$PORT python3 "$HERE/test_web.py" "$HERE/gcremote_host" "$PARENT" "$HERE/../gcremote.dol" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_pcbackup.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_gba.py" "$HERE/gcremote_host" "$PARENT" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_savechange.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_gb.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_dvd.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_config.py" "$HERE/gcremote_host" "$PARENT" "$HERE/../gcremote.dol" || RC=1

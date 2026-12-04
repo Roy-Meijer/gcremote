@@ -1261,7 +1261,7 @@ static const char *refusal_text(int r)
 	switch (r) {
 	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card and replacing is off (config.ini): delete it first";
 	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
-	case GBA_RESULT_INUSE: return "Another transfer is writing this save right now, try again when it is done";
+	case GBA_RESULT_INUSE: return "Another transfer is changing this save, try again when it is done";
 	case GBA_RESULT_BUSY: return "The GBA is busy dumping the game, try again when that is done";
 	case GBA_RESULT_SIZE: return "Wrong size: a save must be exactly as big as the cartridge's save";
 	case GBA_RESULT_LINK: return "The GBA did not answer";
@@ -1806,6 +1806,7 @@ static void handle_session(session *s)
 			say("%s: %s %s -> %d\n", svc(s), line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
 			if (r == 0) reply(s, "250 Deleted");
 			else if (r == MC_RESULT_NO_BACKUP) reply(s, "550 Could not make a backup of the save, so it was not deleted");
+			else if (r >= GBA_RESULT_INUSE && r <= SAVE_RESULT_STOPPING) reply(s, "550 %s", refusal_text(r));   /* a save change that was refused or failed */
 			else reply(s, "550 Delete failed (%d)", r);
 		}
 		else if (!strcmp(line, "RNFR")) {
@@ -2108,11 +2109,21 @@ static void do_action(int act)
 	status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
 	server_ready = 0;
 	if (saves_writing > 0) {      /* never cut a save write short: the cartridge or card could be left half written */
-		say("Waiting for a save write to finish first\n");
+		say("Waiting for a save write to finish first (hold START for 5 seconds to leave anyway)\n");
 		status_text = "Finishing a save write...";
-		u32 t0 = now_ms();
-		while (saves_writing > 0 && now_ms() - t0 < 600000) { VIDEO_WaitVSync(); maybe_draw(); }
-		if (saves_writing > 0) say("The save write is still running after 10 minutes, going on anyway\n");
+		u32 held_since = 0;
+		while (saves_writing > 0) {   /* no fixed limit: a Game Boy save change can take far more than 10 minutes */
+			VIDEO_WaitVSync();
+			maybe_draw();
+			PAD_ScanPads();
+			if (PAD_ButtonsHeld(0) & PAD_BUTTON_START) {
+				if (!held_since) held_since = now_ms() ? now_ms() : 1;
+				else if (now_ms() - held_since >= 5000) {
+					say("WARNING: leaving while a save write was running: the save may be cut short or half written\n");
+					break;
+				}
+			} else held_since = 0;
+		}
 		status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
 	}
 	quitting = 1;                 /* sessions say goodbye and close their connections */
