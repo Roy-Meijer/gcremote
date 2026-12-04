@@ -80,6 +80,38 @@ check("the next write works", sav(run) == new)
 t = stop(p, run)
 check("the log says nothing was written", "was not written" in t, t[-300:])
 
+# ---- the first write reached the cartridge but read back wrong, the second try is not taken: the old save goes back ----
+run, p, f = start({"GCREMOTE_TEST_DROP_WRITE": "2"})
+open(os.path.join(run, "gba.corrupt"), "w").write("1\n")
+try:
+    f.storbinary("STOR " + SAV, io.BytesIO(new)); check("a second write that is not taken: an error", False)
+except ftplib.error_perm as e:
+    check("a second write that is not taken: the old save was put back (not 'did not answer')", "put back" in str(e) and "did not answer" not in str(e), str(e))
+check("... the cartridge holds the old save again", sav(run) == save, cable(run))
+check("... a restore write did happen", cable(run).count("save write") == 2, cable(run))
+check("... the cached save is the old one", get(f, SAV) == save)
+t = stop(p, run)
+check("... the log does not say 'was not written'", "was not written" not in t, t[-400:])
+
+# ---- the old save cannot be read (not taken three times): the GBA did not answer, no code 88 ----
+run, p, f = start({"GCREMOTE_TEST_DROP_READ": "3"})
+try:
+    f.storbinary("STOR " + SAV, io.BytesIO(new)); check("an unreadable old save: an error", False)
+except ftplib.error_perm as e:
+    check("an unreadable old save: the GBA did not answer", "did not answer" in str(e) and "88" not in str(e), str(e))
+check("... nothing was written", "save write" not in cable(run) and sav(run) == save, cable(run))
+stop(p, run)
+
+# ---- a write that went through but whose read-back is not taken: told apart from a failed write ----
+run, p, f = start({"GCREMOTE_TEST_DROP_VERIFY": "3"})
+try:
+    f.storbinary("STOR " + SAV, io.BytesIO(new)); check("a read-back that is not taken: an error", False)
+except ftplib.error_perm as e:
+    check("a read-back that is not taken: says the save did not read back", "read back" in str(e) and "could not be written" not in str(e), str(e))
+check("... the old save is back", sav(run) == save, cable(run))
+t = stop(p, run)
+check("... the log says reading back failed, not writing", "reading back" in t and "writing failed" not in t, t[-400:])
+
 # ---- verifies that get BUSY are retried; the write is not taken for failed ----
 run, p, f = start({"GCREMOTE_TEST_BUSY_VERIFY": "3"})
 f.storbinary("STOR " + SAV, io.BytesIO(new))

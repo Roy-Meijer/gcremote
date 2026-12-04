@@ -604,7 +604,19 @@ static int gba_request_ex(int op, u8 *buf, u32 size, int change)
 {
 	if (gba_dumping || (gba_want_dump && !change)) return GBA_RESULT_BUSY;   /* a save change does not mind a dump that is only wanted: the worker holds it back */
 #ifdef GCREMOTE_HOST
-	if (change && op == GREQ_SAVE_WRITE && getenv("GCREMOTE_TEST_DROP_WRITE")) { unsetenv("GCREMOTE_TEST_DROP_WRITE"); return GBA_RESULT_NOTSENT; }
+	if (change && op == GREQ_SAVE_WRITE && getenv("GCREMOTE_TEST_DROP_WRITE")) {   /* n: the n-th write is not taken */
+		int n = atoi(getenv("GCREMOTE_TEST_DROP_WRITE"));
+		if (n <= 1) { unsetenv("GCREMOTE_TEST_DROP_WRITE"); return GBA_RESULT_NOTSENT; }
+		char b[16]; snprintf(b, sizeof(b), "%d", n - 1); setenv("GCREMOTE_TEST_DROP_WRITE", b, 1);
+	}
+	if (change && op == GREQ_SAVE_READ && getenv("GCREMOTE_TEST_DROP_READ")) {    /* n: the next n reads are not taken */
+		int n = atoi(getenv("GCREMOTE_TEST_DROP_READ"));
+		if (n > 0) { char b[16]; snprintf(b, sizeof(b), "%d", n - 1); setenv("GCREMOTE_TEST_DROP_READ", b, 1); return GBA_RESULT_NOTSENT; }
+	}
+	if (change && op == GREQ_SAVE_VERIFY && getenv("GCREMOTE_TEST_DROP_VERIFY")) {   /* n: the next n verifies are not taken (3 in a row make one fail) */
+		int n = atoi(getenv("GCREMOTE_TEST_DROP_VERIFY"));
+		if (n > 0) { char b[16]; snprintf(b, sizeof(b), "%d", n - 1); setenv("GCREMOTE_TEST_DROP_VERIFY", b, 1); return GBA_RESULT_NOTSENT; }
+	}
 	if (change && op == GREQ_SAVE_VERIFY && getenv("GCREMOTE_TEST_BUSY_VERIFY")) {
 		int n = atoi(getenv("GCREMOTE_TEST_BUSY_VERIFY"));
 		if (n > 0) { char b[16]; snprintf(b, sizeof(b), "%d", n - 1); setenv("GCREMOTE_TEST_BUSY_VERIFY", b, 1); return GBA_RESULT_BUSY; }
@@ -893,6 +905,7 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 	if (!old) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
 	ST_UNLOCK();
 	int r = gba_change_request(GREQ_SAVE_READ, old, g->savesize);
+	if (r == GBA_RESULT_NOTSENT) r = GBA_RESULT_LINK;             /* the old save could not be read three times: nothing was written, the GBA did not answer */
 	ST_LOCK();
 	char n[64];
 	snprintf(n, sizeof(n), "%s [%08x].sav", g->name, (unsigned)cart_fp(g));        /* the fingerprint keeps a hack apart from its original */
@@ -907,24 +920,25 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 	if (!back || !zero) { free(back); free(zero); free(old); return FLIPPY_RESULT_NOT_ENOUGH_CORE; }
 	ST_UNLOCK();
 	int ok = 0, known = 0;                                       /* known: back holds what the cartridge holds now */
+	int why = 0;                                                 /* what went wrong: 0 it read back different, 1 the write failed, 2 the read-back failed */
 	for (int t = 0; t < 2 && !ok && !r; t++) {
 		known = 0;
 		r = gba_change_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
-		if (r == GBA_RESULT_BUSY || r == GBA_RESULT_NOTSENT) {   /* the request never reached the cartridge: nothing was written, nothing to put back */
+		if (t == 0 && (r == GBA_RESULT_BUSY || r == GBA_RESULT_NOTSENT)) {   /* the first write never reached the cartridge: nothing written, nothing to put back (on try 2 the first write did reach it) */
 			say("GBA: the save of %s was not written: %s\n", g->name, r == GBA_RESULT_BUSY ? "the GBA was busy" : "the GBA did not take the request");
 			free(back); free(zero); free(old);
 			ST_LOCK();
 			return r == GBA_RESULT_BUSY ? GBA_RESULT_BUSY : GBA_RESULT_LINK;
 		}
-		if (r) break;                                            /* the write itself failed: no second try, the old save goes back */
+		if (r) { why = 1; break; }                               /* the write itself failed: no second try, the old save goes back */
 		r = gba_change_request(GREQ_SAVE_VERIFY, back, g->savesize);
-		if (!r) {                                                /* written, then read back and compared */
+		if (r) why = 2;
+		else {                                                /* written, then read back and compared */
 			known = 1;
 			ok = data ? save_same(g, back, data, g->savesize) : save_same(g, back, zero, g->savesize);
 		}
 	}
 	if (!ok && r != GBA_RESULT_TYPE && r != FLIPPY_RESULT_NO_FILE) {   /* a failed write, or one that read back wrong: the old save goes back (old stays in RAM until that is checked) */
-		int bad = r;
 		int put_back = 0;
 		for (int t = 0; t < 2 && !put_back; t++) {
 			int r2 = gba_change_request(GREQ_SAVE_WRITE, old, g->savesize);
@@ -933,8 +947,9 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 			put_back = !r2 && save_same(g, back, old, g->savesize);
 		}
 		if (put_back) {
-			say("GBA: %s the save of %s, the old one was put back and checked\n", bad ? "writing failed for" : "reading back gave a wrong result for", g->name);
-			r = bad ? GBA_RESULT_WRITE : GBA_RESULT_VERIFY;
+			say("GBA: %s the save of %s, the old one was put back and checked\n",
+			    why == 1 ? "writing failed for" : why == 2 ? "reading back failed after writing" : "reading back gave a wrong result for", g->name);
+			r = why == 1 ? GBA_RESULT_WRITE : GBA_RESULT_VERIFY;
 		} else {
 			ST_LOCK();
 			int saved = cfg.save_backup || !backup_save(g->gb ? "gb" : "gba", n, old, g->savesize);   /* the old save must not exist only in RAM */
