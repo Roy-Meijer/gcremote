@@ -103,7 +103,9 @@ static char ssh_fingerprint[64] = "(no key yet)";
 static int ssh_ready;                     /* 0 not (yet) started, 1 running, -1 failed */
 static char update_offer[48];             /* tag of a newer release waiting for an answer (prompt mode), "" = none */
 static atomic_int update_go;              /* the TV said yes to the offer */
+#ifndef GCREMOTE_HOST
 static int update_tv_later;               /* the TV said later: it stops showing the offer (shells still ask) */
+#endif
 static char launch_path[128] = "unknown";
 
 static const char *months[] = {"Jan","Feb","Mar","Apr","May","Jun",
