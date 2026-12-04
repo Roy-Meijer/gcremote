@@ -316,7 +316,17 @@ static void test_pure(void)
 		tv_menu_offer_sync(&pos, &ask, 0, 1);
 		CHECK(tv_update_key(&ask, &hid, 1, TV_UPD_ROW, TV_KEY_A) == TV_UPD_CONSUMED && ask == 1, "the first A on a new Install row only asks");
 	}
-	/* who owns (review finding 4): the overlay owns every button, the settings page owns Y and its own, else the pages */
+	/* the name service in the SMB row (finding 12): configured and not known to have failed */
+	CHECK(tv_netbios_on(1, 0) == 1 && tv_netbios_on(1, 1) == 1 && tv_netbios_on(1, -1) == 0 && tv_netbios_on(0, 0) == 0 && tv_netbios_on(0, 1) == 0 && tv_netbios_on(0, -1) == 0, "tv_netbios_on");
+	{
+		tv_state nb = base(64, 32);
+		nb.smb = 1; nb.net_ready = 1; nb.dhcp = 1; nb.ip = "192.168.1.50"; nb.host = "gamecube";
+		nb.netbios = tv_netbios_on(1, 1);
+		CHECK(any_row_has(lay(&nb), "\\\\gamecube\\gamecube"), "name service running: the host name");
+		nb.netbios = tv_netbios_on(1, -1);
+		CHECK(any_row_has(lay(&nb), "\\\\192.168.1.50\\gamecube") && !any_row_has(lay(&nb), "\\\\gamecube\\gamecube"), "port 137 not available: the address");
+	}
+	/* who owns the buttons of a frame (review finding 4): the overlay owns every button, the settings page owns Y and its own, else the pages */
 	CHECK(tv_key_owner(0, 0, 0) == TV_OWN_PAGE && tv_key_owner(0, 0, 1) == TV_OWN_MENU && tv_key_owner(0, 1, 0) == TV_OWN_MENU && tv_key_owner(0, 1, 1) == TV_OWN_MENU &&
 	      tv_key_owner(1, 0, 0) == TV_OWN_LEAVE && tv_key_owner(1, 0, 1) == TV_OWN_LEAVE && tv_key_owner(1, 1, 0) == TV_OWN_LEAVE && tv_key_owner(1, 1, 1) == TV_OWN_LEAVE, "tv_key_owner");
 	/* the START key state machine (5.9; leave_key of main.c) */

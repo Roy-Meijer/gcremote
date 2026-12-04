@@ -127,6 +127,7 @@ static int tv_update_ask;                 /* the first A on the settings Install
 static char tv_save_note[80];             /* "<save> on <folder>" while a save write is unfinished (hot-swap work fills it), "" = none */
 #endif
 static char launch_path[128] = "unknown";
+static atomic_int nbns_state;                     /* the NetBIOS name service: 0 not tried yet, 1 running, -1 port 137 could not be opened (the SMB row then shows the address) */
 static char net_adapter[24] = "Network adapter";   /* which adapter came up (tv_adapter_name), set once after network_up() */
 static char net_gateway[16];                      /* the gateway network_up() found, "" = unknown */
 
@@ -2414,7 +2415,7 @@ static void draw_screen(void)
 	st->version = VERSION; st->build_mark = BUILD_MARK; st->git_hash = GIT_HASH;
 	st->net_ready = server_ready; st->status = status_text; st->net_adapter = net_adapter; st->gateway = net_gateway;
 	st->ip = localip; st->host = host_name;
-	st->dhcp = cfg.dhcp; st->netbios = cfg.netbios; st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
+	st->dhcp = cfg.dhcp; st->netbios = tv_netbios_on(cfg.netbios, nbns_state); st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
 	gba_info_t gba_now;
 	memset(&gba_now, 0, sizeof(gba_now));
 	if (tv_page == TV_PAGE_STATUS) gba_snapshot(&gba_now);
@@ -2648,6 +2649,7 @@ static void *background_thread(void *arg)
 {
 	s32 nb = cfg.netbios ? udp_open(NBNS_PORT) : -1;
 	if (cfg.netbios && nb < 0) say("Name service: port 137 not available\n");
+	nbns_state = !cfg.netbios ? 0 : nb < 0 ? -1 : 1;
 	u32 next_clock = 0, next_pcb = now_ms() + 600000;
 	while (!quitting) {
 		if (cfg.clock_sync && (s32)(now_ms() - next_clock) >= 0)

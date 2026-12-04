@@ -132,6 +132,9 @@ int tv_update_key(int *ask, int *hidden, int offer, int where, int key);
 /* The update offer appears or goes away while the settings page is open: the Install row is added above or taken away, so the cursor (pos counts the rows you can stop on, the
  * Install row first) moves with its item and does not slide onto another one; the ask of the Install row is reset, so the first A on it must be a new press. */
 void tv_menu_offer_sync(int *pos, int *ask, int had_offer, int has_offer);
+/* Whether the NetBIOS name service counts as on for the SMB row and the status page: configured, and not known to have failed to open port 137 (state: 0 not tried yet,
+ * 1 running, -1 port not available). */
+int tv_netbios_on(int configured, int state);
 int tv_menu_top(int sel_row, int top, int rows_shown, int total);    /* the smallest scroll that keeps the cursor row visible */
 
 /* the transfers that count for the Leave overlay, the remote exits and the update: a transfer counts while it moved data in the last TV_XFER_WINDOW_MS. `last[i]` is the stamp
