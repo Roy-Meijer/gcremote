@@ -591,6 +591,13 @@ def main():
     test_curl()
     test_robustness()
     f = connect()
+    try: f.sendcmd("MKD /flippy/esc\x1b[2Jtest")
+    except ftplib.Error: pass
+    f.quit()
+    time.sleep(0.5)
+    log = open(os.path.join(RUN, "server.log"), "rb").read()
+    check("network text in the log has no escape sequence (it would reach the TV)", b"esc?[2Jtest" in log and b"\x1b[2Jtest" not in log, log[-300:])
+    f = connect()
     check("final session works", names(listing(f, "/")) == ["flippy", "sd-slot-a", "sd2sp2"])
     f.quit()
     print("\n%d passed, %d failed" % (passes, len(fails)))

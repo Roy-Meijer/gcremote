@@ -122,6 +122,7 @@ static mutex_t log_lock;
 static char logbuf[LOG_SIZE];
 static u32 log_pos, log_fill;
 static int log_dirty = 1;
+static u32 log_lines;                 /* every line ever said: once the ring is full the lines in it stay flat, the scrolled-back view follows this */
 
 static void say(const char *fmt, ...)
 {
@@ -132,6 +133,11 @@ static void say(const char *fmt, ...)
 	va_end(ap);
 	if (n < 0) return;
 	if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
+	for (int i = 0; i < n; i++) {                       /* text from the network (an SMB user name) must not carry escape sequences or extra lines to the TV */
+		u8 ch = (u8)line[i];
+		if (ch == '\t') line[i] = ' ';
+		else if ((ch < 0x20 && !(ch == '\n' && i == n - 1)) || ch == 0x7f) line[i] = '?';
+	}
 	LWP_MutexLock(log_lock);
 #ifdef GCREMOTE_HOST
 	fputs(line, stdout);
@@ -142,6 +148,7 @@ static void say(const char *fmt, ...)
 		log_pos = (log_pos + 1) % LOG_SIZE;
 	}
 	log_fill = log_fill + n > LOG_SIZE ? LOG_SIZE : log_fill + n;
+	for (int i = 0; i < n; i++) if (line[i] == '\n') log_lines++;
 	LWP_MutexUnlock(log_lock);
 }
 
@@ -2004,7 +2011,7 @@ static void draw_screen(void)
 	char *copy = malloc(LOG_SIZE + 1);
 	if (!copy) return;
 	LWP_MutexLock(log_lock);
-	u32 len = log_fill, start = (log_pos + LOG_SIZE - log_fill) % LOG_SIZE;
+	u32 len = log_fill, start = (log_pos + LOG_SIZE - log_fill) % LOG_SIZE, lines_said = log_lines;
 	for (u32 i = 0; i < len; i++) copy[i] = logbuf[(start + i) % LOG_SIZE];
 	log_dirty = 0;
 	LWP_MutexUnlock(log_lock);
@@ -2034,7 +2041,7 @@ static void draw_screen(void)
 	}
 	st->ssh_key = ssh_fingerprint;
 
-	tv_scroll_follow(&tv_sc, tv_count_lines(copy), now_ms());
+	tv_scroll_follow(&tv_sc, lines_said, now_ms());                 /* the running count, not the lines in the ring: that stays flat once it is full */
 	st->back = tv_sc.back;
 	tv_layout(st, &tv_cur);
 	tv_sc.back = tv_cur.back;
