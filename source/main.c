@@ -434,6 +434,10 @@ static int mc_open_read(int dev, const char *name, vfile *vf);
 static int mc_open_write(int dev, const char *name, vfile *vf);
 static int mc_close_write(int dev, vfile *vf);
 static int mc_delete(int dev, const char *name);
+/* save writes in progress (memory cards, GBA and Game Boy cartridges): a stop, restart or update waits for them to end */
+#define SAVE_RESULT_STOPPING 99          /* refused: gcremote is stopping or restarting */
+static int save_write_begin(void);       /* 0 = go ahead (every success needs one save_write_end), else SAVE_RESULT_STOPPING */
+static void save_write_end(void);
 
 /* the disc drive (dvd_impl.h, included after the listing code) */
 #define DVD_GC_SIZE   1459978240ULL          /* a full GameCube disc image */
@@ -584,7 +588,10 @@ static int x_close(vfile *vf)
 {
 	if (devices[vf->dev].kind == DEV_GBA) return gba_close(vf);
 	if (devices[vf->dev].kind == DEV_MEMCARD) {
-		int r = vf->mwrite && vf->mem ? mc_close_write(vf->dev, vf) : 0;
+		int r = 0;
+		if (vf->mwrite && vf->mem) {
+			if (!(r = save_write_begin())) { r = mc_close_write(vf->dev, vf); save_write_end(); }
+		}
 		free(vf->mem);
 		vf->mem = NULL;
 		return r;                                /* >0: the save was refused, with a reason code */
@@ -616,7 +623,13 @@ static int x_delete(const char *path)
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
 	int dev = split_path(path, rest);
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
-	if (devices[dev].kind == DEV_MEMCARD) return mc_delete(dev, rest + 1);
+	if (devices[dev].kind == DEV_MEMCARD) {
+		int r = save_write_begin();
+		if (r) return r;
+		r = mc_delete(dev, rest + 1);
+		save_write_end();
+		return r;
+	}
 	if (devices[dev].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
 	if (devices[dev].kind == DEV_GBA) return gba_delete(rest + 1);
 	if (devices[dev].kind == DEV_FLIPPY) return flippy_unlink(rest);
@@ -805,6 +818,14 @@ static const char *status_text = "Starting";
 /* What the main thread should do next; set by SITE commands or the START button. */
 enum { ACT_NONE, ACT_EXIT, ACT_REBOOT, ACT_RUN };
 static atomic_int pending_action;
+static atomic_int saves_writing;              /* save writes running right now */
+static int save_write_begin(void)
+{
+	atomic_fetch_add(&saves_writing, 1);
+	if (pending_action) { atomic_fetch_sub(&saves_writing, 1); return SAVE_RESULT_STOPPING; }   /* do_action counts after pending_action is set */
+	return 0;
+}
+static void save_write_end(void) { atomic_fetch_sub(&saves_writing, 1); }
 static u8 *run_image;
 static u32 run_len;
 static char run_name[PATH_MAX_LEN];
@@ -1245,6 +1266,10 @@ static const char *refusal_text(int r)
 	case GBA_RESULT_LINK: return "The GBA did not answer";
 	case GBA_RESULT_TYPE: return "This Game Boy cartridge type can only be read: its save sits behind special chip registers";
 	case GBA_RESULT_VERIFY: return "The save did not read back right, so the old one was put back";
+	case GBA_RESULT_WRITE: return "The save could not be written to the cartridge, the old one was put back and checked";
+	case GBA_RESULT_HALF: return "The save could not be written and the old one could not be put back: the cartridge may hold a mix of old and new. The old save is in the backups folder";
+	case GBA_RESULT_HALF_LOST: return "The save could not be written and the old one could not be put back: the cartridge may hold a mix of old and new, and no backup of the old save could be made";
+	case SAVE_RESULT_STOPPING: return "gcremote is stopping or restarting, nothing was written";
 	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
 	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
 	default: return "Write error on card";
@@ -1683,14 +1708,14 @@ static void cmd_site(session *s, char *arg)
 	}
 	else if (!strcmp(sub, "RESTART")) {
 		const char *why = restart_self(s->fi);
-		reply(s, why ? "550 %s" : "200 Restarting gcremote. This connection will close.", why);
+		reply(s, why ? "550 %s" : "200 Restarting gcremote%s. This connection will close.", why ? why : saves_writing ? " (after the save write that is running)" : "");
 	}
 	else if (!strcmp(sub, "EXIT")) {
-		if (request_action(ACT_EXIT, NULL, 0, NULL)) reply(s, "200 Leaving gcremote. This connection will close.");
+		if (request_action(ACT_EXIT, NULL, 0, NULL)) reply(s, "200 Leaving gcremote%s. This connection will close.", saves_writing ? " (after the save write that is running)" : "");
 		else reply(s, "450 Already stopping or restarting");
 	}
 	else if (!strcmp(sub, "REBOOT")) {
-		if (request_action(ACT_REBOOT, NULL, 0, NULL)) reply(s, "200 Resetting the console. This connection will close.");
+		if (request_action(ACT_REBOOT, NULL, 0, NULL)) reply(s, "200 Resetting the console%s. This connection will close.", saves_writing ? " (after the save write that is running)" : "");
 		else reply(s, "450 Already stopping or restarting");
 	}
 	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> | RESTART | SCREENSHOT | EXIT | REBOOT");
@@ -2081,6 +2106,14 @@ static void do_action(int act)
 
 	status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
 	server_ready = 0;
+	if (saves_writing > 0) {      /* never cut a save write short: the cartridge or card could be left half written */
+		say("Waiting for a save write to finish first\n");
+		status_text = "Finishing a save write...";
+		u32 t0 = now_ms();
+		while (saves_writing > 0 && now_ms() - t0 < 600000) { VIDEO_WaitVSync(); maybe_draw(); }
+		if (saves_writing > 0) say("The save write is still running after 10 minutes, going on anyway\n");
+		status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
+	}
 	quitting = 1;                 /* sessions say goodbye and close their connections */
 	smb_stop();
 	/* wait (up to 5 s) until every session has really closed, so clients notice at once */

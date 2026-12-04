@@ -2,6 +2,7 @@
  * cartridge, "gba.rom" = a GBA with this cartridge, "gba.sav" = its save. Dumps run at 1 MB/s;
  * every cable action is logged to gba.log. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -46,6 +47,25 @@ static int same(const u8 *hdr, u32 *save)
 	return r ? r : memcmp(now, hdr, 0xC0) ? 1 : 0;
 }
 
+/* "<prefix>.failwrite" holds how many of the next writes fail half way (the first half of the data is on the
+ * cartridge, the rest is rubbish); GCREMOTE_TEST_WRITE_MS makes every write take that long (and the
+ * data arrives at the end, so a write cut short leaves the old save) */
+static int fail_this_write(const char *file)
+{
+	long left = 0;
+	FILE *c = fopen(file, "r");
+	if (c) { if (fscanf(c, "%ld", &left) != 1) left = 0; fclose(c); }
+	if (left <= 0) return 0;
+	c = fopen(file, "w");
+	if (c) { fprintf(c, "%ld\n", left - 1); fclose(c); }
+	return 1;
+}
+
+static void slow_write(void)
+{
+	if (getenv("GCREMOTE_TEST_WRITE_MS")) usleep(atoi(getenv("GCREMOTE_TEST_WRITE_MS")) * 1000);
+}
+
 int gbal_dump_begin(int chn, const u8 *hdr)
 {
 	u32 save;
@@ -81,9 +101,15 @@ int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size)
 	int r = same(hdr, &save);
 	if (r || save != size) return r ? r : 1;
 	static u8 zero[0x20000];
+	slow_write();
+	int fail = fail_this_write("gba.failwrite");
+	static u8 tmp[0x20000];
+	memcpy(tmp, buf ? buf : zero, size);
+	if (fail) memset(tmp + size / 2, 0xAA, size - size / 2);      /* the first half arrived, the rest is rubbish */
 	FILE *f = fopen("gba.sav", "wb");
-	r = f && fwrite(buf ? buf : zero, 1, size, f) == size ? 0 : -1;
+	r = f && fwrite(tmp, 1, size, f) == size ? 0 : -1;
 	if (f) fclose(f);
+	if (fail) r = -1;
 	note(buf ? "save write" : "save clear");
 	return r;
 }
@@ -160,7 +186,10 @@ int gbpl_gb_save_write(const u8 *save, u32 size)
 	if (size != gb_savesize) return -1;
 	static u8 zero[0x20000];
 	static u8 tmp[0x20000];
+	slow_write();
 	memcpy(tmp, save ? save : zero, size);
+	int fail = fail_this_write("gb.failwrite");
+	if (fail) memset(tmp + size / 2, 0xAA, size - size / 2);      /* the first half arrived, the rest is rubbish */
 	long left = 0;
 	FILE *c = fopen("gb.corrupt", "r");
 	if (c) { if (fscanf(c, "%ld", &left) != 1) left = 0; fclose(c); }
@@ -173,7 +202,7 @@ int gbpl_gb_save_write(const u8 *save, u32 size)
 	int r = f && fwrite(tmp, 1, size, f) == size ? 0 : -1;
 	if (f) fclose(f);
 	note(save ? "gb save write" : "gb save clear");
-	return r;
+	return fail ? -1 : r;
 }
 
 int gbpl_gb_save_fresh(u8 *save, u32 size)

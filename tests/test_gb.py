@@ -21,7 +21,7 @@ def header(title, ctype, code=None, entry=b""):
     h[0x147] = ctype
     return bytes(h)
 
-def start(ctype, save, title=b"TESTGB", extra_ini="", code=None, entry=b""):
+def start(ctype, save, title=b"TESTGB", extra_ini="", code=None, entry=b"", env=None):
     run = tempfile.mkdtemp(prefix="gb.", dir=PARENT)
     os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
     open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[gba]\nenabled = off\n" + extra_ini)
@@ -29,7 +29,7 @@ def start(ctype, save, title=b"TESTGB", extra_ini="", code=None, entry=b""):
     open(os.path.join(run, "gb.sav"), "wb").write(save)
     log = open(os.path.join(run, "server.log"), "wb")
     p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
-                         env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+                         env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"), **(env or {})))
     time.sleep(5)
     f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=60); f.login("a", "b")
     return run, p, f
@@ -171,6 +171,70 @@ other = bytes(0xF0 | ((i + 3) & 15) for i in range(512))
 f.storbinary("STOR /gb-player/TESTMBC2.sav", io.BytesIO(other))
 check("MBC2: other nibbles are written and verified", sav(run) == other and "gb save verify" in cable(run), cable(run))
 stop(p, f, run)
+
+# ---- a write that takes longer than the request wait is never abandoned (the worker owns the buffer) ----
+run, p, f = start(0x03, save, env={"GCREMOTE_TEST_REQ_WAIT_MS": "1000", "GCREMOTE_TEST_WRITE_MS": "3500"})
+t0 = time.time()
+try:
+    f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); slow_ok = True
+except ftplib.Error as e:
+    slow_ok = str(e)
+check("a slow write (longer than the old limit) is waited for", slow_ok is True and time.time() - t0 > 3, slow_ok)
+check("... and the cartridge holds the new save", sav(run) == new)
+check("... and the next request was not answered with a stale result", get(f, "/gb-player/TESTGB.sav") == new)
+stop(p, f, run)
+
+# ---- a failed write: the old save goes back, checked, and the answer says so ----
+run, p, f = start(0x03, save)
+open(os.path.join(run, "gb.failwrite"), "w").write("1\n")
+try:
+    f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); check("a write that fails half way: an error", False)
+except ftplib.error_perm as e:
+    check("a write that fails half way: the old save was put back, says so", "put back" in str(e) and "could not be written" in str(e), str(e))
+check("the cartridge holds the old save again, whole", sav(run) == save)
+check("the old save is in the backups", any(open(os.path.join(run, "flippyroot", ".gcremote", "backups", "gb", b), "rb").read() == save for b in backups(run)), backups(run))
+check("the restore was read back", cable(run).count("gb save verify") >= 1, cable(run))
+check("the log says what happened", "old one was put back and checked" in open(os.path.join(run, "server.log"), errors="replace").read())
+check("the folder still gives the old save", get(f, "/gb-player/TESTGB.sav") == save)
+stop(p, f, run)
+
+# ---- the write fails and the old save cannot be put back either (backup off: one is made anyway) ----
+run, p, f = start(0x03, save, extra_ini="[backup]\nautobackup_saves = off\n")
+open(os.path.join(run, "gb.failwrite"), "w").write("3\n")
+try:
+    f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); check("write and restore fail: an error", False)
+except ftplib.error_perm as e:
+    check("write and restore fail: says the cartridge may hold a mix and where the backup is", "mix" in str(e) and "backups folder" in str(e), str(e))
+check("an emergency backup of the old save exists although backups are off", len(backups(run)) == 1 and
+      open(os.path.join(run, "flippyroot", ".gcremote", "backups", "gb", backups(run)[0]), "rb").read() == save, backups(run))
+check("the cartridge holds neither the old nor the new save (half written)", sav(run) != save and sav(run) != new)
+open(os.path.join(run, "gb.failwrite"), "w").write("0\n")
+f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save))
+check("putting the save back by hand works afterwards", sav(run) == save)
+stop(p, f, run)
+
+# ---- a stop during a write waits for it ----
+import threading
+for act, code in (("EXIT", 0), ("REBOOT", 55)):
+    run, p, f = start(0x03, save, env={"GCREMOTE_TEST_WRITE_MS": "4000"})
+    res = {}
+    def up():
+        try: f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new)); res["ok"] = True
+        except Exception as e: res["ok"] = str(e)
+    th = threading.Thread(target=up); th.start()
+    time.sleep(1.5)
+    g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
+    t0 = time.time()
+    reply = g.sendcmd("SITE " + act)
+    check("SITE %s during a write says it waits for it" % act, "save write" in reply, reply)
+    try: rc = p.wait(30)
+    except subprocess.TimeoutExpired: rc = None
+    check("SITE %s: the write finished before the program left" % act, sav(run) == new and rc == code and time.time() - t0 > 1.5, (rc, time.time() - t0))
+    th.join(10)
+    check("SITE %s: the upload itself was answered ok" % act, res.get("ok") is True, res)
+    check("SITE %s: the log says it waited" % act, "Waiting for a save write" in open(os.path.join(run, "server.log"), errors="replace").read())
+    try: g.close(); f.close()
+    except Exception: pass
 
 print("\ngb: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)

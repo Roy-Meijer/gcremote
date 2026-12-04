@@ -178,7 +178,7 @@ static const char *errtext(int r)
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
 	case FLIPPY_RESULT_LOCKED: return "busy: the FlippyDrive and the disc share one bus, each is free again 20 s after the other was last used";
 	case MC_RESULT_NO_BACKUP: return "could not make a backup of the save, so nothing was changed";
-	case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: return refusal_text(r);
+	case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: case GBA_RESULT_TYPE: case GBA_RESULT_VERIFY: case GBA_RESULT_WRITE: case GBA_RESULT_HALF: case GBA_RESULT_HALF_LOST: case SAVE_RESULT_STOPPING: return refusal_text(r);
 	}
 	if (r >= 100) return strerror(r - 100);
 	snprintf(buf, sizeof(buf), "error %d", r);
@@ -1252,8 +1252,8 @@ static int shell_run_one(term *t, char *line)
 		site_format(s, arg);
 	}
 	else if (!strcmp(cmd, "run")) { if (argc != 2) term_err(t, "%s", "usage: run file.dol\n"); else site_run(s, argv[1]); }
-	else if (!strcmp(cmd, "reboot")) { if (request_action(ACT_REBOOT, NULL, 0, NULL)) term_puts(t, "Resetting the console.\n"); }
-	else if (!strcmp(cmd, "stop")) { if (request_action(ACT_EXIT, NULL, 0, NULL)) term_puts(t, "Leaving gcremote.\n"); }
+	else if (!strcmp(cmd, "reboot")) { if (request_action(ACT_REBOOT, NULL, 0, NULL)) term_puts(t, saves_writing ? "Resetting the console after the save write that is running.\n" : "Resetting the console.\n"); }
+	else if (!strcmp(cmd, "stop")) { if (request_action(ACT_EXIT, NULL, 0, NULL)) term_puts(t, saves_writing ? "Leaving gcremote after the save write that is running.\n" : "Leaving gcremote.\n"); }
 	else if (!strcmp(cmd, "netstat")) cmd_netstat(&c);
 	else if (!strcmp(cmd, "uptime")) term_printf(t, "up %u min %u s\n", now_ms() / 60000, now_ms() / 1000 % 60);
 	else if (!strcmp(cmd, "date")) cmd_date(t, argc, argv);
@@ -1273,7 +1273,7 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "restart")) {
 		const char *why = restart_self(s->fi);
 		if (why) term_err(t, "restart: %s\n", why);
-		else term_puts(t, "Restarting gcremote.\n");
+		else term_puts(t, saves_writing ? "Restarting gcremote after the save write that is running.\n" : "Restarting gcremote.\n");
 	}
 	else { term_err(t, "%s: unknown command (try help)\n", cmd); t->failed = 1; }
 	return 0;

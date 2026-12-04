@@ -33,6 +33,13 @@ void gbpl_gb_forget(void);
 u32 gbpl_gb_save_got(u32 *of);                                    /* save blocks in so far */
 int gbpl_gb_writable(const u8 *hdr);                              /* a save on this cartridge type can be written (hdr = $0100-$014F) */
 int gbpl_gb_save_write(const u8 *save, u32 size);                 /* through the keys, block by block; 0 when every block was acknowledged */
+/* how long to wait for all the save blocks after a write: one picture cycle (save blocks and ROM blocks, about
+ * 0.35 s each) plus 60 s, at most 20 minutes; one missed save block comes again only after the whole ROM */
+static inline u32 gbpl_fresh_timeout_ms(u32 nrom, u32 nsave)
+{
+	u64 ms = (u64)(nrom + nsave) * 350 + 60000;
+	return ms > 1200000 ? 1200000 : (u32)ms;
+}
 int gbpl_gb_save_fresh(u8 *save, u32 size);                       /* the save as the pictures show it now (after a write) */
 void gbpl_gb_want_rom(int on);                                    /* collect ROM blocks (fresh) or drop them */
 int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len);                   /* 0 in and copied, 1 not yet, -1 none */
