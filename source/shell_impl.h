@@ -637,8 +637,6 @@ static const helpentry helptab[] = {
 	{ "wget",    "wget [-q] [-O file] url",     "download from the internet",    "http and https (certificates checked; more authorities in .gcremote/cacert.pem). Saves in the current folder." },
 	{ "zip",     "zip [-r] archive.zip file...", "make a zip file",               "-r includes folders with everything in them. Compressed (deflate); every unzip tool reads it." },
 	{ "unzip",   "unzip file.zip [-d folder]",  "unpack a zip file",             "Into the current folder, or the -d folder. Names that would leave the folder are skipped." },
-	{ "git",     "git clone|pull ...",          "fetch a GitHub repository",     "git clone https://github.com/owner/repo [folder] [-b branch or tag] fetches the files (no history). "
-	                                                                             "git pull [folder] fetches them again. Only fetching: no commits or pushing." },
 	{ "backup",  "backup [now]",                "backups on a PC or NAS",        "Every save backup is also copied to the share in config.ini ([backup] target, user, password). "
 	                                                                             "Copies that fail are tried again every 10 minutes; backup now tries straight away." },
 	{ "update",  "update [install [-f] [force]]", "update gcremote from GitHub",   "update shows the newest release; update install downloads it, checks its checksum, starts it, and "
@@ -964,7 +962,6 @@ static void cmd_update(cmdctx *c);
 static void update_ask(term *t);
 static void cmd_unzip(cmdctx *c);
 static void cmd_zip(cmdctx *c);
-static void cmd_git(cmdctx *c);
 static void cmd_backup(cmdctx *c);
 
 static int shell_run_one(term *t, char *line);
@@ -1262,7 +1259,6 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "update")) cmd_update(&c);
 	else if (!strcmp(cmd, "unzip")) cmd_unzip(&c);
 	else if (!strcmp(cmd, "zip")) cmd_zip(&c);
-	else if (!strcmp(cmd, "git")) cmd_git(&c);
 	else if (!strcmp(cmd, "backup")) cmd_backup(&c);
 	else if (!strcmp(cmd, "clear") || !strcmp(cmd, "cls")) term_puts(t, "\x1b[2J\x1b[H");
 	else if (!strcmp(cmd, "passwd")) cmd_passwd(t);
