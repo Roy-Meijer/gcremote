@@ -1,6 +1,6 @@
 /*
  * smb_impl.h - SMB2/3 file server (libsmb2 server mode), included into main.c.
- * One share, \\<name>\gc, with the cards as folders. Windows needs a signed, password
+ * One share, \\<name>\gamecube, with the cards as folders. Windows needs a signed, password
  * login: any user name, the passwd password or "gamecube" when none is set.
  */
 
@@ -286,7 +286,7 @@ static int rpc_wstr(u8 *o, const char *s)
 }
 
 static const struct { const char *name, *remark; u32 type; } rpc_shares[] = {
-	{ "gc", "GameCube", 0 }, { "IPC$", "IPC", 0x80000003 },
+	{ "gamecube", "GameCube", 0 }, { "IPC$", "IPC", 0x80000003 },
 };
 #define RPC_NSHARES 2
 

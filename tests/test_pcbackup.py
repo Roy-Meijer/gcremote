@@ -18,7 +18,7 @@ def gci(game, name, blocks, seed):
 run = tempfile.mkdtemp(prefix="pcb.", dir=PARENT)
 os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
 cfg = os.path.join(run, "flippyroot", ".gcremote", "config.ini")
-open(cfg, "w").write("[backup]\ntarget = \\\\127.0.0.1:%d\\gc\\sd-slot-a\\pc-backups\nuser = gc\npassword = gamecube\n" % (PORT + 3))
+open(cfg, "w").write("[backup]\ntarget = \\\\127.0.0.1:%d\\gamecube\\sd-slot-a\\pc-backups\nuser = gc\npassword = gamecube\n" % (PORT + 3))
 log = open(os.path.join(run, "server.log"), "wb")
 p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
                      env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
@@ -57,7 +57,7 @@ f.storbinary("STOR /memcard-b/s.gci", io.BytesIO(save2)); f.delete("/memcard-b/0
 time.sleep(2)
 pending = os.path.join(run, "flippyroot", ".gcremote", "backups", "pc-pending")
 check("an unreachable PC: the copy waits in pc-pending", os.path.exists(pending) and "pcsave" in open(pending).read())
-open(cfg, "w").write("[backup]\ntarget = //127.0.0.1:%d/gc/sd-slot-a/pc-backups\nuser = gc\npassword = gamecube\n" % (PORT + 3))
+open(cfg, "w").write("[backup]\ntarget = //127.0.0.1:%d/gamecube/sd-slot-a/pc-backups\nuser = gc\npassword = gamecube\n" % (PORT + 3))
 out = ssh("backup now")
 check("backup now copies the waiting ones", "copied 1" in out and len(os.listdir(pc_bk)) == 2 and not os.path.exists(pending), (out, os.listdir(pc_bk)))
 open(cfg, "w").write("")

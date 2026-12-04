@@ -307,7 +307,7 @@ nx = lambda r: os.path.join(r, "flippyroot", "apps", "gcremote", "default-next.d
 sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="5000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500",
             GCREMOTE_TEST_UPDATE_IDLE_MS="2500", GCREMOTE_TEST_SMB_WRITE_MS="7000"), ini="[update]\nmode = auto\n[smb]\nguest = on\n")
 open(os.path.join(sa.run, "up.bin"), "wb").write(b"x" * 4000)
-sm = subprocess.Popen(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gc", "-m", "SMB3", "-N", "-c", "put %s /flippy/up.bin" % os.path.join(sa.run, "up.bin")],
+sm = subprocess.Popen(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gamecube", "-m", "SMB3", "-N", "-c", "put %s /flippy/up.bin" % os.path.join(sa.run, "up.bin")],
                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 time.sleep(6.5)                                                                   # the first look at GitHub (5 s) fell inside the write
 t = open(os.path.join(sa.run, "server.log"), errors="replace").read()

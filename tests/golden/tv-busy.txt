@@ -3,7 +3,7 @@
 {W} Unfinished save write: POKEMON RED.sav on gb-player, see the log|
 {W} Update v0.9.1 is ready: A installs it, B hides it|
 {W} SSH could not start (see the log)|
-{L} Connect   {V}\\gamecube\gc   {V}192.168.1.23{D} (DHCP)|
+{L} Connect   {V}\\gamecube\gamecube   {V}192.168.1.23{D} (DHCP)|
 {L} Folders   {G}flippy  {G}sd-slot-a  {W}sd-slot-b (busy)  {G}sd2sp2  {G}memcard-a|
 {L}           {G}memcard-b  {G}gcloader  {G}gb-player  {G}disc|
 {L} Clients   {V}FTP 3{W} (full)   {V}SMB 1|
