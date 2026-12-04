@@ -63,7 +63,7 @@ static tv_state base(int rows)
 {
 	tv_state st;
 	memset(&st, 0, sizeof(st));
-	st.cols = 72; st.rows = rows; st.version = "0.9.0"; st.build = "2026-12-04a";
+	st.cols = 72; st.rows = rows; st.version = "0.1"; st.build = "2026-12-04a";
 	st.net_ready = 1; st.status = "";
 	st.ip = "192.168.1.23"; st.host = "gamecube"; st.dhcp = 1; st.netbios = 1; st.smb = st.ftp = st.ssh = 1; st.ssh_state = 1;
 	st.ftp_max = 3; st.ssh_max = 2;
@@ -79,7 +79,7 @@ static void folders(tv_state *st, int n, const char *const *names)
 }
 
 static const char *idle_log =
-	"gcremote 0.9.0 (build 2026-12-04a)\nCards checked\nNetwork up: 192.168.1.23, gateway 192.168.1.1\n"
+	"gcremote 0.1 (build 2026-12-04a)\nCards checked\nNetwork up: 192.168.1.23, gateway 192.168.1.1\n"
 	"Started from: flippy:/Apps/gcremote.dol\nSSH ready\nServices: FTP on, SSH on, SMB on\n"
 	"Name: gamecube (Windows: \\\\gamecube)\nGame Boy Player: waiting for a Game Boy cartridge\n";
 
@@ -102,7 +102,7 @@ int main(int argc, char **argv)
 	const char *four[] = { "flippy", "sd-slot-b", "memcard-a", "gb-player" };
 	tv_state st;
 
-	st = base(27); st.net_ready = 0; st.status = "Looking for SD cards"; st.log = "gcremote 0.9.0 (build 2026-12-04a)\nLooking for cards\n";
+	st = base(27); st.net_ready = 0; st.status = "Looking for SD cards"; st.log = "gcremote 0.1 (build 2026-12-04a)\nLooking for cards\n";
 	run(dir, "starting", &st);
 
 	st = base(27); st.net_ready = 0; st.status = "No answer from the router (cable?), try 12";

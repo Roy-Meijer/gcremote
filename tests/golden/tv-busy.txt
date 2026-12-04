@@ -1,5 +1,5 @@
 # busy 72x27
-{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{T} gcremote 0.1                 Y: settings  START: back to the loader |
 {W} Unfinished save write: POKEMON RED.sav on gb-player, see the log|
 {W} Update v0.9.1 is ready: A installs it, B hides it|
 {W} SSH could not start (see the log)|

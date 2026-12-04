@@ -75,7 +75,11 @@ int main(void)
 	check("a release candidate is older than its release", version_cmp("v1.2.3-rc1", "v1.2.3") < 0 && version_cmp("v1.2.3", "v1.2.3-rc1") > 0);
 	check("but newer than the release before", version_cmp("v1.2.3-rc1", "v1.2.2") > 0);
 	check("five parts", version_cmp("1.2.3.4.5", "1.2.3.4.4") > 0);
-	check("nothing against something", version_cmp("", "0.9.0") < 0);
+	check("nothing against something", version_cmp("", "0.1") < 0);
+	check("0.10 newer than 0.9", version_cmp("v0.10", "0.9") > 0 && version_cmp("0.9", "v0.10") < 0);
+	check("0.1.1 newer than 0.1", version_cmp("v0.1.1", "0.1") > 0 && version_cmp("0.1", "v0.1.1") < 0);
+	check("0.1 equals v0.1 and 0.1.0", version_cmp("v0.1", "0.1") == 0 && version_cmp("0.1", "0.1.0") == 0);
+	check("1.0 equals 1.0.0, 0.2 newer than 0.1", version_cmp("1.0", "1.0.0") == 0 && version_cmp("0.2", "0.1") > 0);
 	printf("ghjson: %d failed\n", fails);
 	return fails != 0;
 }

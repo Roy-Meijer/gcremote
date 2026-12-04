@@ -54,7 +54,7 @@ static void di_take_back(void);
 #include "tvscreen.h"
 
 #define BUILD         "2026-12-04a"
-#define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
+#define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
 #define CTRL_PORT     21
 #define PASV_BASE     50000
 #define PASV_RANGE    100
