@@ -600,10 +600,14 @@ static void emit_log(tv_screen *o, int rows, int w, const char *log, int end, in
 
 static int shown_folder(const tv_state *st, int i) { return !st->folders[i].unformatted; }
 
+/* the gap between the items of a line (Devices names, Clients squares, key line items): two spaces from 64 columns, one in the tight 32 / 36 column modes */
+static int gap(int w) { return w >= 64 ? 2 : 1; }
+#define SEP(w) ((w) >= 64 ? "  " : " ")
+
 /* the Devices block: names greedy on rows of w - 8 characters, at most maxrows rows, the last ending in "+N more" when names are left */
 static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_ROW_BYTES], int cap)
 {
-	int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, avail = w - LABEL_W;
+	int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, avail = w - LABEL_W, sep = gap(w);
 	int idx[TV_MAX_FOLDERS], n = 0;
 	for (int i = 0; i < nf; i++) if (shown_folder(st, i)) idx[n++] = i;
 	if (maxrows > cap) maxrows = cap;
@@ -616,7 +620,7 @@ static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_R
 		len[i] = l + (st->folders[idx[i]].busy ? 1 : 0);
 	}
 	for (i = 0; i < n; i++) {
-		int after = used + (used ? 1 : 0) + len[i];
+		int after = used + (used ? sep : 0) + len[i];
 		if (used && after > avail) {
 			if (nr == maxrows) break;
 			rowstart[nr++] = i; used = 0; after = len[i];
@@ -629,8 +633,8 @@ static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_R
 			char more[24];
 			snprintf(more, sizeof(more), "+%d more", left);
 			int u = 0;
-			for (int k = rowstart[nr - 1]; k < i; k++) u += (u ? 1 : 0) + len[k];
-			if (u == 0 || u + (u ? 1 : 0) + (int)strlen(more) <= avail || i <= rowstart[nr - 1]) break;
+			for (int k = rowstart[nr - 1]; k < i; k++) u += (u ? sep : 0) + len[k];
+			if (u == 0 || u + (u ? sep : 0) + (int)strlen(more) <= avail || i <= rowstart[nr - 1]) break;
 			i--; left++;
 		}
 	}
@@ -640,30 +644,31 @@ static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_R
 		snprintf(t, sizeof(t), "%s", r == 0 ? C_DIM "Devices " : "        ");
 		for (int k = from; k < to; k++) {
 			const tv_folder *f = &st->folders[idx[k]];
-			addf(t, sizeof(t), "%s%s%.10s%s", k > from ? " " : "", f->busy ? C_WARN : C_GOOD, f->name, f->busy ? "*" : "");
+			addf(t, sizeof(t), "%s%s%.10s%s", k > from ? SEP(w) : "", f->busy ? C_WARN : C_GOOD, f->name, f->busy ? "*" : "");
 		}
-		if (r == nr - 1 && left > 0) addf(t, sizeof(t), "%s" C_DIM "+%d more", to > from ? " " : "", left);
+		if (r == nr - 1 && left > 0) addf(t, sizeof(t), "%s" C_DIM "+%d more", to > from ? SEP(w) : "", left);
 		snprintf(out[r], TV_ROW_BYTES, "%s", t);
 	}
 	return nr;
 }
 
-static int clients_block(const tv_state *st, char *out, size_t n)
+static int clients_block(const tv_state *st, int w, char *out, size_t n)
 {
 	int on_ssh = st->ssh && st->ssh_state >= 0, on_smb = st->smb, on_ftp = st->ftp, any = 0;
 	if (!st->net_ready) return 0;
 	snprintf(out, n, C_DIM "Clients ");
 	if (on_ssh) { addf(out, n, C_SQ_SSH "%d/%d" C_SSH " SSH", st->ssh_n, st->ssh_max); any++; }
-	if (on_smb) { addf(out, n, "%s" C_SQ_SMB "%d/%d" C_SMB " SMB", any ? C_RESET " " : "", st->smb_n, st->smb_max); any++; }
-	if (on_ftp) { addf(out, n, "%s" C_SQ_FTP "%d/%d" C_FTP " FTP", any ? C_RESET " " : "", st->ftp_n, st->ftp_max); any++; }
+	if (on_smb) { addf(out, n, "%s" C_SQ_SMB "%d/%d" C_SMB " SMB", any ? (w >= 64 ? C_RESET "  " : C_RESET " ") : "", st->smb_n, st->smb_max); any++; }
+	if (on_ftp) { addf(out, n, "%s" C_SQ_FTP "%d/%d" C_FTP " FTP", any ? (w >= 64 ? C_RESET "  " : C_RESET " ") : "", st->ftp_n, st->ftp_max); any++; }
 	return any;
 }
 
-static const char *const KEY_LINE_A = "Y:settings ", *const KEY_LINE_B = "X:status", *const KEY_LINE_C = " START:exit";
+/* the key line: `Y:settings X:status START:exit`, two spaces between the items from 64 columns (the tight form keeps one) */
 
 static void key_line(const tv_state *st, int w, char *out, size_t n)
 {
 	const char *frame = "";
+	const char *KEY_LINE_A = w >= 64 ? "Y:settings  " : "Y:settings ", *KEY_LINE_B = "X:status", *KEY_LINE_C = w >= 64 ? "  START:exit" : " START:exit";
 	if (st->blink && st->err_new) frame = C_FRAME_ERR;
 	else if (st->blink && st->warn_new) frame = C_FRAME_WARN;
 	if (frame[0]) snprintf(out, n, C_KEY "%s%s%s%s" C_KEY "%s", KEY_LINE_A, frame, KEY_LINE_B, C_KEY, KEY_LINE_C);
@@ -715,7 +720,7 @@ static void main_page(const tv_state *st, tv_screen *o, int rows, int w)
 	char net[6][TV_ROW_BYTES], dev[4][TV_ROW_BYTES], cl[TV_ROW_BYTES], t[TEXT_BYTES];
 	int nn = net_block(st, w, net, 6), nd = devices_block(st, w, 4, dev, 4);
 	int have_notice = st->update_tag && st->update_tag[0] && !st->update_hidden;
-	int have_cl = clients_block(st, cl, sizeof(cl)), host_row = st->net_ready;
+	int have_cl = clients_block(st, w, cl, sizeof(cl)), host_row = st->net_ready;
 	/* fitting rule: while fewer than LOG_MIN log rows are left, D1 devices to 2 rows, D2 no Clients row, D3 no Host row */
 	for (int step = 0; step < 4; step++) {
 		int used = 2 + (have_notice ? 1 : 0) + nn + nd + (have_cl ? 1 : 0) + 1;
@@ -786,7 +791,8 @@ static void log_page(const tv_state *st, tv_screen *o, int rows, int w)
 		snprintf(l1, sizeof(l1), "Log %s  lines %d-%d of %d", hash, a, b, total);
 		snprintf(l2, sizeof(l2), "Log %s %d-%d/%d", hash, a, b, total);
 		snprintf(l3, sizeof(l3), "Log %d-%d/%d", a, b, total);
-		if (hash[0] && (int)strlen(l1) + 1 + 28 <= w) { snprintf(left, sizeof(left), "%s", l1); right = "D-pad:lines L/R:pages B:back"; }
+		const char *wide_r = "D-pad:lines  L/R:pages  B:back", *tight_r = "D-pad:lines L/R:pages B:back", *lr = w >= 64 ? wide_r : tight_r;
+		if (hash[0] && (int)strlen(l1) + 1 + (int)strlen(lr) <= w) { snprintf(left, sizeof(left), "%s", l1); right = lr; }
 		else if (hash[0] && (int)strlen(l2) + 1 + 6 <= w) snprintf(left, sizeof(left), "%s", l2);
 		else snprintf(left, sizeof(left), "%s", l3);
 	}
@@ -972,8 +978,8 @@ static void status_page(const tv_state *st, tv_screen *o, int rows, int w)
 	char left[48];
 	if (T > A) snprintf(left, sizeof(left), "Status %d-%d/%d", top + 1, top + A, T);
 	else snprintf(left, sizeof(left), "Status");
-	static const char *const rights[3] = { "X:log B:back Y:settings", "X:log B:back", "B:back" };
-	top_bar(o, rows, w, st, left, rights, 3);
+	static const char *const rights[3] = { "X:log B:back Y:settings", "X:log B:back", "B:back" }, *const rights_wide[3] = { "X:log  B:back  Y:settings", "X:log  B:back", "B:back" };
+	top_bar(o, rows, w, st, left, w >= 64 ? rights_wide : rights, 3);
 	sink out = { o, rows, w, top, A, 0 };
 	status_body(st, &out, blanks);
 	o->status_rows = A; o->status_total = T;

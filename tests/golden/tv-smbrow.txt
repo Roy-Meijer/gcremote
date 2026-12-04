@@ -11,13 +11,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 0 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 1 32 32x16
@@ -33,13 +33,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 1 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 2 32 32x16
@@ -55,13 +55,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 2 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 3 32 32x16
@@ -77,13 +77,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 3 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 4 32 32x16
@@ -99,13 +99,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 4 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}abcdefghijklm{D} (DHCP)|
 {D}SMB     {V}\\abcdefghijklm\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 5 32 32x16
@@ -121,13 +121,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 5 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}abcdefghijklmn{D} (DHCP)|
 {D}SMB     {V}\\abcdefghijklmn\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 6 32 32x16
@@ -143,13 +143,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 6 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}abcdefghijklmno{D} (DHCP)|
 {D}SMB     {V}\\abcdefghijklmno\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 7 32 32x16
@@ -165,13 +165,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 7 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.10.123\gamecube|
 {D}FTP     {V}ftp://192.168.10.123|
 {D}SSH     {V}gamecube@192.168.10.123|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 8 32 32x16
@@ -187,13 +187,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 8 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.255.255\gamecube|
 {D}FTP     {V}ftp://192.168.255.255|
 {D}SSH     {V}gamecube@192.168.255.255|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 9 32 32x16
@@ -209,13 +209,13 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 9 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.123\gamecube|
 {D}FTP     {V}ftp://192.168.1.123|
 {D}SSH     {V}gamecube@192.168.1.123|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 10 32 32x16
@@ -231,12 +231,12 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 10 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings X:status START:exit                                  |
+{K}Y:settings  X:status  START:exit                                |
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\10.0.0.5\gamecube|
 {D}FTP     {V}ftp://10.0.0.5|
 {D}SSH     {V}gamecube@10.0.0.5|
 {D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0

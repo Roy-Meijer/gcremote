@@ -649,7 +649,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # config 64 loaded 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                                   X:log B:back Y:settings|
+{K}Status                                 X:log  B:back  Y:settings|
 {D}Problems {E}9999+ errors{V}, {V}0 warnings{V} since start|
 {D}Saves    {O}unfinished: A very long save name that wraps POKEMON|
          {O}RED.sav on memcard-a and some more text|

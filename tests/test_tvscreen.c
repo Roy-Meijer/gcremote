@@ -546,7 +546,8 @@ int main(int argc, char **argv)
 		st = idle(cols, 16);
 		const tv_screen *o = lay(&st);
 		char want[256];
-		snprintf(want, sizeof(want), C_KEY "Y:settings X:status START:exit%*s", cols - 30, "");
+		if (cols >= 64) snprintf(want, sizeof(want), C_KEY "Y:settings  X:status  START:exit%*s", cols - 32, "");     /* two spaces between the items from 64 columns */
+		else snprintf(want, sizeof(want), C_KEY "Y:settings X:status START:exit%*s", cols - 30, "");
 		CHECK(!strcmp(o->row[1], want), "homekey %d: '%s'", cols, o->row[1]);
 	}
 	f = open_case(dir, "frame");
@@ -736,11 +737,13 @@ int main(int argc, char **argv)
 		static const char *const fake9[] = { "devnames-01", "devnames-02", "devnames-03", "devnames-04", "devnames-05", "devnames-06", "devnames-07", "devnames-08", "devnames-09" };
 		static const char *const f24[] = { "aaaaaaaaaa", "bbbbbbbbbb", "ccc" };            /* 10 + 1 + 10 + 1 + 3 = 25 > 24 */
 		static const char *const f24ok[] = { "aaaaaaaaaa", "bbbbbbbbbb", "cc" };           /* exactly 24 */
+		static const char *const w56[] = { "aaaaaaaaaa", "bbbbbbbbbb", "cccccccccc", "dddddddddd", "eeeeeeee" };     /* 10 x 4 + 8 + 4 gaps of 2 = 56 = 64 - 8: fits */
+		static const char *const w58[] = { "aaaaaaaaaa", "bbbbbbbbbb", "cccccccccc", "dddddddddd", "eeeeeeeee" };    /* 57: one more than fits, so it wraps (one space would have fitted) */
 		static const struct { const char *name; const char *const *n; int cnt; int cols, rows, busy, fake; } c[] = {
 			{ "none", none, 0, 32, 16, -1, 0 }, { "one", one, 1, 32, 16, -1, 0 }, { "five at 32", idle5, 5, 32, 16, -1, 0 }, { "five at 64", idle5, 5, 64, 32, -1, 0 },
 			{ "six at 32", six, 6, 32, 16, -1, 0 }, { "six at 64", six, 6, 64, 32, -1, 0 }, { "fake8 at 32", fake8, 8, 32, 16, -1, 1 }, { "fake8 at 64", fake8, 8, 64, 32, -1, 1 },
 			{ "fake9 at 32", fake9, 9, 32, 16, -1, 1 }, { "exact 24", f24ok, 3, 32, 16, -1, 0 }, { "one too long", f24, 3, 32, 16, -1, 0 }, { "busy", idle5, 5, 32, 16, 1, 0 },
-			{ "fake8 shrunk by D1", fake8, 8, 32, 12, -1, 1 } };
+			{ "fake8 shrunk by D1", fake8, 8, 32, 12, -1, 1 }, { "exact 56 at 64", w56, 5, 64, 32, -1, 0 }, { "one too many at 64", w58, 5, 64, 32, -1, 0 } };
 		for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
 			st = base(c[i].cols, c[i].rows); folders(&st, c[i].cnt, c[i].n);
 			if (c[i].busy >= 0) st.folders[c[i].busy].busy = 1;
@@ -752,6 +755,9 @@ int main(int argc, char **argv)
 			if (!strcmp(c[i].name, "exact 24")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2 + 1], "cc") , "exact 24 fits on one row: %s", o->row[r2]); }
 			if (!strcmp(c[i].name, "one too long")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2 + 1], "ccc") != NULL, "one too long wraps"); }
 			if (!strcmp(c[i].name, "fake9 at 32")) CHECK(any_row_has(o, "+") && any_row_has(o, " more"), "fake9: +N more");
+			if (!strcmp(c[i].name, "exact 56 at 64")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2], "dddddddddd" "  " C_GOOD "eeeeeeee") || strstr(o->row[r2], "eeeeeeee"), "exact 56 fits on one row: %s", o->row[r2]); CHECK(strstr(o->row[r2], C_GOOD "aaaaaaaaaa  " C_GOOD "bbbbbbbbbb"), "two spaces between the names at 64: %s", o->row[r2]); }
+			if (!strcmp(c[i].name, "one too many at 64")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2 + 1], "eeeeeeeee") != NULL, "57 wraps at 64 (two space gaps)"); }
+			if (c[i].cols < 64 && c[i].cnt > 1 && strcmp(c[i].name, "none")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2], "  " C_GOOD) && !strstr(o->row[r2], "  " C_WARN), "tight 32 column form keeps single spaces: %s", o->row[r2]); }
 			if (!strcmp(c[i].name, "busy")) CHECK(any_row_has(o, C_WARN DEVN_FLIPPY "*"), "busy mark");
 		}
 	}
@@ -957,7 +963,7 @@ int main(int argc, char **argv)
 		CHECK(o->back == 200 - 14 && row_has(o, 1, "Log a1b2c3d 1-14/200"), "back clamped: back %d %s", o->back, o->row[1]);
 		st.back = 0; st.log = l; run_to(f, "log 1500 back 0 (4 digit counts)", &st); o = lay(&st); CHECK(!row_has(o, 1, "a1b2c3d") && row_has(o, 1, "1487-1500/1500"), "4 digit: hash drops out: %s", o->row[1]);
 		st = base(64, 32); st.page = TV_PAGE_LOG; st.log = l200; run_to(f, "log 64x32", &st); o = lay(&st);
-		CHECK(row_has(o, 1, "lines 171-200 of 200") && row_has(o, 1, "D-pad:lines L/R:pages B:back"), "wide header: %s", o->row[1]);
+		CHECK(row_has(o, 1, "lines 171-200 of 200") && row_has(o, 1, "D-pad:lines  L/R:pages  B:back"), "wide header: %s", o->row[1]);
 		st = base(32, 16); st.page = TV_PAGE_LOG; st.log = ""; run_to(f, "log empty", &st); o = lay(&st); CHECK(row_has(o, 1, "Log empty"), "empty");
 		st.log = l200; st.menu_open = 1; st.menu_n = 1; st.menu[0].label = "FTP"; st.menu[0].short_label = "FTP"; run_to(f, "log with the settings page open", &st);
 		fclose(f);
@@ -988,7 +994,7 @@ int main(int argc, char **argv)
 		fclose(f);
 		f = open_case(dir, "status64x32");
 		tv_state w = m; w.cols = 64; w.rows = 32; w.top = 0; run_to(f, "status 64x32", &w); o = lay(&w);
-		CHECK(row_has(o, 1, "Status") && !row_has(o, 1, "Status 1-") && row_has(o, 1, "X:log B:back Y:settings"), "64 wide: no indicator: %s", o->row[1]);
+		CHECK(row_has(o, 1, "Status") && !row_has(o, 1, "Status 1-") && row_has(o, 1, "X:log  B:back  Y:settings"), "64 wide: no indicator: %s", o->row[1]);
 		CHECK(row_has(o, 3, "Saves") && any_row_has(o, "SSH/SFTP/SCP on 1/2") && any_row_has(o, "since start"), "64 wide status rows");
 		fclose(f);
 		f = open_case(dir, "status-pal");
