@@ -12,7 +12,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {D}off|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {V}10%|
+  {L}Screen margin (X: test)  {V}auto|
   {V}Save and restart|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 # rows=16 log_rows=0 back=0 status=0/0 menu=14/17
@@ -31,7 +31,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {D}off|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {V}10%|
+  {L}Screen margin (X: test)  {V}10%|
   {V}Save and restart|
 # rows=16 log_rows=0 back=0 status=0/0 menu=14/18
 # menu 32x14 update 0 32x14
@@ -48,7 +48,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {D}off|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {V}10%|
+  {L}Screen margin (X: test)  {V}auto|
 # rows=14 log_rows=0 back=0 status=0/0 menu=12/17
 # menu 32x14 update 1 32x14
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
@@ -80,7 +80,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {D}off|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {V}10%|
+  {L}Screen margin (X: test)  {V}auto|
   {V}Save and restart|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|
@@ -102,7 +102,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {D}off|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {V}10%|
+  {L}Screen margin (X: test)  {V}10%|
   {V}Save and restart|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|
@@ -123,7 +123,7 @@
   {L}Keep cartridge ROMs on the card      {G}on|
   {L}Uploads replace saves                {D}off|
   {L}GBA on the link cable                {G}on|
-  {L}Screen margin (A: test picture)      {V}10%|
+  {L}Screen margin (X: test picture)      {V}auto|
   {V}Save and restart|
 |
 {L} Version   {V}v0.1+{D}  (build a1b2c3d)|
@@ -145,7 +145,7 @@
   {L}Keep cartridge ROMs on the card      {G}on|
   {L}Uploads replace saves                {D}off|
   {L}GBA on the link cable                {G}on|
-  {L}Screen margin (A: test picture)      {V}10%|
+  {L}Screen margin (X: test picture)      {V}10%|
   {V}Save and restart|
 |
 {L} Version   {V}v0.1+{D}  (build a1b2c3d)|
@@ -165,7 +165,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {G}on|
+  {L}Screen margin (X: test)  {G}on|
   {V}Save and restart|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 # rows=16 log_rows=0 back=0 status=0/0 menu=14/18
@@ -180,7 +180,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {G}on|
+  {L}Screen margin (X: test)  {G}on|
   {V}Save and restart|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|
@@ -198,7 +198,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {G}on|
+  {L}Screen margin (X: test)  {G}on|
   {V}Save and restart|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|
@@ -256,7 +256,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
-  {L}Screen margin (A: test)  {G}on|
+  {L}Screen margin (X: test)  {G}on|
   {V}Save and restart|
 # rows=16 log_rows=0 back=0 status=0/0 menu=14/18
 # menu cursor on the margin row 32x16
@@ -271,7 +271,7 @@
   {L}Keep cartridge ROMs      {G}on|
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
-{T}>{D} {L}Screen margin (A: test)  {G}on|
+{T}>{D} {L}Screen margin (X: test)  {G}on|
   {V}Save and restart|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|

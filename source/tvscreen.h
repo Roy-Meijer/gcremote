@@ -135,6 +135,18 @@ void tv_menu_offer_sync(int *pos, int *ask, int had_offer, int has_offer);
 /* Whether the NetBIOS name service counts as on for the SMB row and the status page: configured, and not known to have failed to open port 137 (state: 0 not tried yet,
  * 1 running, -1 port not available). */
 int tv_netbios_on(int configured, int state);
+
+/* the screen margin setting (7.1): TV_MARGIN_AUTO (-1, written `auto` in config.ini) = per video mode (1 percent in 480p / 576p, 5 percent in the interlaced and 240p / 288p modes), else a
+ * number 0..15 that overrides every mode. tv_margin_parse: the value of the config key (`auto` or a number 0..15), `cur` when it is neither (a bad value changes nothing). tv_margin_a: what
+ * A does on the settings row, auto, 0, 1, 5, 10, 15 and round (a number between two of them goes to the next one up). tv_margin_step: Left (-1) and Right (+1) move by one through
+ * auto, 0, 1 .. 15 and stop at the ends. tv_margin_text: "auto" or "10%" (pct) / "10" (the config file). */
+#ifndef TV_MARGIN_AUTO
+#define TV_MARGIN_AUTO (-1)
+#endif
+int tv_margin_parse(const char *v, int cur);
+int tv_margin_a(int cur);
+int tv_margin_step(int cur, int dir);
+void tv_margin_text(char *out, size_t n, int v, int pct);
 int tv_menu_top(int sel_row, int top, int rows_shown, int total);    /* the smallest scroll that keeps the cursor row visible */
 
 /* the transfers that count for the Leave overlay, the remote exits and the update: a transfer counts while it moved data in the last TV_XFER_WINDOW_MS. `last[i]` is the stamp

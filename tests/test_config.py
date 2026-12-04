@@ -132,10 +132,18 @@ check("upgrade: [memcard] backup = off carries over to autobackup_saves", "autob
 check("upgrade: said in the log", "new settings added to config.ini" in s.text(), s.text()[-500:])
 ex = open(os.path.join(s.run, "flippyroot", ".gcremote", "config-example.ini")).read()
 check("config-example.ini shows the current defaults", "autobackup_saves = on" in ex and "[gameboy]" in ex, ex[:200])
-check("config-example.ini has the [screen] margin (10 percent per side)", "[screen]" in ex and "\nmargin = 10\n" in ex, ex[-300:])
+check("config-example.ini has the [screen] margin (default auto)", "[screen]" in ex and "\nmargin = auto\n" in ex, ex[-300:])
+check("upgrade: a config.ini without [screen] gets margin = auto", "[screen]" in ini and "\nmargin = auto\n" in ini and "margin = 10" not in ini, ini)
 s.stop()
 s = Server(ini=ini)                                  # started again: nothing more to add
 check("upgrade: a second start changes nothing", s.ini() == ini and "new settings added" not in s.text(), s.text()[-300:])
+s.stop()
+# a margin = 10 from the earlier build is a number and stays 10: nothing is added or changed in [screen]
+old10 = "[network]\nname = cube7\n\n[screen]\n; mine\nmargin = 10\n"
+s = Server(ini=old10); ini10 = s.ini()
+check("upgrade: margin = 10 of the earlier build stays 10", "\nmargin = 10\n" in ini10 and "margin = auto" not in ini10 and ini10.count("[screen]") == 1 and "; mine" in ini10 and "name = cube7" in ini10, ini10)
+s.stop()
+s = Server(ini="[screen]\nmargin = Auto\n"); check("margin = Auto (any case) is accepted: file untouched", "margin = Auto" in s.ini() and port_open(PORT), s.text()[-300:])
 s.stop()
 # a setting the user deleted stays gone: only what is new since the last default is added
 s = Server(ini="[network]\nname = cube7\n"); first = s.ini(); s.stop()

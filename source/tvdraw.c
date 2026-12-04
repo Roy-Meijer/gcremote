@@ -32,10 +32,12 @@ void tv_geometry(const tv_video *v, tv_geom *g)
 	int vi_h = v->vi_height > 0 ? v->vi_height : (big ? g->height : 2 * g->height);
 	vi_h = clampi(vi_h, 1, 576);
 	int scan = v->tvmode & 3;                                   /* VI_INTERLACE 0, VI_NON_INTERLACE 1, VI_PROGRESSIVE 2, VI_3D 3 */
-	int margin = clampi(v->margin, 0, 15);
 	if (2 * g->height <= vi_h) { g->cw = 16; g->ch = 12; }      /* DOUBLED: 240p, 288p, 264p */
 	else if (scan == 0)        { g->cw = 16; g->ch = 24; }      /* INTERLACED */
 	else                       { g->cw = 8;  g->ch = 12; }      /* PROGRESSIVE */
+	/* auto (TV_MARGIN_AUTO): 1 percent in the progressive modes (480p, 576p), 5 percent in the interlaced and the 240p / 288p modes; a number 0..15 is used in every mode */
+	int margin = v->margin < 0 ? (g->cw == 8 ? 1 : 5) : clampi(v->margin, 0, 15);
+	g->margin = margin;
 	g->sx = g->cw / 8;
 	g->mx = ((g->width * margin + 99) / 100 + 1) & ~1;
 	g->my = (g->height * margin + 99) / 100;
@@ -294,8 +296,9 @@ void tv_draw_test(unsigned char *fb, const tv_video *v, const tv_geom *g)
 	/* 6. the text in the middle */
 	{
 		char line[24];
-		snprintf(line, sizeof(line), "Margin: %d%%", v->margin);
-		const char *text[5] = { "TEST PICTURE", line, "Left/Right: change", "A or B: back", "Green: the text area" };
+		if (v->margin < 0) snprintf(line, sizeof(line), "Margin: auto (%d%%)", g->margin);
+		else snprintf(line, sizeof(line), "Margin: %d%%", g->margin);
+		const char *text[5] = { "TEST PICTURE", line, "Left/Right/A: change", "X or B: back", "Green: the text area" };
 		for (int i = 0; i < 5; i++) {
 			int len = (int)strlen(text[i]);
 			tv_text_at(fb, g, (g->width - len * g->cw) / 2, g->height / 2 - 3 * g->ch + i * g->ch, text[i], tv_colour[15], BLACK);

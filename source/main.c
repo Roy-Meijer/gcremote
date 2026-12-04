@@ -104,10 +104,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int gb_player, rom_cache;             /* [gameboy] player: GBPL_OFF / GBPL_GBA / GBPL_GB; [backup] cache_roms */
 	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
-	int margin;                           /* [screen] margin: percent of the picture left empty on EACH side, 0..15 */
+	int margin;                           /* [screen] margin: TV_MARGIN_AUTO (-1, `auto`) = per video mode, else the percent of the picture left empty on EACH side, 0..15 */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 0, 20, 1, 10 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 0, 20, 1, TV_MARGIN_AUTO };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -2180,7 +2180,7 @@ static const menu_item menu_items[] = {
 	{ "Keep cartridge ROMs on the card", "Keep cartridge ROMs", "backup", "cache_roms", &cfg.rom_cache, MENU_BOOL },
 	{ "Uploads replace saves", "Uploads replace saves", "memcard", "replace", &cfg.mc_replace, MENU_BOOL },
 	{ "GBA on the link cable", "GBA on the link cable", "gba", "enabled", &cfg.gba, MENU_BOOL },
-	{ "Screen margin (A: test picture)", "Screen margin (A: test)", "screen", "margin", &cfg.margin, MENU_MARGIN },
+	{ "Screen margin (X: test picture)", "Screen margin (X: test)", "screen", "margin", &cfg.margin, MENU_MARGIN },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
 /* menu_pos counts the rows you can stop on: the Install row first while an update is offered, then the items, then "Save and restart" */
@@ -2205,7 +2205,7 @@ static int margin_in_use(void)
 {
 	int v = cfg.margin;
 	if (menu_open) for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) v = menu_val[i];
-	return v < 0 ? 0 : v > 15 ? 15 : v;
+	return v < 0 ? TV_MARGIN_AUTO : v > 15 ? 15 : v;
 }
 
 /* `shown`, `total` and `sel0` are what the last drawing said about the page: the rows it showed, the rows it has and the body row of the first selectable row */
@@ -2222,12 +2222,15 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		tv_update_ask = 0;
 		return;
 	}
-	if (test_open) {                                                            /* the test picture: Left and Right change the margin, A, B or START go back to the settings */
+	if (test_open) {                                                            /* the test picture: Left and Right change the margin (auto, 0 .. 15), A cycles it, */
 		for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) {
-			if ((down & PAD_BUTTON_LEFT) && menu_val[i] > 0) { menu_val[i]--; test_dirty = 1; }
-			if ((down & PAD_BUTTON_RIGHT) && menu_val[i] < 15) { menu_val[i]++; test_dirty = 1; }
+			int v = menu_val[i];
+			if (down & PAD_BUTTON_LEFT) v = tv_margin_step(v, -1);
+			if (down & PAD_BUTTON_RIGHT) v = tv_margin_step(v, 1);
+			if (down & PAD_BUTTON_A) v = tv_margin_a(v);
+			if (v != menu_val[i]) { menu_val[i] = v; test_dirty = 1; }
 		}
-		if (down & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_START)) test_open = 0;
+		if (down & (PAD_BUTTON_X | PAD_BUTTON_B | PAD_BUTTON_START)) test_open = 0;     /* X (as on the settings row), B or START go back to the settings */
 		return;
 	}
 	{                                                                           /* the offer came or went while the page is open: the cursor stays on its item, the ask is reset */
@@ -2257,9 +2260,10 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 	int it = menu_pos - off;                                                    /* the item under the cursor: -1 Install row, MENU_N "Save and restart" */
 	if (down & PAD_BUTTON_B) { menu_open = 0; tv_update_ask = 0; return; }
 	if (it >= 0 && it < MENU_N && menu_items[it].kind == MENU_MARGIN) {
-		if ((down & PAD_BUTTON_LEFT) && menu_val[it] > 0) menu_val[it]--;
-		if ((down & PAD_BUTTON_RIGHT) && menu_val[it] < 15) menu_val[it]++;
-		if (down & PAD_BUTTON_A) { test_open = 1; test_dirty = 1; return; }       /* A on the margin row: the test picture */
+		if (down & PAD_BUTTON_LEFT) menu_val[it] = tv_margin_step(menu_val[it], -1);
+		if (down & PAD_BUTTON_RIGHT) menu_val[it] = tv_margin_step(menu_val[it], 1);
+		if (down & PAD_BUTTON_A) menu_val[it] = tv_margin_a(menu_val[it]);        /* A on the margin row: auto, 0, 1, 5, 10, 15 and round */
+		if (down & PAD_BUTTON_X) { test_open = 1; test_dirty = 1; return; }       /* X on the margin row: the test picture */
 	}
 	if ((down & PAD_BUTTON_A) && it >= 0 && it < MENU_N && menu_items[it].kind == MENU_BOOL) {
 		if (menu_items[it].val == &cfg.dhcp && menu_val[it] && !conf_ip(cfg.address))
@@ -2274,7 +2278,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		for (int i = 0; i < MENU_N; i++) {
 			if (menu_val[i] == *menu_items[i].val) continue;
 			char v[8];
-			if (menu_items[i].kind == MENU_MARGIN) snprintf(v, sizeof(v), "%d", menu_val[i]);
+			if (menu_items[i].kind == MENU_MARGIN) tv_margin_text(v, sizeof(v), menu_val[i], 0);
 			else { snprintf(v, sizeof(v), "%s", menu_val[i] ? "on" : "off"); restart = 1; }
 			if (conf_set(menu_items[i].section, menu_items[i].key, v)) {
 				menu_msg = "Could not write config.ini";
@@ -2460,13 +2464,13 @@ static void draw_screen(void)
 	}
 	st->menu_open = menu_open; st->menu_sel = menu_pos; st->menu_top = menu_top; st->menu_msg = menu_msg;
 	st->menu_n = MENU_N < TV_MENU_MAX ? MENU_N : TV_MENU_MAX;
-	static char margin_text[8];
+	static char margin_text[8];             /* "auto" or "10%" */
 	for (int i = 0; i < st->menu_n; i++) {
 		st->menu[i].label = menu_items[i].label;
 		st->menu[i].short_label = menu_items[i].short_label;
 		st->menu[i].on = menu_val[i];
 		st->menu[i].changed = menu_val[i] != *menu_items[i].val;
-		if (menu_items[i].kind == MENU_MARGIN) { snprintf(margin_text, sizeof(margin_text), "%d%%", menu_val[i]); st->menu[i].text = margin_text; }
+		if (menu_items[i].kind == MENU_MARGIN) { tv_margin_text(margin_text, sizeof(margin_text), menu_val[i], 1); st->menu[i].text = margin_text; }
 	}
 	st->ssh_key = ssh_fingerprint;
 
