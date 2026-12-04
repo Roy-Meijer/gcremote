@@ -9,7 +9,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 
 - **SMB** (Windows file sharing): open `\\gamecube` in Explorer (it shows the share `gc`) or map `\\gamecube\gc` as a network drive.
   Any user name; the password is `gamecube` until you set your own with `passwd`.
-- **FTP** (port 21), **SFTP** and **SSH** (port 22), **telnet** (port 23). No password needed until you set one.
+- **FTP** (port 21), **SFTP** and **SSH** (port 22). No password needed until you set one.
 - Every card shows up as a folder:
 
   | Folder | Device |
@@ -58,7 +58,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   To restore, copy the file back to the memory card or cartridge folder.
   With `[backup] target = \\\\pc\\share\\folder` in `config.ini` every backup is also copied to a PC or NAS
   (tried again every 10 minutes while the PC is off; `backup now` tries at once).
-- **Shell** (SSH or telnet): `ls cd cp mv rm mkdir cat head tail hexdump md5sum crc32 vi df cards
+- **Shell** (SSH): `ls cd cp mv rm mkdir cat head tail hexdump md5sum crc32 vi df cards
   format date hostname passwd config restart run reboot man help` and more, with `;`, `&&`, history and tab completion
 - **Format SD cards** as FAT32 (never the card gcremote was started from)
 - **Remote restart and update:** upload a new `.dol` and start it with `run` or `SITE RUN`
@@ -97,8 +97,8 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | Section | Keys |
 |---------|------|
 | `[network]` | `name`, `dhcp` (on/off), `address`, `netmask`, `gateway`, `dns`, `fast_driver` (a faster driver for the Broadband Adapter, about 6-9% faster) |
-| `[security]` | `password`: one password for FTP, telnet, SSH, SFTP and SMB (also set with `passwd`) |
-| `[ftp]` `[telnet]` `[ssh]` `[netbios]` | `enabled` |
+| `[security]` | `password`: one password for FTP, SSH, SFTP and SMB (also set with `passwd`) |
+| `[ftp]` `[ssh]` `[netbios]` | `enabled` |
 | `[smb]` | `enabled`, `guest` |
 | `[clock]` | `timezone` (`auto`: looked up online from the internet address, or hours from UTC: `+1`, `-5`, `+5:30`; add `eu` for European summer time), `sync` |
 | `[memcard]` | `replace` (uploads may replace saves) |

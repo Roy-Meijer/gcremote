@@ -3,8 +3,9 @@
 server was told (like a phone when its keyboard opens), and checks the text is visible.
 usage: test_screen.py <run dir>"""
 import os, socket, sys, time, pyte
+from sshpty import SshPty
 RUN = sys.argv[1]
-PORT = int(os.environ.get("FTP_PORT", "2121")) + 202
+PORT = int(os.environ.get("FTP_PORT", "2121")) + 1          # SSH
 passes, fails = 0, []
 def check(n, c, d=""):
     global passes
@@ -12,20 +13,7 @@ def check(n, c, d=""):
     else: fails.append(n); print("FAIL", n); print(d)
 
 def session(told_rows, real_rows, cols, keys):
-    for attempt in range(20):                  # one shell slot: wait while a previous session closes
-        s = socket.create_connection(("127.0.0.1", PORT), timeout=10)
-        s.settimeout(0.5)
-        try:
-            first = s.recv(200, socket.MSG_PEEK)
-        except socket.timeout:
-            first = b""
-        except ConnectionResetError:
-            first = b"in use"
-        if b"in use" not in first:
-            break
-        s.close()
-        time.sleep(0.5)
-    s.sendall(bytes([255, 253, 1, 255, 253, 3, 255, 251, 31, 255, 250, 31, 0, cols, 0, told_rows, 255, 240]))
+    s = SshPty(PORT, cols, told_rows)                  # ssh tells the server this size; the emulated screen below may be shorter
     screen = pyte.Screen(cols, real_rows)
     stream = pyte.ByteStream(screen)
     def pump(t=0.5):
@@ -38,7 +26,7 @@ def session(told_rows, real_rows, cols, keys):
                 continue
             if not d:
                 break
-            stream.feed(bytes(b for b in d))   # pyte ignores telnet bytes it does not know
+            stream.feed(d)
     pump(1.0)
     for k in keys:
         s.sendall(k.encode())

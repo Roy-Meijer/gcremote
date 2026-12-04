@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."
 BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 NAME, MAKER = "gcremote", "Roy Meijer"
-DESC = "FTP, SFTP, SSH and telnet for the SD cards\nand memory cards, over the Broadband Adapter."
+DESC = "FTP, SFTP and SSH for the SD cards\nand memory cards, over the Broadband Adapter."
 
 
 def draw(w, h):

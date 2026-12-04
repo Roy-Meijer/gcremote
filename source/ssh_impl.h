@@ -328,7 +328,7 @@ static int ssh_start_now(void)
 	if (ssh_load_keys()) { say("SSH is off\n"); return -1; }
 	for (int i = 0; i < MAX_SSH; i++) {
 		session *s = &sshs[i];
-		s->id = MAX_SESSIONS + MAX_SHELLS + 1 + i;
+		s->id = MAX_SESSIONS + 1 + i;
 		s->pasv = -1;
 		s->buf = memalign(32, IO_SIZE);
 		s->fi = memalign(32, sizeof(flippyfileinfo));
@@ -365,6 +365,6 @@ static void cmd_passwd(term *t)
 	}
 	if (strcmp(a, b)) { term_err(t, "%s", "They differ, nothing changed.\n"); return; }
 	if (set_password(a)) term_err(t, "%s", "Not changed: use 4 to 62 characters (and a card must be in).\n");
-	else if (!a[0]) { term_puts(t, "Password removed: FTP, telnet and SSH need none now, SMB uses \"" SMB_DEFAULT_PW "\".\n"); say("Password removed\n"); }
-	else { term_puts(t, "Password set for FTP, telnet, SSH, SFTP and SMB. It is also on the TV.\n"); say("Password set\n"); }
+	else if (!a[0]) { term_puts(t, "Password removed: FTP and SSH need none now, SMB uses \"" SMB_DEFAULT_PW "\".\n"); say("Password removed\n"); }
+	else { term_puts(t, "Password set for FTP, SSH, SFTP and SMB. It is also on the TV.\n"); say("Password set\n"); }
 }

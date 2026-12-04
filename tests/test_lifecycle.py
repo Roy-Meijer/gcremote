@@ -166,13 +166,12 @@ except (EOFError, OSError):
 check("double: the first request wins", s.wait() == 77)
 s.clean("double")
 
-# --- an open SSH session and a telnet session must be told when the console restarts ---
+# --- an open SSH session must be told when the console restarts ---
 s = Server()
 kh = os.path.join(s.run, "kh")
 ssh = subprocess.Popen(["ssh", "-tt", "-p", str(PORT + 1), "-o", "UserKnownHostsFile=" + kh, "-o", "StrictHostKeyChecking=accept-new",
                         "-o", "BatchMode=yes", "-o", "PubkeyAuthentication=no", "gc@127.0.0.1"],
                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-tel = socket.create_connection((HOST, PORT + 202), timeout=10)
 time.sleep(4)
 a = connect()
 check("restart with open sessions: accepted", a.sendcmd("SITE RUN /flippy/Apps/good.dol").startswith("200"))
@@ -190,17 +189,6 @@ while time.time() - t0 < 8:
 ended = ssh.poll() is not None or ssh.wait(timeout=2) is not None
 check("open ssh session is closed within 8 s", ended, "still connected")
 check("ssh user is told why", b"stopping or restarting" in out, out[-200:])
-tel.settimeout(8)
-data = b""
-try:
-    while True:
-        d = tel.recv(4096)
-        if not d:
-            break
-        data += d
-    check("open telnet session is closed", True)
-except (socket.timeout, ConnectionResetError):
-    check("open telnet session is closed", False, data[-200:])
 check("restart still happens", s.wait() == 77)
 s.clean("restart with sessions")
 

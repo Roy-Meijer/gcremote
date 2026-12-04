@@ -59,7 +59,7 @@ static void di_take_back(void);
 #define PASV_RANGE    100
 #define IO_SIZE       (64 * 1024)
 #define PATH_MAX_LEN  FLIPPY_MAX_PATH
-/* lwIP in libogc2 has only 16 sockets: 3 listeners + NetBIOS + 3 FTP x 2 + telnet + 2 SSH = 13,
+/* lwIP in libogc2 has only 16 sockets: 2 listeners + NetBIOS + 3 FTP x 2 + 2 SSH = 11,
  * leaving a few spare for overlap, clock/DNS queries and refusing a connection. */
 #define MAX_SESSIONS  3
 #define MAX_DOL_SIZE  (12 * 1024 * 1024)
@@ -83,7 +83,7 @@ enum { UPD_OFF, UPD_PROMPT, UPD_AUTO };
 typedef struct {                          /* config.ini, see config_impl.h */
 	int dhcp;
 	char address[16], netmask[16], gateway[16], dns[16];
-	int ftp, telnet, ssh, smb, smb_guest, netbios, clock_sync;
+	int ftp, ssh, smb, smb_guest, netbios, clock_sync;
 	int save_backup, mc_replace;          /* [backup] autobackup_saves, [memcard] replace */
 	int sd_sectors;
 	int disc;
@@ -94,7 +94,7 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 0, 20, 1 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 0, 2, 0, 20, 1 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -1816,9 +1816,8 @@ static void *session_thread(void *arg)
 /* sockets open now: listeners, the name service, sessions (FTP counts its data socket too) */
 static int sockets_in_use(void)
 {
-	int n = cfg.ftp + cfg.telnet + cfg.ssh + cfg.smb + cfg.netbios + smb_conns;
+	int n = cfg.ftp + cfg.ssh + cfg.smb + cfg.netbios + smb_conns;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active ? 2 : 0;
-	for (int i = 0; i < MAX_SHELLS; i++) n += shells[i].active;
 	for (int i = 0; i < MAX_SSH; i++) n += sshs[i].active;
 	return n;
 }
@@ -1936,7 +1935,6 @@ static void scr_row(int row, const char *color, const char *fmt, ...)
 typedef struct { const char *label, *section, *key; int *val; } menu_item;
 static const menu_item menu_items[] = {
 	{ "FTP", "ftp", "enabled", &cfg.ftp },
-	{ "Telnet", "telnet", "enabled", &cfg.telnet },
 	{ "SSH and SFTP", "ssh", "enabled", &cfg.ssh },
 	{ "SMB (Windows file sharing)", "smb", "enabled", &cfg.smb },
 	{ "SMB guests", "smb", "guest", &cfg.smb_guest },
@@ -2022,14 +2020,14 @@ static void draw_screen(void)
 
 	int nsh = 0;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
-	for (int i = 0; i < MAX_SHELLS; i++) nsh += shells[i].active;
-	if (server_ready) scr_row(4, C_LABEL, " Clients   " C_VALUE "FTP %d of %d, shell %d of %d", n, MAX_SESSIONS, nsh, MAX_SHELLS);
+	for (int i = 0; i < MAX_SSH; i++) nsh += sshs[i].active;
+	if (server_ready) scr_row(4, C_LABEL, " Clients   " C_VALUE "FTP %d of %d, SSH %d of %d", n, MAX_SESSIONS, nsh, MAX_SSH);
 	else scr_row(4, "", "");
 
-	if (ssh_password[0]) scr_row(5, C_LABEL, " Password  " C_VALUE "%s" C_DIM "  (FTP, telnet, SSH, SMB)", ssh_password);
+	if (ssh_password[0]) scr_row(5, C_LABEL, " Password  " C_VALUE "%s" C_DIM "  (FTP, SSH, SMB)", ssh_password);
 	else scr_row(5, C_LABEL, " Password  " C_DIM "none (passwd sets one)");
-	scr_row(6, C_LABEL, " FTP %s  telnet %s  SSH %s" C_DIM "  ssh gc@%s",
-	        cfg.ftp ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL, cfg.telnet ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL,
+	scr_row(6, C_LABEL, " FTP %s  SSH %s" C_DIM "  ssh gc@%s",
+	        cfg.ftp ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL,
 	        ssh_ready > 0 ? C_GOOD "on" : ssh_ready < 0 ? C_WARN "failed" : cfg.ssh ? C_DIM "starting" : C_DIM "off", localip);
 	if (cfg.smb) scr_row(7, C_LABEL, " SMB       " C_VALUE "\\\\%s\\gc" C_DIM "  any user, password " C_VALUE "%s", cfg.netbios ? host_name : localip, smb_password());
 	else scr_row(7, C_LABEL, " SMB       " C_DIM "off");
@@ -2132,7 +2130,6 @@ static void do_action(int act)
 	for (int i = 0; i < 300; i++) {
 		int busy = 0;
 		for (int k = 0; k < MAX_SESSIONS; k++) busy += sessions[k].active;
-		for (int k = 0; k < MAX_SHELLS; k++) busy += shells[k].active;
 		for (int k = 0; k < MAX_SSH; k++) busy += sshs[k].active;
 		busy += smb_running;
 		if (!busy && i >= 30) break;
@@ -2296,13 +2293,12 @@ int main(int argc, char **argv)
 	}
 	lwp_t th;
 	if (cfg.ftp) start_thread(&th, accept_thread, NULL, 32 * 1024, "the FTP listener");
-	if (cfg.telnet) shell_start();
 	if (cfg.ssh) ssh_start();
 	if (cfg.smb) smb_start();
 	start_thread(&th, background_thread, NULL, 64 * 1024, "the background work");
 	if (cfg.gba || cfg.gb_player) gba_start();
 	netextra_start(gateway);
-	say("Services: FTP %s, telnet %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.telnet ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
+	say("Services: FTP %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
 
 	for (;;) {
 		VIDEO_WaitVSync();

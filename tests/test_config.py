@@ -42,20 +42,6 @@ def ssh(cmd, pw=None):
     argv = (["sshpass", "-p", pw, "ssh"] + base + ["-o", "PreferredAuthentications=password"]) if pw else (["ssh"] + base + ["-o", "BatchMode=yes"])
     p = subprocess.run(argv + ["gc@127.0.0.1", cmd], capture_output=True, timeout=60)
     return p.returncode, p.stdout.decode(errors="replace")
-def telnet(lines):
-    s = socket.create_connection(("127.0.0.1", PORT + 202), timeout=10); time.sleep(0.6)
-    out = b""
-    for l in lines:
-        s.sendall(l.encode() + b"\r\n"); time.sleep(0.6)
-    s.settimeout(1)
-    try:
-        while True:
-            d = s.recv(4096)
-            if not d: break
-            out += d
-    except OSError: pass
-    s.close(); return out.decode(errors="replace")
-
 # 1. first start: settings from an older build move into config.ini
 s = Server(files={"config.txt": "name=cube7\ntimezone=+120 none\n", "ssh_password": "secret77\n"})
 ini = s.ini()
@@ -69,8 +55,10 @@ except ftplib.error_perm as e: check("FTP refuses a wrong password", "530" in st
 try:
     f = ftp("a", "secret77"); f.nlst("/"); f.quit(); check("FTP takes the password", True)
 except Exception as e: check("FTP takes the password", False, str(e))
-out = telnet(["wrong", "secret77", "pwd", "exit"])
-check("telnet asks for the password, a wrong one is refused", out.count("Password:") == 2 and "shell on GameCube" in out, out[-300:])
+rc, out = ssh("pwd", "wrong")
+check("SSH refuses a wrong password", rc != 0 and out.strip() != "/", (rc, out))
+rc, out = ssh("pwd", "secret77")
+check("SSH takes the password", rc == 0 and out.strip() == "/", (rc, out))
 rc, out = smb("ls", "gc%secret77")
 check("SMB uses the same password", rc == 0, out)
 rc, out = ssh("config", "secret77")
@@ -80,13 +68,12 @@ check("config section.key", out.strip() == "on", out)
 check("server ok", s.stop() in (0, -15, "killed"))
 
 # 2. services switched off stay off; config + restart switch them back
-ini = "[ftp]\nenabled = off\n[smb]\nenabled = off\n[telnet]\nenabled = off ; comment\n"
+ini = "[ftp]\nenabled = off\n[smb]\nenabled = off\n[netbios]\nenabled = off ; comment\n"
 s = Server(ini=ini, argv0="flippy:/Apps/good.dol")
 check("FTP off: port closed", not port_open(PORT))
 check("SMB off: port closed", not port_open(PORT + 3))
-check("telnet off: port closed", not port_open(PORT + 202))
 check("SSH still on", port_open(PORT + 1))
-check("log says which services run", "Services: FTP off, telnet off, SSH on, SMB off" in s.text(), s.text()[-400:])
+check("log says which services run", "Services: FTP off, SSH on, SMB off" in s.text(), s.text()[-400:])
 rc, out = ssh("config ftp.enabled on && config smb.enabled on")
 ini = s.ini()
 check("config writes the file, other lines kept", "[ftp]\nenabled = on" in ini and "[smb]\nenabled = on" in ini and "enabled = off ; comment" in ini, ini)
@@ -163,6 +150,14 @@ s = Server(ini=older, files={"config.default": older}); ini = s.ini()
 check("an unchanged older default becomes the new default", "cache_roms = off" in ini and "autobackup_saves = on" in ini and ini == open(os.path.join(s.run, "flippyroot", ".gcremote", "config.default")).read(), ini[:200])
 check("said in the log that it was replaced", "was not changed by anyone" in s.text(), s.text()[-300:])
 s.stop()
+
+# an old config.ini that still has [telnet] loads without trouble; the key is ignored and not added again
+s = Server(ini="[telnet]\nenabled = off\n[ftp]\nenabled = on\n")
+f = ftp(); f.nlst("/")
+check("an old [telnet] section is ignored", "flippy" in f.nlst("/") and "Services: FTP on, SSH on, SMB on" in s.text(), s.text()[-300:])
+ini = s.ini()
+check("and kept as it is, not added to anything", ini.count("[telnet]") == 1 and "telnet = " not in ini, ini)
+f.quit(); s.stop()
 
 # no network at the start: it keeps trying every second and then comes up as usual
 s = Server(env={"GCREMOTE_TEST_NET_FAIL": "3"}, settle=1.2)
