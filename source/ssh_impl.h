@@ -99,7 +99,7 @@ static int ssh_io_recv(WOLFSSH *ssh, void *buf, word32 sz, void *ctx)
 		if (net_select(t->sock + 1, &rf, NULL, NULL, &tv) <= 0) continue;
 		int r = net_recv(t->sock, buf, sz, 0);
 		gcremote_entropy_add((u32)gettime());
-		if (r > 0) return r;
+		if (r > 0) { net_count_rx((unsigned)r); return r; }
 		return r == 0 ? WS_CBIO_ERR_CONN_CLOSE : WS_CBIO_ERR_GENERAL;
 	}
 }
