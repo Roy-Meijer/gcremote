@@ -1164,3 +1164,13 @@ void tv_scroll_follow(tv_scroll *sc, unsigned total, unsigned now)
 	if (sc->back > 0 && now - sc->last_key > 60000) sc->back = 0;
 	sc->seen = total;
 }
+
+unsigned tv_log_start(const char *log, unsigned len)
+{
+	if (len >= 2) {
+		int lv = (unsigned char)log[0], cl = (unsigned char)log[1];
+		if (lv >= TV_LV_INFO && lv <= TV_LV_ERR && (cl == TV_CL_NONE || (cl >= 0x10 && cl < 0x10 + 12))) return 0;      /* a whole entry from the first byte */
+	}
+	for (unsigned i = 0; i < len; i++) if (log[i] == '\n') return i + 1 <= len ? i + 1 : len;
+	return len;
+}

@@ -193,6 +193,17 @@ open(os.path.join(RUN, "flippyroot", "bench.bin"), "wb").write(os.urandom(3 << 2
 rc, out, err = sshcmd(("bench /" + D.FLIPPY + "/bench.bin; bench /" + D.FLIPPY + "/bench.bin 1"))
 check("bench reports the card speed (whole file, first MB)", out.count("KB/s") == 2 and "3072 KB in" in out and "1024 KB in" in out, out)
 os.remove(os.path.join(RUN, "flippyroot", "bench.bin"))
+# a log line over the 319 character limit is cut but keeps its newline, so the next entry stays its own line (review finding 9)
+import ftplib
+rc, out, err = sshcmd("echo " + "q" * 380)
+rc, out, err = sshcmd("echo logend-4471")
+f = ftplib.FTP(); f.connect("127.0.0.1", int(PORT) - 1, timeout=20); f.login("a", "b")
+logtext = f.sendcmd("SITE LOG"); f.quit()
+lines = [l[1:] for l in logtext.replace("\r", "").split("\n") if l.startswith(" ")]
+long_lines = [l for l in lines if "runs: echo qqqq" in l]
+check("the long log line is there, cut at 318 characters", len(long_lines) == 1 and len(long_lines[0]) == 318, [len(l) for l in long_lines])
+check("the entry after it is a line of its own", any(l.startswith("Shell: ") and l.endswith("runs: echo logend-4471") for l in lines), lines[-4:])
+check("no entry has another one glued on", all(l.count(" runs: ") <= 1 for l in lines), [l[:80] for l in lines if l.count(" runs: ") > 1])
 print("\nssh: %d passed, %d failed" % (passes, len(fails)))
 for n in fails:
     print("  FAILED:", n)

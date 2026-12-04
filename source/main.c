@@ -157,8 +157,12 @@ static void say_level(int level, int client, const char *fmt, va_list ap)
 {
 	char line[320];
 	int n = vsnprintf(line, sizeof(line), fmt, ap);
-	if (n < 0) return;
+	if (n <= 0) return;
 	if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
+	if (line[n - 1] != '\n') {                           /* an entry always ends with its newline, also a truncated one: the next entry's two prefix bytes must never land inside it */
+		if (n < (int)sizeof(line) - 1) line[n++] = '\n';
+		else line[n - 1] = '\n';
+	}
 	for (int i = 0; i < n; i++) {                       /* text from the network (an SMB user name) must not carry escape sequences or extra lines to the TV */
 		u8 ch = (u8)line[i];
 		if (ch == '\t') line[i] = ' ';
@@ -2384,6 +2388,11 @@ static void draw_screen(void)
 	log_dirty = 0;
 	LWP_MutexUnlock(log_lock);
 	copy[len] = 0;
+	{                                                         /* once the ring has wrapped its oldest entry is cut: the page starts at the first whole entry */
+		u32 skip = tv_log_start(copy, len);
+		memmove(copy, copy + skip, len - skip + 1);
+		len -= skip;
+	}
 
 	tv_state *st = &tv_st;
 	memset(st, 0, sizeof(*st));
