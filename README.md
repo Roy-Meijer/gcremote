@@ -24,6 +24,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/gb-player` | the GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (no cable, no Player disc), see below |
   | `/gba-link-2` to `/gba-link-4` | a GBA on the link cable in controller port 2 to 4 |
 
+- **scp and sftp** work too (`scp file gamecube@gamecube:/flippy/`, `scp -r`): both the SFTP-based scp of OpenSSH 9 and the classic protocol (`scp -O`, older clients). Wildcards in a remote path are not expanded
 - Copy and move between cards, rename, delete, resume interrupted transfers
 - **Rip discs:** download `/disc/<title> [<ID>].iso`, or copy it to an SD card on the console (`cp /disc/*.iso /sd-slot-b/`).
   Also with a FlippyDrive: the real drive is woken and read the way the FlippyDrive's own menu does it (`[disc] enabled`).

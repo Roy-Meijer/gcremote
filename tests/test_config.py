@@ -59,6 +59,12 @@ rc, out = ssh("pwd", "wrong")
 check("SSH refuses a wrong password", rc != 0 and out.strip() != "/", (rc, out))
 rc, out = ssh("pwd", "secret77")
 check("SSH takes the password", rc == 0 and out.strip() == "/", (rc, out))
+def scp_pw(pw):
+    base = ["-O", "-P", str(PORT + 1), "-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "PubkeyAuthentication=no",
+            "-o", "PreferredAuthentications=password", "-o", "LogLevel=ERROR"]
+    return subprocess.run(["sshpass", "-p", pw, "scp"] + base + ["/etc/hostname", "gc@127.0.0.1:/flippy/scp_pw.txt"], capture_output=True, timeout=60).returncode
+check("scp refuses a wrong password", scp_pw("wrong") != 0 and not os.path.exists(os.path.join(s.run, "flippyroot", "scp_pw.txt")))
+check("scp takes the password", scp_pw("secret77") == 0 and os.path.exists(os.path.join(s.run, "flippyroot", "scp_pw.txt")))
 rc, out = smb("ls", "gc%secret77")
 check("SMB uses the same password", rc == 0, out)
 rc, out = ssh("config", "secret77")
