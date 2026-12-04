@@ -10,7 +10,7 @@ def check(n, c, d=""):
     else: fails.append(n); print("FAIL", n, repr(d)[:500])
 
 class Server:
-    def __init__(self, ini=None, files=None, argv0=None):
+    def __init__(self, ini=None, files=None, argv0=None, env=None, settle=2.5):
         self.run = tempfile.mkdtemp(prefix="conf.", dir=PARENT)
         os.makedirs(os.path.join(self.run, "flippyroot", "Apps"))
         os.mkdir(os.path.join(self.run, "sda:"))
@@ -22,8 +22,8 @@ class Server:
         for k, v in (files or {}).items(): open(os.path.join(conf, k), "w").write(v)
         self.log = open(os.path.join(self.run, "server.log"), "wb")
         self.p = subprocess.Popen([argv0 or BIN], executable=BIN, cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT,
-                                  env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
-        time.sleep(2.5)
+                                  env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"), **(env or {})))
+        time.sleep(settle)
     def ini(self): return open(os.path.join(self.run, "flippyroot", ".gcremote", "config.ini")).read()
     def text(self): self.log.flush(); return open(os.path.join(self.run, "server.log"), errors="replace").read()
     def stop(self):
@@ -163,6 +163,17 @@ s = Server(ini=older, files={"config.default": older}); ini = s.ini()
 check("an unchanged older default becomes the new default", "cache_roms = off" in ini and "autobackup_saves = on" in ini and ini == open(os.path.join(s.run, "flippyroot", ".gcremote", "config.default")).read(), ini[:200])
 check("said in the log that it was replaced", "was not changed by anyone" in s.text(), s.text()[-300:])
 s.stop()
+
+# no network at the start: it keeps trying every second and then comes up as usual
+s = Server(env={"GCREMOTE_TEST_NET_FAIL": "3"}, settle=1.2)
+check("no network yet: not up, but still running", not port_open(PORT) and s.p.poll() is None)
+time.sleep(4)
+f = ftp(); f.nlst("/")
+check("the network came up after the retries: FTP answers", "flippy" in f.nlst("/"))
+t = s.text()
+check("the log says it waited and then came up", "No network: waiting for a network adapter, try 1" in t and "Network up" in t, t[-400:])
+check("the services started once", t.count("Ready for FTP clients") == 1 and t.count("Services: FTP") == 1, t[-400:])
+f.quit(); s.stop()
 
 print("\nconfig: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)

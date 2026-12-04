@@ -2153,13 +2153,42 @@ static void do_action(int act)
 	exit(0);
 }
 
-static void wait_start_and_exit(void)
+/* keeps the screen up for ms; START leaves to the loader */
+static void wait_or_leave(u32 ms)
 {
-	for (;;) {
+	u32 t0 = now_ms();
+	while (now_ms() - t0 < ms) {
 		VIDEO_WaitVSync();
 		maybe_draw();
 		PAD_ScanPads();
 		if (PAD_ButtonsDown(0) & PAD_BUTTON_START) do_action(ACT_EXIT);
+	}
+}
+
+/* Brings the network up, trying every second until it works; nothing else can run without it. if_config
+ * returns -1 when there is no adapter (nothing was set up: safe to try again) and -2 when the adapter is
+ * there but nobody answered DHCP: then the interface exists and lwIP keeps asking by itself, so only the
+ * address is waited for (calling if_config again would add the interface twice). */
+static void network_up(char *netmask, char *gateway)
+{
+	static char status[96];
+	for (int attempt = 1;; attempt++) {
+		s32 r = if_config(localip, netmask, gateway, cfg.dhcp);
+		if (r >= 0) return;
+		snprintf(status, sizeof(status), "%s, try %d. START leaves", r == -2 ? "No network: waiting for the router to answer (cable?)" : "No network: waiting for a network adapter", attempt);
+		status_text = status;
+		if (attempt == 1 || attempt % 60 == 0) say("Network: %s\n", status);
+		draw_screen();
+#ifndef GCREMOTE_HOST
+		if (r == -2) {
+			struct in_addr a;
+			while (!(a.s_addr = net_gethostip())) wait_or_leave(1000);
+			inet_ntoa_r(a, localip, sizeof(localip));                 /* the gateway is not known this way: DNS needs [network] dns */
+			gateway[0] = 0;
+			return;
+		}
+#endif
+		wait_or_leave(1000);
 	}
 }
 
@@ -2250,11 +2279,7 @@ int main(int argc, char **argv)
 	bba_fast = cfg.fast_driver;
 	if (bba_fast) say("Network: faster adapter driver (fast_driver in config.ini)\n");
 #endif
-	if (if_config(localip, netmask, gateway, cfg.dhcp) < 0) {
-		status_text = "Network setup failed. Is a network adapter connected?";
-		say("Network setup failed\n");
-		wait_start_and_exit();
-	}
+	network_up(netmask, gateway);
 	say("Network up: %s, gateway %s\n", localip, gateway);
 	say("Started from: %s\n", launch_path);
 
