@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """wget and update tests against local HTTP/HTTPS servers. usage: test_web.py <host binary> <parent dir> <a real .dol>"""
 import devnames as D
-import hashlib, http.server, io, json, os, random, shutil, socketserver, ssl, subprocess, sys, tempfile, threading, time, zipfile
+import hashlib, http.server, io, json, os, random, re, shutil, socketserver, ssl, subprocess, sys, tempfile, threading, time, zipfile
 BIN, PARENT, DOL = sys.argv[1:4]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 HTTP, HTTPS, BADTLS = PORT + 40, PORT + 41, PORT + 42
@@ -237,6 +237,29 @@ out = shell("y")
 code = sp.p.wait(15) if sp.p.poll() is None else sp.p.returncode
 check("mode = prompt: y installs and starts the new build", os.path.exists(os.path.join(sp.run, "flippyroot", "apps", "gcremote", "default-next.dol")) and code == 77, (out, code))
 sp.stop()
+
+# while a transfer runs, installing an update is refused like the other exits (review finding 2): the shell command, the answer y at the SSH login; `force` goes ahead
+sb = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_XFER_MS="120000"), ini="[update]\nmode = prompt\n")
+time.sleep(3)
+open(os.path.join(sb.run, "flippyroot", "apps", "gcremote", "default.dol"), "wb").write(dol)
+with open(os.path.join(sb.run, "flippyroot", "big.bin"), "wb") as bf: bf.truncate(96 << 20)
+tf = ftplib.FTP(); tf.connect("127.0.0.1", PORT, timeout=20); tf.login("a", "b"); tf.voidcmd("TYPE I")
+tdata = tf.transfercmd("RETR /" + D.FLIPPY + "/big.bin")                          # the data connection is never read: the transfer stays running
+time.sleep(1.5)
+nxt = os.path.join(sb.run, "flippyroot", "apps", "gcremote", "default-next.dol")
+out = ssh("update install")
+check("update install while a transfer runs is refused", "busy: 1 transfer is running; add force to do it anyway (update install force)" in out and not os.path.exists(nxt) and sb.p.poll() is None, out)
+out = shell("y")
+check("the answer y at the SSH login while a transfer runs is refused, the offer stays", "busy: 1 transfer is running" in out and not os.path.exists(nxt) and sb.p.poll() is None, out)
+out = shell(None)
+check("... and it is asked again at the next login", "Install it now? [y/N]" in out, out)
+out = ssh("update install force")
+code = sb.p.wait(20) if sb.p.poll() is None else sb.p.returncode
+t = open(os.path.join(sb.run, "server.log"), errors="replace").read()
+check("update install force goes ahead and installs", os.path.exists(nxt) and code == 77, (out, code))
+check("... with the warning about the cut transfer", re.search(r"Left gcremote on purpose by a FORCE command from \S+ while 1 transfer was running", t) is not None, t[-400:])
+tdata.close()
+sb.stop()
 
 sa = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=fast, ini="[update]\nmode = auto\n")
 time.sleep(4)

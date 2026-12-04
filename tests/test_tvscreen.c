@@ -907,6 +907,8 @@ int main(int argc, char **argv)
 		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "5-18/18") && any_row_has(o, "SSH key") && any_row_has(o, "Version"), "scrolled to the end: %s", o->row[1]); }
 		st.menu_top = 0; st.menu_msg = "Put address, netmask and gateway in config.ini first"; run_to(f, "menu 2 row message", &st);
 		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 20 && row_has(o, 2, C_WARN) && o->menu_sel0 == 2, "message rows come first and make the page longer: %d, sel0 %d", o->menu_total, o->menu_sel0); }
+		st.menu_msg = TV_NOTICE_BUSY; run_to(f, "menu transfers running notice", &st);
+		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, "Transfers running, try again") && row_has(o, 3, "when they are done") && o->menu_sel0 == 2, "the busy notice fits two rows at 32 columns: %s / %s", o->row[2], o->row[3]); }
 		st.menu_msg = NULL; st.update_ask = 1; st.menu_sel = 0; run_to(f, "menu confirm", &st);
 		CHECK(lay(&st)->menu_sel0 == 0, "no message: the first selectable row is body row 0");
 		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, C_NOTICE "A again to install, B cancels") && visible(o->row[2]) == 31, "confirm row: %d", visible(o->row[2])); }
