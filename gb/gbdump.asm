@@ -2,9 +2,10 @@
 ; The GBA switches to Game Boy Color mode with the slot empty and starts this at $8000.
 ; Work RAM does not work after that switch on the Player, so everything lives in video RAM
 ; (code runs there only while the screen is off) and high RAM (the key loop, while it is on).
-; The keys do not reach the Game Boy in this mode either, so there are no commands: once a cartridge
-; is in, it shows the save RAM and then the whole ROM block by block, over and over, until it is
-; taken out. The GameCube collects blocks until it has all of them (protocol in gbdump.txt).
+; Once a cartridge is in, it shows the save RAM and then the whole ROM block by block, over and over,
+; until it is taken out. The GameCube collects blocks until it has all of them (protocol in gbdump.txt).
+; The keys do reach the Game Boy: between two pictures it looks for KEYS_WRITE, and then takes a block
+; of save RAM through the keys (version 5; see write_mode).
 
 DEF rP1   EQU $FF00
 DEF rLCDC EQU $FF40
@@ -31,6 +32,11 @@ DEF v_ok    EQU $9D0A           ; cartridge seen in a row
 DEF v_pass  EQU $9D0B
 DEF v_n     EQU $9D0C           ; 2, blocks in this part
 DEF v_crc   EQU $9D0E           ; 4, CRC-32 of the block shown
+DEF v_wblk  EQU $9D12           ; save block of the last write
+DEF v_to    EQU $9D13           ; 2, time-out counter while a write is received
+DEF v_nb    EQU $9D15           ; high nibble of a byte on its way
+DEF v_wlen  EQU $9D16           ; bytes of the write / 16
+DEF KEYS_WRITE EQU $5A          ; keys held (buttons << 4 | directions) that ask for a write: key register $A5
 DEF CRC_T   EQU $9300           ; CRC-32 table, 4 pages: bits 0-7, 8-15, 16-23, 24-31 of each entry
 DEF h_c2    EQU $FFE8           ; CRC bytes 2 and 3 while one is worked out
 DEF h_c3    EQU $FFE9
@@ -292,6 +298,13 @@ part:
     call show
     ld b, BLOCK_STEPS
     call hshow
+    call read_keys              ; does the GameCube ask for a write?
+    cp KEYS_WRITE
+    jr nz, .go
+    call read_keys
+    cp KEYS_WRITE
+    jp z, write_mode
+.go
     ld hl, v_seq
     inc [hl]
     jr nz, .inc
@@ -530,7 +543,7 @@ fill_info:
     ld hl, INFO
     ld a, 'G'
     ld [hl+], a
-    ld a, 4                     ; version
+    ld a, 5                     ; version
     ld [hl+], a
     ld a, [v_state]
     ld [hl+], a
@@ -559,6 +572,8 @@ fill_info:
     push hl
     call cart_check
     pop hl
+    ld [hl+], a
+    ld a, [v_wblk]
     ld [hl+], a
     ld hl, INFO + 16            ; cartridge header $0100-$014F
     ld de, $0100
@@ -687,6 +702,91 @@ cart_check:
     xor a
     ret
 
+; The keys as the Game Boy sees them, 1 = held: a = buttons << 4 | directions (directions read first).
+read_keys:
+    ld a, $20
+    ldh [rP1], a
+    ldh a, [rP1]
+    ldh a, [rP1]
+    and $0F
+    ld d, a
+    ld a, $10
+    ldh [rP1], a
+    ldh a, [rP1]
+    ldh a, [rP1]
+    and $0F
+    swap a
+    or d
+    cpl
+    ld d, a
+    ld a, $30
+    ldh [rP1], a
+    ld a, d
+    ret
+
+; Waits for the clock (Right) to change: a = the 4 data bits (the buttons). Carry set when nothing
+; changed for about 2 s. e = the clock as last seen.
+nib:
+    xor a
+    ld [v_to], a
+    ld [v_to+1], a
+.poll
+    call read_keys
+    ld d, a
+    and 1
+    cp e
+    jr nz, .got
+    ld a, [v_to]
+    inc a
+    ld [v_to], a
+    jr nz, .poll
+    ld a, [v_to+1]
+    inc a
+    ld [v_to+1], a
+    jr nz, .poll
+    scf
+    ret
+.got
+    ld e, a
+    ld a, d
+    swap a
+    and $0F
+    or a
+    ret
+
+; a = the next byte, as two nibbles (high first); carry set on a time-out.
+get_byte:
+    call nib
+    ret c
+    swap a
+    ld [v_nb], a
+    call nib
+    ret c
+    ld d, a
+    ld a, [v_nb]
+    or d
+    ret
+
+; a = the number of 2 KB blocks in the cartridge's save RAM
+ram_total:
+    ld a, [v_type]
+    cp 5
+    jr z, .one
+    cp 6
+    jr z, .one
+    ld hl, ram_blocks
+    ld a, [v_ramc]
+    add l
+    ld l, a
+    ld a, h
+    adc 0
+    ld h, a
+    ld a, [hl]
+    ret
+.one
+    ld a, 1
+    ret
+
 zero:                           ; bc bytes at hl
     xor a
     ld [hl+], a
@@ -743,3 +843,127 @@ hwait_end:
 ENDL
     ASSERT hwait_end <= $FFE8, "picture loop must end below the CRC bytes"
     ASSERT hram_src + hwait_end - hwait <= $800, "everything must fit in the 2 KB the launcher copies"
+
+; The write routine lives in the unused first 256 bytes of the 2 KB (the GBA copies all of it to $8000;
+; $0100-$014F is only the cartridge header the emulator test needs).
+SECTION "wmode", ROM0[$8]
+LOAD "wmode_code", VRAM[$8008]
+; One block of the save RAM from the GameCube, 4 bits per step on the buttons, the clock on Right (it
+; changes with every step). After the "ready" picture (state 7):
+;   $F $F ...  $5 $A $3 $C  (sync)  block, ~block, n, ~n (bytes: n * 16 bytes follow)  the bytes
+; Every byte goes into the cartridge at once. Then state 8 (written, v_wblk = the block) or 9 (it did
+; not work), and the pictures start again with the save. Nothing here is trusted: the GameCube reads
+; the whole save back and compares.
+write_mode:
+    ld a, 7
+    ld [v_state], a
+    ld a, 2
+    ld [v_kind], a
+    ld a, $FF
+    ld [v_seq], a
+    ld [v_seq+1], a
+    call show
+    ld b, 20                    ; ~330 ms: long enough for the GameCube to catch it
+    call hshow
+wsync:
+    call read_keys              ; the clock as it is now
+    and 1
+    ld e, a
+    ld b, 3                     ; three time-outs of waiting for the sync word
+.sync
+    call nib
+    jr nc, .s1
+    dec b
+    jr nz, .sync
+    jp wfail
+.s1
+    cp $5
+    jr nz, .sync
+    call nib
+    jp c, wfail
+    cp $A
+    jr nz, .sync
+    call nib
+    jp c, wfail
+    cp $3
+    jr nz, .sync
+    call nib
+    jp c, wfail
+    cp $C
+    jr nz, .sync
+    call get_byte               ; block, then its complement
+    jp c, wfail
+    ld [v_wblk], a
+    call get_byte
+    jp c, wfail
+    cpl
+    ld c, a
+    ld a, [v_wblk]
+    cp c
+    jp nz, wsync
+    call get_byte               ; n, then its complement
+    jp c, wfail
+    ld [v_wlen], a
+    call get_byte
+    jp c, wfail
+    cpl
+    ld c, a
+    ld a, [v_wlen]
+    cp c
+    jp nz, wsync
+    or a
+    jp z, wsync
+    cp 129                      ; at most 2 KB
+    jp nc, wsync
+    call ram_total
+    ld c, a
+    ld a, [v_wblk]
+    cp c
+    jp nc, wsync                ; not a block of this cartridge
+    ld a, 1
+    ld [v_kind], a
+    ld a, [v_wblk]
+    ld [v_seq], a
+    ld a, $80
+    ld [v_seq+1], a
+    push de                     ; e is the clock; src_begin uses de
+    call src_begin              ; hl = the block in the cartridge, RAM on
+    pop de
+    ld a, [v_wlen]
+    swap a
+    ld c, a
+    and $0F
+    ld b, a
+    ld a, c
+    and $F0
+    ld c, a                     ; bc = n * 16
+.byte
+    call get_byte
+    jr c, .cut
+    ld [hl+], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, .byte
+    call src_end
+    ld a, 8
+    jr wdone
+.cut
+    call src_end
+wfail:
+    ld a, 9
+wdone:
+    ld [v_state], a
+    ld a, 2
+    ld [v_kind], a
+    ld a, $FF
+    ld [v_seq], a
+    ld [v_seq+1], a
+    call show
+    ld b, 20                    ; ~330 ms: long enough for the GameCube to catch it
+    call hshow
+    ld sp, $FFFE
+    jp pass
+wmode_end:
+ENDL
+    ASSERT wmode_end <= $8100, "write mode must end before the cartridge header area"
