@@ -495,7 +495,7 @@ static const char *update_install(const release_info *ri, flippyfileinfo *fi, te
 	if (!err && conf_write("update-tried", (const u8 *)ri->tag, (int)strlen(ri->tag)) && auto_mode) err = "could not write update-tried, so it is not installed by itself";
 	if (!err && conf_write("update", (const u8 *)marker, n)) {
 		err = "could not save the update note";
-		if (auto_mode) conf_remove("update-tried");
+		conf_remove("update-tried");                         /* nothing was started: the tag must not stay marked as tried (automatic mode would skip it for good) */
 	}
 #ifdef GCREMOTE_HOST
 	if (auto_mode && !err && getenv("GCREMOTE_TEST_UPDATE_PRESTART_MS")) { usleep(atoi(getenv("GCREMOTE_TEST_UPDATE_PRESTART_MS")) * 1000); unsetenv("GCREMOTE_TEST_UPDATE_PRESTART_MS"); }
