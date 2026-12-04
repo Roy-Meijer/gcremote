@@ -145,7 +145,7 @@ check("autobackup_saves = off: written, no backup", sav(run) == new and not back
 stop(p, f, run)
 
 # ---- an MBC3 cartridge (with a clock): an emulator's save with the clock trailer is taken without it ----
-run, p, f = start(0x13, save, title=b"TESTMBC3")
+run, p, f = start(0x10, save, title=b"TESTMBC3")
 f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(48)))
 check("MBC3: a save with an RTC trailer is taken without it", sav(run) == new)
 stop(p, f, run)
@@ -235,6 +235,59 @@ for act, code in (("EXIT", 0), ("REBOOT", 55)):
     check("SITE %s: the log says it waited" % act, "Waiting for a save write" in open(os.path.join(run, "server.log"), errors="replace").read())
     try: g.close(); f.close()
     except Exception: pass
+
+# ---- the clock trailer: only the MBC3 types that have a clock (0F, 10) take it; 11-13 have none ----
+for ct in (0x11, 0x12, 0x13):
+    run, p, f = start(ct, save, title=b"TESTMBC3")
+    try:
+        f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(48))); check("type %02x has no clock: a save with a trailer is refused" % ct, False)
+    except ftplib.error_perm as e:
+        check("type %02x has no clock: a save with a trailer is refused" % ct, "size" in str(e), str(e))
+    check("type %02x: nothing was written" % ct, sav(run) == save)
+    stop(p, f, run)
+run, p, f = start(0x0F, save, title=b"TESTMBC3")
+f.storbinary("STOR /gb-player/emu.sav", io.BytesIO(new + bytes(44)))
+check("type 0F (MBC3+TIMER): a 44 byte clock trailer is taken", sav(run) == new)
+stop(p, f, run)
+
+# ---- backups from before the fingerprint ("<title>.sav") count for the "unchanged" check and for retention ----
+run, p, f = start(0x03, save, extra_ini="[backup]\nsave_backups_kept = 2\n")
+bkd = os.path.join(run, "flippyroot", ".gcremote", "backups", "gb")
+os.makedirs(bkd)
+other = bytes((i * 7 + 3) & 0xFF for i in range(0x8000))
+open(os.path.join(bkd, "20261201-100000-TESTGB.sav"), "wb").write(other)
+open(os.path.join(bkd, "20261201-110000-TESTGB.sav"), "wb").write(save)          # the newest backup holds what the cartridge holds now
+f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
+check("an old-style backup equal to the cartridge's save: no new copy", backups(run) == ["20261201-100000-TESTGB.sav", "20261201-110000-TESTGB.sav"], backups(run))
+f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save))
+b = backups(run)
+check("the next write backs up the new content and retention counts the old-style ones", len(b) == 2 and "20261201-100000-TESTGB.sav" not in b and any(re.search(r"TESTGB \[[0-9a-f]{8}\]\.sav$", x) for x in b), b)
+stop(p, f, run)
+
+# ---- two clients writing the same .sav at once: the second is told it is busy ----
+import threading
+class Slow(io.BytesIO):
+    def read(self, n=-1):
+        if self.tell() == 0: time.sleep(3)
+        return super().read(n)
+run, p, f = start(0x03, save)
+g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
+res = {}
+def first():
+    try: f.storbinary("STOR /gb-player/TESTGB.sav", Slow(new)); res["a"] = True
+    except Exception as e: res["a"] = str(e)
+th = threading.Thread(target=first); th.start()
+time.sleep(1)
+try:
+    g.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save)); check("a second writer of the same save is refused", False)
+except ftplib.error_perm as e:
+    check("a second writer of the same save is refused, with a reason", "Another transfer" in str(e), str(e))
+th.join(30)
+check("the first writer is not disturbed", res.get("a") is True and sav(run) == new, (res, ))
+g.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save))
+check("afterwards a new write is accepted again", sav(run) == save)
+g.quit()
+stop(p, f, run)
 
 print("\ngb: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)

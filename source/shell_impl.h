@@ -178,7 +178,7 @@ static const char *errtext(int r)
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
 	case FLIPPY_RESULT_LOCKED: return "busy: the FlippyDrive and the disc share one bus, each is free again 20 s after the other was last used";
 	case MC_RESULT_NO_BACKUP: return "could not make a backup of the save, so nothing was changed";
-	case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: case GBA_RESULT_TYPE: case GBA_RESULT_VERIFY: case GBA_RESULT_WRITE: case GBA_RESULT_HALF: case GBA_RESULT_HALF_LOST: case SAVE_RESULT_STOPPING: return refusal_text(r);
+	case GBA_RESULT_INUSE: case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: case GBA_RESULT_TYPE: case GBA_RESULT_VERIFY: case GBA_RESULT_WRITE: case GBA_RESULT_HALF: case GBA_RESULT_HALF_LOST: case SAVE_RESULT_STOPPING: return refusal_text(r);
 	}
 	if (r >= 100) return strerror(r - 100);
 	snprintf(buf, sizeof(buf), "error %d", r);

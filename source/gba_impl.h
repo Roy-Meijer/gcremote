@@ -21,6 +21,7 @@ static int link_save_read(int c, const u8 *h, u8 *b, u32 n) { return gba_gbp ? g
 static int link_save_write(int c, const u8 *h, const u8 *b, u32 n) { return gba_gbp ? gbpl_save_write(h, b, n) : gbal_save_write(c, h, b, n); }
 static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c, b); }
 
+#define GBA_RESULT_INUSE 89      /* refused: another transfer is writing this save right now */
 #define GBA_RESULT_BUSY 91       /* refused: the ROM is being dumped */
 #define GBA_RESULT_SIZE 92       /* refused: not the size of this cartridge's save */
 #define GBA_RESULT_LINK 93       /* the GBA did not answer */
@@ -52,6 +53,7 @@ static atomic_int gba_dump_failed;
 enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS, GREQ_SAVE_VERIFY };   /* verify: the save as the cartridge holds it now */
 static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_req;   /* state: 0 free, 1 asked, 2 done, 3 running (the worker uses buf: nobody may free it) */
 static mutex_t gba_req_lock;
+static atomic_int gba_sav_writer;          /* a client has the .sav open for writing: a second one is refused until the first is done */
 
 /* the cartridge's save, read when it went in (Game Boy and GBA alike); under gba_state */
 #define SAVE_MAX 0x20000
@@ -709,11 +711,13 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	}
 	if (kind == GBA_SAV && write) {                             /* collected here, written on close */
 		if (offset) return FLIPPY_RESULT_DENIED;
+		if (atomic_exchange(&gba_sav_writer, 1)) return GBA_RESULT_INUSE;   /* released in gba_close */
 		vf->mem = NULL;
 		vf->mlen = 0;
 		vf->mcap = SAVE_MAX;
 		vf->size = 0;
-		return mem_grow(vf, SAVE_MAX) ? FLIPPY_RESULT_NOT_ENOUGH_CORE : 0;
+		if (mem_grow(vf, SAVE_MAX)) { atomic_store(&gba_sav_writer, 0); return FLIPPY_RESULT_NOT_ENOUGH_CORE; }
+		return 0;
 	}
 	if (write) return FLIPPY_RESULT_DENIED;                    /* the ROM and BIOS are read only */
 	if (kind == GBA_ROM && g.gb && !cfg.rom_cache) { gb_rom_opens++; vf->size = g.romsize; vf->mcap = GB_LIVE; return 0; }
@@ -937,15 +941,18 @@ static int gba_close(vfile *vf)
 		}
 		return 0;
 	}
-	if (vf->fd == GBA_SAV && vf->mwrite && vf->mem) {
-		gba_info_t g;
-		gba_snapshot(&g);
-		if (!g.cart || !g.savesize) r = FLIPPY_RESULT_NO_FILE;
-		else if (g.gb && g.hdr[0x47] >= 0x0F && g.hdr[0x47] <= 0x13 && vf->size > g.savesize && (vf->size - g.savesize == 44 || vf->size - g.savesize == 48)) {
-			vf->size = g.savesize;                                  /* an emulator's save with the clock of an MBC3 behind it */
-			r = gba_change_save(&g, vf->mem);
-		} else if (vf->size != g.savesize) r = GBA_RESULT_SIZE;
-		else r = gba_change_save(&g, vf->mem);
+	if (vf->fd == GBA_SAV && vf->mwrite) {
+		if (vf->mem) {
+			gba_info_t g;
+			gba_snapshot(&g);
+			if (!g.cart || !g.savesize) r = FLIPPY_RESULT_NO_FILE;
+			else if (g.gb && (g.hdr[0x47] == 0x0F || g.hdr[0x47] == 0x10) && vf->size > g.savesize && (vf->size - g.savesize == 44 || vf->size - g.savesize == 48)) {
+				vf->size = g.savesize;                              /* an emulator's save with the clock behind it: only MBC3+TIMER cartridges (0F, 10) have a clock */
+				r = gba_change_save(&g, vf->mem);
+			} else if (vf->size != g.savesize) r = GBA_RESULT_SIZE;
+			else r = gba_change_save(&g, vf->mem);
+		}
+		atomic_store(&gba_sav_writer, 0);
 	}
 	free(vf->mem);
 	vf->mem = NULL;

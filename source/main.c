@@ -1261,6 +1261,7 @@ static const char *refusal_text(int r)
 	switch (r) {
 	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card and replacing is off (config.ini): delete it first";
 	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
+	case GBA_RESULT_INUSE: return "Another transfer is writing this save right now, try again when it is done";
 	case GBA_RESULT_BUSY: return "The GBA is busy dumping the game, try again when that is done";
 	case GBA_RESULT_SIZE: return "Wrong size: a save must be exactly as big as the cartridge's save";
 	case GBA_RESULT_LINK: return "The GBA did not answer";
@@ -1346,7 +1347,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 		off = size > 0 ? (u32)size : 0;
 	}
 	if (!r) r = v_open(path, &vf, s->fi, 1, off);
-	if (r) { reply(s, "550 Cannot create file (%d)", r); close_pasv(s); return; }
+	if (r) { if (r == GBA_RESULT_INUSE) reply(s, "550 %s", refusal_text(r)); else reply(s, "550 Cannot create file (%d)", r); close_pasv(s); return; }
 
 	reply(s, "150 Ready to receive %s", path);
 	s32 d = accept_data(s);

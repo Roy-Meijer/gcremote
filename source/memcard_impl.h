@@ -148,16 +148,34 @@ static int bk_mkdir(const char *path)
  * the card with the right size. Caller holds st_lock. */
 /* a backup's name is "YYYYMMDD-HHMMSS-<name>", or "YYYYMMDD-HHMMSS-<k>-<name>" for the k-th in one second.
  * Returns k (1 for the plain form), or 0 when e is not a backup of the save called name. */
+static int bk_number_of(const char *rest, const char *name)
+{
+	if (!strcmp(rest, name)) return 1;
+	int k = 0, n = 0;
+	while (isdigit((u8)rest[n])) k = k * 10 + rest[n++] - '0';
+	return n && k > 1 && rest[n] == '-' && !strcmp(rest + n + 1, name) ? k : 0;
+}
+
+/* Backups of a cartridge save are named "<title> [<fingerprint>].sav"; before the fingerprint they were "<title>.sav":
+ * those older ones belong to the same save (retention and the "unchanged" check count them). */
 static int bk_number(const char *e, const char *name)
 {
 	for (int i = 0; i < 15; i++)
 		if (i == 8 ? e[i] != '-' : !isdigit((u8)e[i])) return 0;
 	if (e[15] != '-') return 0;
 	const char *rest = e + 16;
-	if (!strcmp(rest, name)) return 1;
-	int k = 0, n = 0;
-	while (isdigit((u8)rest[n])) k = k * 10 + rest[n++] - '0';
-	return n && k > 1 && rest[n] == '-' && !strcmp(rest + n + 1, name) ? k : 0;
+	int k = bk_number_of(rest, name);
+	size_t nl = strlen(name);
+	if (!k && nl > 15 && !strcmp(name + nl - 4, ".sav") && name[nl - 15] == ' ' && name[nl - 14] == '[' && name[nl - 5] == ']') {
+		int hex = 1;
+		for (int i = nl - 13; i < (int)nl - 5; i++) if (!isxdigit((u8)name[i])) hex = 0;
+		if (hex) {
+			char old[PATH_MAX_LEN];
+			snprintf(old, sizeof(old), "%.*s.sav", (int)nl - 15, name);
+			k = bk_number_of(rest, old);
+		}
+	}
+	return k;
 }
 
 /* < 0 when a is older than b */

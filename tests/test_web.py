@@ -272,7 +272,22 @@ check("by hand without a checksum: a warning, then it installs", "no sha256 chec
 sa.stop()
 digest["omit"] = False
 
-# a prompt-mode offer of a busy console waits: a save write blocks the A press and the answer (tested with the Game Boy fake in test_gb.py)
+# an open connection holds the automatic update back; it comes when the connection is gone
+import ftplib as _ft
+sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="5000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500"), ini="[update]\nmode = auto\n")
+hold = _ft.FTP()
+for _ in range(50):
+    try: hold.connect("127.0.0.1", PORT, timeout=20); break
+    except OSError: time.sleep(0.2)
+hold.login("a", "b")                                     # open before the first look at GitHub (5 s after the start)
+time.sleep(4)
+t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
+check("mode = auto with an FTP connection open: nothing is installed, the log says why", sa.p.poll() is None and "nobody is connected" in t and not os.path.exists(os.path.join(sa.run, "flippyroot", "apps", "gcremote", "default-next.dol")), t[-300:])
+hold.quit()
+code = sa.p.wait(15) if sa.p.poll() is None else sa.p.returncode
+check("... and when the connection is gone the update is installed", code == 77, code)
+sa.stop()
+
 
 so = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
 time.sleep(4)

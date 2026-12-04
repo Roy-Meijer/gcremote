@@ -296,7 +296,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		if (!h->fi) return send_status(c, id, FX_FAILURE, "out of memory");
 		int truncate = write && ((pflags & FXF_TRUNC) || !exists);
 		int res = v_open(path, &h->vf, h->fi, write, truncate ? 0 : 1);   /* offset 0 = start empty */
-		if (res) { free(h->fi); h->fi = NULL; return send_status(c, id, fx_code(res), "cannot open"); }
+		if (res) { free(h->fi); h->fi = NULL; return send_status(c, id, res == GBA_RESULT_INUSE ? FX_FAILURE : fx_code(res), res == GBA_RESULT_INUSE ? refusal_text(res) : "cannot open"); }
 		h->used = 1;
 		h->write = write;
 		snprintf(h->path, sizeof(h->path), "%s", path);
@@ -318,6 +318,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		u32 len = r_u32(r);
 		if (!h || h->isdir || r->bad) return send_status(c, id, FX_FAILURE, "bad handle");
 		if (off >= h->vf.size) return send_status(c, id, FX_EOF, "");
+		if (off > 0xFFFFFFFFULL) return send_status(c, id, FX_FAILURE, "file too big: gcremote reads the first 4 GB only");
 		if (len > SFTP_READ_MAX) len = SFTP_READ_MAX;
 		if (off + len > h->vf.size) len = (u32)(h->vf.size - off);
 		o_begin(c, SSH_FXP_DATA, id);
@@ -334,6 +335,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		u32 len;
 		const u8 *data = r_bytes(r, &len);
 		if (!h || h->isdir || !h->write || r->bad) return send_status(c, id, FX_FAILURE, "bad handle");
+		if (off + len > 0xFFFFFFFFULL) return send_status(c, id, FX_FAILURE, "file too big: gcremote writes up to 4 GB");
 		if (len && v_write(&h->vf, data, len, (u32)off)) return send_status(c, id, FX_FAILURE, "write error on card");
 		if (off + len > h->vf.size) h->vf.size = off + len;
 		return send_status(c, id, FX_OK, "");
