@@ -1,0 +1,28 @@
+# tiny0 5x27
+{T} gcr|
+{W} Unf|
+{W} Upd|
+{W} SSH|
+{L} Con|
+{L} Fol|
+{L}    |
+{L} Cli|
+{D} Act|
+{D} FTP|
+{D} SMB|
+{D} She|
+{D} FTP|
+{D} SMB|
+{D} She|
+{D} FTP|
+{D} SMB|
+{D} She|
+{D} FTP|
+{D} SMB|
+{D} She|
+{D} FTP|
+{D} SMB|
+{D} She|
+{D} FTP|
+{D} SMB|
+# rows=26 log_rows=17 back=0

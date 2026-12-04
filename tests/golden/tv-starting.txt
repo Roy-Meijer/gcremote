@@ -1,0 +1,8 @@
+# starting 72x27
+{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{L} Network   {W}Looking for SD cards|
+{L} Folders   {D}none|
+{D} Activity -------------------------------------------------------------|
+{D} gcremote 0.9.0 (build 2026-12-04a)|
+{D} Looking for cards|
+# rows=6 log_rows=22 back=0

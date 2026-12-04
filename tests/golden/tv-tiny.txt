@@ -1,0 +1,13 @@
+# tiny 72x12
+{T} gcremote 0.9.0                 Y: settings  START: back to the loader |
+{W} Unfinished save write: a.sav on gb-player, see the log|
+{W} Update v0.9.1 is ready: A installs it, B hides it|
+{W} SSH could not start (see the log)|
+{L} Connect   {V}\\gamecube\gc   {V}192.168.1.23{D} (DHCP)|
+{L} Folders   {G}flippy  {G}sd-slot-a  {W}sd-slot-b (busy)  {G}sd2sp2  {G}memcard-a|
+{L}           {G}memcard-b  {G}gcloader  {G}gb-player  {G}disc|
+{L} Clients   {D}none|
+{D} Activity -------------------------------------------------------------|
+{D} FTP: line 199 opqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh|
+{D} SMB: line 200 opqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh|
+# rows=11 log_rows=2 back=0
