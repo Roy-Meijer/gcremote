@@ -108,6 +108,17 @@ int tv_client_decode(int byte, int *proto, int *num);                /* 1 when i
 int tv_page_key(int page, int key);                                  /* the new page for TV_KEY_X / TV_KEY_B */
 void tv_title_row(char *out, size_t n, const tv_state *st, int w);
 
+/* the blinking box (5.8): one phase per half second, and a redraw exactly when the phase changes (or something is dirty), so the box blinks at 1 Hz and not at the 500 ms timer's
+ * own, slightly longer period. `last_phase` starts at -1. */
+int tv_blink_phase(unsigned now_ms);
+int tv_redraw_due(int dirty, unsigned now_ms, int *last_phase);
+
+/* what the screen shows: the settings page covers everything, the Leave overlay is a full page below 64 columns by 24 rows and a box over the page above, else the page.
+ * tv_status_visible: the status page is really on the screen (the unseen errors and warnings count as seen only then). */
+enum { TV_SCR_PAGE, TV_SCR_MENU, TV_SCR_LEAVE_PAGE };
+int tv_screen_kind(int menu_open, int leave_open, int cols, int rows);
+int tv_status_visible(int page, int menu_open, int leave_open, int cols, int rows);
+
 /* who owns the buttons of one frame (5.9, 7.2): the Leave overlay owns every button, also the one that closes it; else the settings page, also the press that opens it (Y)
  * and the one that closes it; else the pages. Decided from the state at the START of the frame, so the press that closes an overlay or page never also does its normal job. */
 enum { TV_OWN_PAGE, TV_OWN_MENU, TV_OWN_LEAVE };
