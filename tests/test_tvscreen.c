@@ -324,6 +324,55 @@ static void test_pure(void)
 		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1100, 0, 0) == TV_LK_NONE && c.open, "nothing running any more, no A: stays open");
 		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 1200, 0, 0) == TV_LK_EXIT && !c.open, "... and START leaves");
 	}
+	/* the log ring (finding 9): the same writer as say_level of main.c (two prefix bytes, a newline always at the end), a ring that wraps, and the copy that starts at the first whole entry */
+	{
+		enum { RING = 600 };
+		static char ring[RING], copy[RING + 1];
+		unsigned pos = 0, fill = 0;
+		for (int e = 0; e < 90; e++) {
+			char text[400];
+			int n;
+			if (e % 7 == 3) { memset(text, 'x', 330); n = 330; }                           /* a line over 319 characters: truncated, the newline stays */
+			else n = snprintf(text, sizeof(text), "FTP: STOR /sda:/file%d.bin\n", e);
+			text[n] = 0;
+			if (n >= 320) { n = 319; text[318] = '\n'; }                                    /* what say_level does */
+			else if (text[n - 1] != '\n') text[n++] = '\n';
+			ring[pos] = (char)(e % 5 == 0 ? WARN : INFO); pos = (pos + 1) % RING;
+			ring[pos] = (char)tv_client_byte(TV_PROTO_FTP, 1 + e % 3); pos = (pos + 1) % RING;
+			for (int i = 0; i < n; i++) { ring[pos] = text[i]; pos = (pos + 1) % RING; }
+			fill = fill + (unsigned)n + 2 > RING ? RING : fill + (unsigned)n + 2;
+			unsigned start = (pos + RING - fill) % RING;
+			for (unsigned i = 0; i < fill; i++) copy[i] = ring[(start + i) % RING];
+			copy[fill] = 0;
+			unsigned skip = tv_log_start(copy, fill);
+			int ok = skip <= fill;
+			if (skip < fill) {
+				ok = ok && (copy[skip] >= 1 && copy[skip] <= 3) && (unsigned char)copy[skip + 1] >= 0x10 && copy[fill - 1] == '\n';
+			}
+			if (fill < RING) ok = ok && skip == 0;                                           /* nothing lost yet: nothing is skipped */
+			CHECK(ok, "log ring entry %d: skip %u of %u", e, skip, fill);
+			if (!ok) break;
+			if (skip < fill) {                                                               /* the log page of what is left shows no '?' and no broken first entry */
+				tv_state ls = base(64, 32); ls.page = TV_PAGE_LOG;
+				static char shown[RING + 1];
+				memcpy(shown, copy + skip, fill - skip + 1);
+				ls.log = shown;
+				const tv_screen *o = lay(&ls);
+				int bad = 0;
+				for (int r = 0; r < o->n; r++) if (strchr(o->row[r], '?')) bad = 1;
+				CHECK(!bad, "log page after entry %d has a '?' row", e);
+				if (bad) break;
+			}
+		}
+		CHECK(1, "ring");
+		/* hand made cuts */
+		char c1[] = { INFO, NOC, 'h', 'i', '\n' }, c2[] = { NOC, 'h', 'i', '\n', WARN, NOC, 'o', 'k', '\n' }, c3[] = { 'i', '\n', ERR, FTPC(1), 'a', '\n' }, c4[] = { 'a', 'b', 'c' }, c5[] = { '\n', INFO, NOC, 'x', '\n' };
+		CHECK(tv_log_start(c1, sizeof(c1)) == 0, "whole entry");
+		CHECK(tv_log_start(c2, sizeof(c2)) == 4 && c2[4] == WARN, "cut after the level byte");
+		CHECK(tv_log_start(c3, sizeof(c3)) == 2 && c3[2] == ERR, "cut in the text");
+		CHECK(tv_log_start(c4, sizeof(c4)) == 3 && tv_log_start(c4, 0) == 0, "no newline at all: nothing whole");
+		CHECK(tv_log_start(c5, sizeof(c5)) == 1 && c5[1] == INFO, "cut at the newline");
+	}
 	/* the blink: a redraw exactly when the phase changes (review finding 7), at 60 Hz */
 	{
 		int phase = -1, redraws = 0, bad = 0;

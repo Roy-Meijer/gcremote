@@ -160,5 +160,8 @@ typedef struct { int back; unsigned seen, last_key, next_rep; int prev_up, prev_
 int tv_scroll_keys(tv_scroll *sc, const tv_input *in, unsigned now_ms, int page);   /* 1 when back changed */
 void tv_scroll_follow(tv_scroll *sc, unsigned total_lines, unsigned now_ms);
 unsigned tv_count_lines(const char *text);
+/* The ring copy of the log may start in the middle of an entry once the ring has wrapped: the offset of the first whole entry (an entry is a level byte 1..3, a client byte, the
+ * text and its newline; control characters never occur in the text), len when there is none. */
+unsigned tv_log_start(const char *log, unsigned len);
 
 #endif
