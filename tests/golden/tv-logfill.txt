@@ -1,0 +1,31 @@
+# fewer than rows 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {D}none|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+ {D}>{V} first entry|
+ {D}>{V} second entry|
+# rows=11 log_rows=7 back=0 status=0/0 menu=0/0
+# after a new entry 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {D}none|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+ {D}>{V} entry 10 with some words to|
+   {V}wrap around the row once or|
+   {V}twice|
+ {O}>{W} entry 11 with some words to{D}|
+  {W} wrap around the row once or{D}|
+  {W} twice{D}|
+ {D}>{V} newest entry|
+# rows=16 log_rows=7 back=0 status=0/0 menu=0/0

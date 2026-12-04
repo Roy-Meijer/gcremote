@@ -1,0 +1,153 @@
+# none 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {D}none|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
+# one 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}flippy|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
+# five at 32 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a|
+        {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=10 log_rows=6 back=0 status=0/0 menu=0/0
+# five at 64 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                                                        |
+# rows=9 log_rows=23 back=0 status=0/0 menu=0/0
+# six at 32 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}gcloader {G}mmce-a {G}mmce-b|
+        {G}mmce-sp2 {G}disc {G}gba-link-4|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=10 log_rows=6 back=0 status=0/0 menu=0/0
+# six at 64 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}gcloader {G}mmce-a {G}mmce-b {G}mmce-sp2 {G}disc {G}gba-link-4|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                                                        |
+# rows=9 log_rows=23 back=0 status=0/0 menu=0/0
+# fake8 at 32 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{N}Update v0.2 available           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}fake-dev-0 {G}fake-dev-0|
+        {G}fake-dev-0 {D}+5 more|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=11 log_rows=5 back=0 status=0/0 menu=0/0
+# fake8 at 64 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                  |
+{N}Update v0.2 available                                           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}fake-dev-0 {G}fake-dev-0 {G}fake-dev-0 {G}fake-dev-0 {G}fake-dev-0|
+        {G}fake-dev-0 {G}fake-dev-0 {G}fake-dev-0|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                                                        |
+# rows=11 log_rows=21 back=0 status=0/0 menu=0/0
+# fake9 at 32 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{N}Update v0.2 available           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}devnames-0 {G}devnames-0|
+        {G}devnames-0 {D}+6 more|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=11 log_rows=5 back=0 status=0/0 menu=0/0
+# exact 24 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}aaaaaaaaaa {G}bbbbbbbbbb {G}cc|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
+# one too long 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}aaaaaaaaaa {G}bbbbbbbbbb|
+        {G}ccc|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=10 log_rows=6 back=0 status=0/0 menu=0/0
+# busy 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {O}flippy* {G}memcard-a|
+        {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=10 log_rows=6 back=0 status=0/0 menu=0/0
+# fake8 shrunk by D1 32x12
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{N}Update v0.2 available           |
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}fake-dev-0 {G}fake-dev-0|
+        {G}fake-dev-0 {D}+5 more|
+{K}Activity                        |
+# rows=9 log_rows=3 back=0 status=0/0 menu=0/0

@@ -1,15 +1,17 @@
-# idle 72x27
-{T} gcremote 0.1                   Y: settings  START: back to the loader |
-{L} Connect   {V}\\gamecube\gamecube   {V}192.168.1.23{D} (DHCP)|
-{L} Folders   {G}flippy  {G}memcard-a  {G}sdcard-b  {G}gbplayer|
-{L} Clients   {D}none|
-{D} Activity -------------------------------------------------------------|
-{D} gcremote 0.1 (build 2026-12-04a)|
-{D} Cards checked|
-{D} Network up: 192.168.1.23, gateway 192.168.1.1|
-{D} Started from: flippy:/Apps/gcremote.dol|
-{D} SSH ready|
-{D} Services: FTP on, SSH on, SMB on|
-{D} Name: gamecube (Windows: \\gamecube)|
-{D} Game Boy Player: waiting for a Game Boy cartridge|
-# rows=13 log_rows=21 back=0
+# idle 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Y:settings X:status START:exit  |
+{N}Update v0.2 available           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a|
+        {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}1/2{S} SSH{D} {Q:s}1/4{G} SMB{D} {Q:f}2/3{L} FTP|
+{K}Activity                        |
+ {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
+ {D}>{V} memcard-a: card remounted|
+ {O}>{W} SSH: password rejected{D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+# rows=15 log_rows=5 back=0 status=0/0 menu=0/0

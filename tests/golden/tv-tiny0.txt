@@ -1,28 +1,18 @@
-# tiny0 5x27
-{T} gcr|
-{W} Unf|
-{W} Upd|
-{W} SSH|
-{L} Con|
-{L} Fol|
-{L}    |
-{L} Cli|
-{D} Act|
-{D} FTP|
-{D} SMB|
-{D} She|
-{D} FTP|
-{D} SMB|
-{D} She|
-{D} FTP|
-{D} SMB|
-{D} She|
-{D} FTP|
-{D} SMB|
-{D} She|
-{D} FTP|
-{D} SMB|
-{D} She|
-{D} FTP|
-{D} SMB|
-# rows=26 log_rows=17 back=0
+# tiny0 5 columns 5x0
+# rows=0 log_rows=0 back=0 status=0/0 menu=0/0
+# tiny0 5 columns 5x1
+{T}gcrem|
+# rows=1 log_rows=0 back=0 status=0/0 menu=0/0
+# tiny0 5 columns 5x2
+{T}gcrem|
+{K}Y:set|
+# rows=2 log_rows=0 back=0 status=0/0 menu=0/0
+# tiny0 5 columns 5x3
+{T}gcrem|
+{K}Y:set|
+{V}\\gam|
+# rows=3 log_rows=0 back=0 status=0/0 menu=0/0
+# zero rows 32x0
+# rows=0 log_rows=0 back=0 status=0/0 menu=0/0
+# zero cols 0x16
+# rows=0 log_rows=0 back=0 status=0/0 menu=0/0

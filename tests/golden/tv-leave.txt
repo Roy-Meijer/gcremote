@@ -1,0 +1,296 @@
+# leave-both64 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                  |
+{N}Update v0.2 available                                           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}1/2{S} SSH{D} {Q:s}1/4{G} SMB{D} {Q:f}2/3{L} FTP|
+         {E} Leave gcremote?                              {D}|
+         {K} {D} {V}2 transfers, 1 save write running         {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {D}Leaving now:                              {D} {K} {D}|
+         {K} {D} {V}Transfers: connections are cut, copies are{D} {K} {D}|
+         {K} {D} {V}  incomplete.                             {D} {K} {D}|
+         {K} {D} {V}Save write: may be half written. Restore  {D} {K} {D}|
+         {K} {D} {V}  the backup from .gcremote/backups.      {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {E}                {K}                          {D}{D} {K} {D}|
+         {K} {D} {V}Keep holding START: 3 s                   {D} {K} {D}|
+         {K} {D} {V}A:wait for it to finish, then leave       {D} {K} {D}|
+         {K} {D} {V}B:back                                    {D} {K} {D}|
+# rows=22 log_rows=22 back=0 status=0/0 menu=0/0
+# leave-both32 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}2 transfers, 1 save write|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are|
+ {V}  cut, copies are incomplete.|
+ {V}Save write: may be half|
+ {V}  written. Restore the backup|
+ {V}  from .gcremote/backups.|
+ |
+ {E}            {K}                  {D}|
+ {V}Keep holding START: 3 s|
+ {V}A:wait for it, then leave|
+# rows=14 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-xfer32-ask 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}2 transfers|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are|
+ {V}  cut, copies are incomplete.|
+ |
+ {W}{K}                              {D}|
+ {V}Hold START for 5 s to leave|
+ {V}A:wait for it, then leave|
+# rows=11 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-xfer32-hold 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}2 transfers|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are|
+ {V}  cut, copies are incomplete.|
+ |
+ {W}      {K}                        {D}|
+ {V}Keep holding START: 4 s|
+ {V}A:wait for it, then leave|
+# rows=11 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-save32-hold 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}1 save write|
+ |
+ {D}Leaving now:|
+ {V}Save write: may be half|
+ {V}  written. Restore the backup|
+ {V}  from .gcremote/backups.|
+ |
+ {E}                             {K} {D}|
+ {V}Keep holding START: 1 s|
+ {V}A:wait for it, then leave|
+# rows=12 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-save64-cancelled 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                  |
+{N}Update v0.2 available                                           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}1/2{S} SSH{D} {Q:s}1/4{G} SMB{D} {Q:f}2/3{L} FTP|
+{K}Activity                                                        |
+         {E} Leave gcremote?                              {D}|
+         {K} {D} {V}1 save write running                      {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {D}Leaving now:                              {D} {K} {D}|
+         {K} {D} {V}Save write: may be half written. Restore  {D} {K} {D}|
+         {K} {D} {V}  the backup from .gcremote/backups.      {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {E}{K}                                          {D}{D} {K} {D}|
+         {K} {D} {O}Cancelled                                 {D} {K} {D}|
+         {K} {D} {V}A:wait for it to finish, then leave       {D} {K} {D}|
+         {K} {D} {V}B:back                                    {D} {K} {D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+# rows=22 log_rows=22 back=0 status=0/0 menu=0/0
+# leave-nothing32 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}Nothing is running.|
+ |
+ {V}Press START to leave.|
+# rows=5 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-nothing64 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                  |
+{N}Update v0.2 available                                           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}1/2{S} SSH{D} {Q:s}1/4{G} SMB{D} {Q:f}2/3{L} FTP|
+{K}Activity                                                        |
+ {D}>{V} gcremote v0.1+ (a1b2c3d) started, network up on 192.168.1.23|
+ {Q:s}1{D} {V}opened /games/GameCube/Metroid Prime (USA) (v1.02)/game.iso|
+   {V}from flippy|
+         {K} Leave gcremote?                              {D}|
+         {K} {D} {V}Nothing is running.                       {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {V}Press START to leave.                     {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {V}B:back                                    {D} {K} {D}|
+ {D}>{V} memcard-a: card remounted|
+ {O}>{W} SSH: password rejected{D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+# rows=22 log_rows=22 back=0 status=0/0 menu=0/0
+# leave-wait32 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Waiting to leave  B:stop waiting|
+ {V}2 transfers, 1 save write|
+ |
+ {V}Leaves by itself when done.|
+ |
+ {E}{K}                              {D}|
+ {V}Hold START 5 s to leave now|
+# rows=8 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-wait64 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                  |
+{N}Update v0.2 available                                           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy {G}memcard-a {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}1/2{S} SSH{D} {Q:s}1/4{G} SMB{D} {Q:f}2/3{L} FTP|
+{K}Activity                                                        |
+ {D}>{V} gcremote v0.1+ (a1b2c3d) started, network up on 192.168.1.23|
+ {Q:s}1{D} {V}opened /games/GameCube/Metroid Prime (USA) (v1.02)/game.iso|
+         {E} Waiting to leave                             {D}|
+         {K} {D} {V}2 transfers, 1 save write running         {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {V}Leaves by itself when done.               {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {E}{K}                                          {D}{D} {K} {D}|
+         {K} {D} {V}Hold START 5 s to leave now               {D} {K} {D}|
+         {K} {D} {V}B:stop waiting                            {D} {K} {D}|
+ {O}>{W} SSH: password rejected{D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+# rows=22 log_rows=22 back=0 status=0/0 menu=0/0
+# leave-single 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}1 transfer, 1 save write|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are|
+ {V}  cut, copies are incomplete.|
+ {V}Save write: may be half|
+ {V}  written. Restore the backup|
+ {V}  from .gcremote/backups.|
+ |
+ {E}{K}                              {D}|
+ {V}Hold START for 5 s to leave|
+ {V}A:wait for it, then leave|
+# rows=14 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-cap 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}99+ transfers, 99+ save writes|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are|
+ {V}  cut, copies are incomplete.|
+ {V}Save write: may be half|
+ {V}  written. Restore the backup|
+ {V}  from .gcremote/backups.|
+ |
+ {E}{K}                              {D}|
+ {V}Hold START for 5 s to leave|
+ {V}A:wait for it, then leave|
+# rows=14 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-64x24 64x24
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Y:settings X:status START:exit                                  |
+{N}Update v0.2 available                                           |
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+         {E} Leave gcremote?                              {D}|
+         {K} {D} {V}2 transfers, 1 save write running         {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {D}Leaving now:                              {D} {K} {D}|
+         {K} {D} {V}Transfers: connections are cut, copies are{D} {K} {D}|
+         {K} {D} {V}  incomplete.                             {D} {K} {D}|
+         {K} {D} {V}Save write: may be half written. Restore  {D} {K} {D}|
+         {K} {D} {V}  the backup from .gcremote/backups.      {D} {K} {D}|
+         {K} {D}                                           {D} {K} {D}|
+         {K} {D} {E}                {K}                          {D}{D} {K} {D}|
+         {K} {D} {V}Keep holding START: 3 s                   {D} {K} {D}|
+         {K} {D} {V}A:wait for it to finish, then leave       {D} {K} {D}|
+         {K} {D} {V}B:back                                    {D} {K} {D}|
+ {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
+ {D}>{V} memcard-a: card remounted|
+ {O}>{W} SSH: password rejected{D}|
+ {R}>{E} sdcard-sp2: write failed{D}|
+# rows=22 log_rows=14 back=0 status=0/0 menu=0/0
+# leave-64x23 64x23
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Leave gcremote?                                           B:back|
+ {V}2 transfers, 1 save write|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are cut, copies are incomplete.|
+ {V}Save write: may be half written. Restore the backup from .|
+ {V}  gcremote/backups.|
+ |
+ {E}                        {K}                                      {D}|
+ {V}Keep holding START: 3 s|
+ {V}A:wait for it to finish, then leave|
+# rows=12 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-32x14 32x14
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}2 transfers, 1 save write|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are|
+ {V}  cut, copies are incomplete.|
+ {V}Save write: may be half|
+ {V}  written. Restore the backup|
+ {V}  from .gcremote/backups.|
+ |
+ {E}            {K}                  {D}|
+ {V}Keep holding START: 3 s|
+ {V}A:wait for it, then leave|
+# rows=14 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-32x10 32x10
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}2 transfers, 1 save write|
+ {V}Transfers: connections are|
+ {V}  cut, copies are incomplete.|
+ {V}Save write: may be half|
+ {V}  written. Restore the backup|
+ {E}            {K}                  {D}|
+ {V}Keep holding START: 3 s|
+ {V}A:wait for it, then leave|
+# rows=10 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-pal32 32x19
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?           B:back|
+ {V}2 transfers, 1 save write|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are|
+ {V}  cut, copies are incomplete.|
+ {V}Save write: may be half|
+ {V}  written. Restore the backup|
+ {V}  from .gcremote/backups.|
+ |
+ {E}            {K}                  {D}|
+ {V}Keep holding START: 3 s|
+ {V}A:wait for it, then leave|
+# rows=14 log_rows=0 back=0 status=0/0 menu=0/0
+# leave-40 40x20
+{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{K}Leave gcremote?                   B:back|
+ {V}1 transfer|
+ |
+ {D}Leaving now:|
+ {V}Transfers: connections are cut, copies|
+ {V}  are incomplete.|
+ |
+ {W}{K}                                      {D}|
+ {V}Hold START for 5 s to leave|
+ {V}A:wait for it to finish, then leave|
+# rows=11 log_rows=0 back=0 status=0/0 menu=0/0

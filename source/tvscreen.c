@@ -1,43 +1,207 @@
-/* tvscreen.c - the TV screen as rows of text; see tvscreen.h. Plain C: no console, no globals. */
+/* tvscreen.c - the TV screen as rows of text; see tvscreen.h and local/PLAN-crt-video.md (sections 5 to 5.9, 7.2).
+   Plain C: no console, no globals, no allocation. Every row is at most `cols` visible characters. */
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
 #include "tvscreen.h"
 
-#define TEXT_BYTES 1024
-#define LABEL_W    11                  /* width of " Folders   " */
+/* rows are cut to the width on purpose: a truncated snprintf here is the normal case, not a bug */
+#pragma GCC diagnostic ignored "-Wformat-truncation"
 
-/* Formats one row, cuts it at cols - 1 visible characters (colour codes are not counted) and stores it. */
-static void put(tv_screen *o, int rows, int cols, const char *colour, const char *fmt, ...)
+#define TEXT_BYTES  1024
+#define LABEL_W     8                  /* "Devices " on the main page */
+#define LABEL_WS    9                  /* "Services " on the status page */
+#define LOG_MIN     4
+
+/* ---------- small pure helpers ---------- */
+
+void tv_fmt_bits(char *out, unsigned long long bps, int spaced)
 {
-	if (o->n >= rows - 1 || o->n >= TV_MAX_ROWS) return;        /* the last row is never used */
-	char text[TEXT_BYTES];
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(text, sizeof(text), fmt, ap);
-	va_end(ap);
-	int seen = 0;
-	for (char *p = text; *p; p++) {
-		if (*p == 0x1b) {
-			while (p[1] && !((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z'))) p++;
-			if (p[1]) p++;
-			continue;
-		}
-		if (++seen > cols - 1) { *p = 0; break; }
+	if (bps > 990000000000ULL) bps = 990000000000ULL;
+	unsigned long long U = 1, n = 0;
+	int u;
+	for (u = 0; u < 3; u++) {
+		n = (bps + 50 * U) / (100 * U);
+		if (n < 9950 || u == 2) break;
+		U *= 1000;
 	}
-	char *row = o->row[o->n++];
-	size_t cl = strlen(colour), tl = strlen(text);
-	if (cl > TV_ROW_BYTES - 1) cl = TV_ROW_BYTES - 1;
-	if (tl > TV_ROW_BYTES - 1 - cl) tl = TV_ROW_BYTES - 1 - cl;
-	memcpy(row, colour, cl);
-	memcpy(row + cl, text, tl);
-	row[cl + tl] = 0;
+	static const char *const unit[3] = { "Kbps", "Mbps", "Gbps" };
+	const char *sp = spaced ? " " : "";
+	if (u > 2) u = 2;
+	if (n == 0) snprintf(out, 12, "0%s%s", sp, "Kbps");
+	else if (n < 100) snprintf(out, 12, "%u.%u%s%s", (unsigned)(n / 10), (unsigned)(n % 10), sp, unit[u]);
+	else if (n < 1000) snprintf(out, 12, "%u%s%s", (unsigned)((n + 5) / 10), sp, unit[u]);
+	else snprintf(out, 12, "%u%s%s", (unsigned)(((n + 50) / 100) * 10), sp, unit[u]);
 }
 
-static void add(char *buf, size_t size, const char *s)
+void tv_fmt_uptime(char *out, unsigned secs)
 {
-	size_t l = strlen(buf);
-	if (l < size - 1) snprintf(buf + l, size - l, "%s", s);
+	unsigned d = secs / 86400, h = secs / 3600 % 24, m = secs / 60 % 60, s = secs % 60;
+	if (d) snprintf(out, 16, "%ud %02u:%02u:%02u", d, h, m, s);
+	else snprintf(out, 16, "%u:%02u:%02u", h, m, s);
+}
+
+void tv_fmt_size(char *out, long long bytes)
+{
+	out[0] = 0;
+	if (bytes < 0) return;
+	if (bytes < 1073741824LL) { snprintf(out, 16, "%u MB", (unsigned)(bytes / 1048576)); return; }
+	unsigned long long tenths = (unsigned long long)bytes * 10 / 1073741824ULL;
+	snprintf(out, 16, "%u.%u GB", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+}
+
+const char *tv_adapter_name(const char *n)
+{
+	static const char *const w6[4] = { "W6x00 (SP1)", "W6x00 (SP2)", "W6x00 (slot A)", "W6x00 (slot B)" };
+	static const char *const w5[4] = { "W5500 (SP1)", "W5500 (SP2)", "W5500 (slot A)", "W5500 (slot B)" };
+	static const char *const en[4] = { "ENC28J60 (SP1)", "ENC28J60 (SP2)", "ENC28J60 (slot A)", "ENC28J60 (slot B)" };
+	if (!n || !n[0] || !n[1]) return "Network adapter";
+	if (n[0] == 'e' && n[1] == 'n') return "Broadband Adapter";
+	int k = n[1] == '1' ? 0 : n[1] == '2' ? 1 : n[1] == 'A' ? 2 : n[1] == 'B' ? 3 : -1;
+	if (k < 0) return "Network adapter";
+	if (n[0] == 'w') return w6[k];
+	if (n[0] == 'W') return w5[k];
+	if (n[0] == 'E') return en[k];
+	return "Network adapter";
+}
+
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int has_word(const char *low, const char *w) { return strstr(low, w) != NULL; }
+
+int tv_log_level(const char *line)
+{
+	static const char *const err[] = { "fail", "error", "could not", "cannot", "can't", "not work", "aborted", "refused", "half written", "taken out during" };
+	static const char *const warn[] = { "warning", "password rejected", "wrong password", "retried", "recovered from backup", "restored from backup", "nearly full", "unfinished" };
+	char low[TEXT_BYTES];
+	size_t i = 0;
+	for (; line && line[i] && i < sizeof(low) - 1; i++) low[i] = (char)lower((unsigned char)line[i]);
+	low[i] = 0;
+	for (unsigned k = 0; k < sizeof(err) / sizeof(err[0]); k++) if (has_word(low, err[k])) return TV_LV_ERR;
+	for (unsigned k = 0; k < sizeof(warn) / sizeof(warn[0]); k++) if (has_word(low, warn[k])) return TV_LV_WARN;
+	return TV_LV_INFO;
+}
+
+int tv_service(const char *line, int *tag_len)
+{
+	static const struct { const char *tag; int proto; } tags[] = {
+		{ "SMB", TV_PROTO_SMB }, { "FTP", TV_PROTO_FTP }, { "SSH", TV_PROTO_SSH }, { "SFTP", TV_PROTO_SSH }, { "SCP", TV_PROTO_SSH }, { "Shell", TV_PROTO_SSH } };
+	*tag_len = 0;
+	const char *c = line ? strstr(line, ": ") : NULL;
+	if (!c || c - line < 1 || c - line > 20) return 0;
+	for (unsigned i = 0; i < sizeof(tags) / sizeof(tags[0]); i++)
+		if ((int)strlen(tags[i].tag) == c - line && !strncmp(line, tags[i].tag, (size_t)(c - line))) { *tag_len = (int)(c - line) + 2; return tags[i].proto; }
+	return 0;
+}
+
+int tv_client_byte(int proto, int num)
+{
+	if (proto < 1 || proto > 3 || num < 1 || num > 4) return TV_CL_NONE;
+	return 0x10 + (proto - 1) * 4 + (num - 1);
+}
+
+int tv_client_decode(int byte, int *proto, int *num)
+{
+	if (byte < 0x10 || byte >= 0x10 + 12) return 0;
+	*proto = (byte - 0x10) / 4 + 1; *num = (byte - 0x10) % 4 + 1;
+	return 1;
+}
+
+int tv_page_key(int page, int key)
+{
+	if (page == TV_PAGE_MAIN && key == TV_KEY_X) return TV_PAGE_STATUS;
+	if (page == TV_PAGE_STATUS && key == TV_KEY_X) return TV_PAGE_LOG;
+	if (page == TV_PAGE_STATUS && key == TV_KEY_B) return TV_PAGE_MAIN;
+	if (page == TV_PAGE_LOG && key == TV_KEY_B) return TV_PAGE_STATUS;
+	return page;
+}
+
+int tv_update_key(int *ask, int *hidden, int offer, int where, int key)
+{
+	if (!offer) { *ask = 0; return TV_UPD_PASS; }
+	if (where == TV_UPD_MAIN) {
+		*ask = 0;
+		if (key == TV_KEY_B && !*hidden) { *hidden = 1; return TV_UPD_CONSUMED; }
+		return TV_UPD_PASS;
+	}
+	if (where == TV_UPD_ROW) {
+		if (key == TV_KEY_A) {
+			if (!*ask) { *ask = 1; return TV_UPD_CONSUMED; }
+			*ask = 0; return TV_UPD_INSTALL;
+		}
+		if (key == TV_KEY_B && *ask) { *ask = 0; return TV_UPD_CONSUMED; }
+		*ask = 0;                                   /* any other key cancels the ask and does its own job */
+		return TV_UPD_PASS;
+	}
+	*ask = 0;
+	return TV_UPD_PASS;
+}
+
+int tv_menu_top(int sel_row, int top, int rows_shown, int total)
+{
+	int max = total > rows_shown ? total - rows_shown : 0;
+	if (top > max) top = max;
+	if (top < 0) top = 0;
+	if (rows_shown > 0) {
+		if (sel_row < top) top = sel_row;
+		else if (sel_row > top + rows_shown - 1) top = sel_row - rows_shown + 1;
+	}
+	if (top > max) top = max;
+	if (top < 0) top = 0;
+	return top;
+}
+
+tv_leave_state tv_leave_step(int held_ms, int xfers, int saves)
+{
+	if (xfers < 0) xfers = 0;
+	if (saves < 0) saves = 0;
+	if (xfers == 0 && saves == 0) return TV_LEAVE_NOW;
+	if (held_ms <= 0) return TV_LEAVE_ASK;
+	if (held_ms >= TV_LEAVE_HOLD_MS) return TV_LEAVE_GO;
+	return TV_LEAVE_HOLD;
+}
+
+int tv_leave_secs(int held_ms)
+{
+	if (held_ms <= 0) return TV_LEAVE_HOLD_MS / 1000;
+	if (held_ms >= TV_LEAVE_HOLD_MS) return 1;
+	int s = (TV_LEAVE_HOLD_MS - held_ms + 999) / 1000;
+	return s < 1 ? 1 : s;
+}
+
+int tv_leave_cells(int held_ms, int width)
+{
+	if (held_ms <= 0 || width <= 0) return 0;
+	long long c = (long long)width * held_ms / TV_LEAVE_HOLD_MS;
+	return c > width ? width : (int)c;
+}
+
+static void count_text(char *out, size_t n, int count, const char *one, const char *many)
+{
+	if (count > 99) snprintf(out, n, "99+ %s", many);
+	else snprintf(out, n, "%d %s", count, count == 1 ? one : many);
+}
+
+void tv_leave_counts(char *out, int n, int xfers, int saves, int with_running)
+{
+	char a[32] = "", b[32] = "";
+	if (xfers < 0) xfers = 0;
+	if (saves < 0) saves = 0;
+	if (xfers) count_text(a, sizeof(a), xfers, "transfer", "transfers");
+	if (saves) count_text(b, sizeof(b), saves, "save write", "save writes");
+	snprintf(out, (size_t)n, "%s%s%s%s", a, xfers && saves ? ", " : "", b, (xfers || saves) && with_running ? " running" : "");
+}
+
+void tv_busy_text(char *out, int n, int xfers, int saves)
+{
+	char a[32] = "", b[32] = "";
+	if (xfers < 0) xfers = 0;
+	if (saves < 0) saves = 0;
+	if (!xfers && !saves) { if (n > 0) out[0] = 0; return; }
+	if (xfers) count_text(a, sizeof(a), xfers, "transfer", "transfers");
+	if (saves) count_text(b, sizeof(b), saves, "save write", "save writes");
+	int single = (xfers ? 1 : 0) + (saves ? 1 : 0) == 1;
+	int count = xfers ? xfers : saves;
+	snprintf(out, (size_t)n, "%s%s%s%s", a, xfers && saves ? " and " : "", b, single && count == 1 ? " is running" : " are running");
 }
 
 unsigned tv_count_lines(const char *text)
@@ -51,177 +215,848 @@ unsigned tv_count_lines(const char *text)
 	return n;
 }
 
-static void title(const tv_state *st, tv_screen *o, int rows, int cols)
-{
-	const char *right = "Y: settings  START: back to the loader ";
-	char left[80];
-	snprintf(left, sizeof(left), " gcremote %s", st->version);
-	int room = cols - 1 - (int)strlen(left);
-	if (room >= (int)strlen(right)) put(o, rows, cols, C_TITLE, "%s%*s", left, room, right);
-	else put(o, rows, cols, C_TITLE, "%s", left);
-}
+/* ---------- row building ---------- */
 
-static void settings(const tv_state *st, tv_screen *o, int rows, int cols)
-{
-	put(o, rows, cols, C_TITLE, " Settings   D-pad, A: change, START: save and restart, B: back");
-	put(o, rows, cols, "", "");
-	int n = st->menu_n > TV_MENU_MAX ? TV_MENU_MAX : st->menu_n;
-	for (int i = 0; i <= n; i++) {
-		const char *mark = i == st->menu_pos ? C_TITLE ">" : " ";
-		if (i == n) put(o, rows, cols, C_VALUE, "%s Save and restart", mark);
-		else put(o, rows, cols, C_LABEL, "%s %-36s %s%s", mark, st->menu[i].label, st->menu[i].on ? C_GOOD "on" : C_DIM "off",
-		         st->menu[i].changed ? C_WARN "  (changed)" : "");
-	}
-	put(o, rows, cols, "", "");
-	put(o, rows, cols, C_LABEL, " Version   " C_VALUE "%s" C_DIM "  (build %s)", st->version, st->build);
-	put(o, rows, cols, C_LABEL, " SSH key   " C_DIM "%s", st->ssh ? (st->ssh_key ? st->ssh_key : "") : "SSH is off");
-	put(o, rows, cols, "", "");
-	if (st->menu_msg && st->menu_msg[0]) put(o, rows, cols, C_WARN, " %s", st->menu_msg);
-}
+#define MAXCOLS 90
 
-static void connect_row(const tv_state *st, tv_screen *o, int rows, int cols)
+static int vis_len(const char *s)
 {
-	if (!st->net_ready) {
-		put(o, rows, cols, C_LABEL, " Network   " C_WARN "%s", st->status ? st->status : "");
-		return;
-	}
-	char buf[TEXT_BYTES] = "", piece[300];
-	int pieces = 0;
-	if (st->smb) {
-		snprintf(piece, sizeof(piece), C_VALUE "\\\\%s\\gamecube", st->netbios ? st->host : st->ip);
-		add(buf, sizeof(buf), piece);
-		pieces++;
-	}
-	if ((st->ftp || st->ssh) && !(st->smb && !st->netbios)) {
-		if (pieces) add(buf, sizeof(buf), "   ");
-		snprintf(piece, sizeof(piece), C_VALUE "%s", st->ip);
-		add(buf, sizeof(buf), piece);
-		pieces++;
-	}
-	if (!pieces) {
-		snprintf(piece, sizeof(piece), C_VALUE "%s", st->ip);
-		add(buf, sizeof(buf), piece);
-	}
-	add(buf, sizeof(buf), st->dhcp ? C_DIM " (DHCP)" : C_DIM " (fixed)");
-	if (!st->ftp && !st->ssh && !st->smb) add(buf, sizeof(buf), C_WARN "   all services are off (Y: settings)");
-	put(o, rows, cols, C_LABEL, " Connect   %s", buf);
-}
-
-static void folders_rows(const tv_state *st, tv_screen *o, int rows, int cols)
-{
-	int avail = cols - 1 - LABEL_W;
-	int n = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders;
-	if (n <= 0) { put(o, rows, cols, C_LABEL, " Folders   " C_DIM "none"); return; }
-	char buf[TEXT_BYTES] = "";
-	int used = 0, line = 0, i;
-	for (i = 0; i < n; i++) {
-		char vis[160];
-		snprintf(vis, sizeof(vis), st->folders[i].busy ? "%s (busy)" : "%s", st->folders[i].name);
-		int len = (int)strlen(vis), after = used + (used ? 2 : 0) + len;
-		if (line == 1) {                                       /* the last row: leave room for "+N more" */
-			int left = n - i - 1;
-			char more[24];
-			snprintf(more, sizeof(more), "+%d more", left);
-			if (left > 0 && after + 2 + (int)strlen(more) > avail) after = avail + 1;
-			else if (left == 0 && after > avail) after = avail + 1;
-		}
-		if (used && after > avail) {
-			if (line == 1) break;
-			put(o, rows, cols, C_LABEL, line ? "           %s" : " Folders   %s", buf);
-			buf[0] = 0; used = 0; line++;
-			i--;
+	int n = 0;
+	for (; *s; s++) {
+		if (*s == 0x1b) {
+			while (s[1] && !((s[1] >= 'A' && s[1] <= 'Z') || (s[1] >= 'a' && s[1] <= 'z'))) s++;
+			if (s[1]) s++;
 			continue;
 		}
-		if (used) add(buf, sizeof(buf), "  ");
-		add(buf, sizeof(buf), st->folders[i].busy ? C_WARN : C_GOOD);
-		add(buf, sizeof(buf), vis);
+		n++;
+	}
+	return n;
+}
+
+/* stores one row, cut at w visible characters; nothing once rows rows exist */
+static void put_raw(tv_screen *o, int rows, int w, const char *text)
+{
+	if (o->n >= rows || o->n >= TV_MAX_ROWS) return;
+	char *row = o->row[o->n++];
+	int seen = 0;
+	size_t k = 0;
+	for (const char *p = text; *p && k < TV_ROW_BYTES - 1; p++) {
+		if (*p == 0x1b) {
+			size_t start = k;
+			row[k++] = *p;
+			while (p[1] && k < TV_ROW_BYTES - 1 && !((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z'))) row[k++] = *++p;
+			if (p[1] && k < TV_ROW_BYTES - 1) row[k++] = *++p;
+			else { k = start; break; }
+			continue;
+		}
+		if (seen >= w) break;
+		row[k++] = *p;
+		seen++;
+	}
+	row[k] = 0;
+}
+
+static void add(char *buf, size_t size, const char *s)
+{
+	size_t l = strlen(buf);
+	if (l < size - 1) snprintf(buf + l, size - l, "%s", s);
+}
+
+static void addf(char *buf, size_t size, const char *fmt, ...)
+{
+	char t[TEXT_BYTES];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(t, sizeof(t), fmt, ap);
+	va_end(ap);
+	add(buf, size, t);
+}
+
+/* spaces up to exactly w visible characters (a bar is exactly w wide) */
+static void pad_to(char *buf, size_t size, int w)
+{
+	int v = vis_len(buf);
+	size_t l = strlen(buf);
+	while (v < w && l < size - 1) { buf[l++] = ' '; v++; }
+	buf[l] = 0;
+}
+
+/* A sink hands rows of a scrolling page out: rows `skip` .. `skip + limit - 1` of the page body are stored, the others only counted. */
+typedef struct { tv_screen *o; int rows, w, skip, limit, idx; } sink;
+
+static void sput(sink *s, const char *text)
+{
+	if (s->idx >= s->skip && s->idx < s->skip + s->limit) put_raw(s->o, s->rows, s->w, text);
+	s->idx++;
+}
+
+static void sputf(sink *s, const char *fmt, ...)
+{
+	char t[TEXT_BYTES];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(t, sizeof(t), fmt, ap);
+	va_end(ap);
+	sput(s, t);
+}
+
+static int is_alnum(int c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+/* rule L / rule W: the pieces of t (leading and trailing spaces trimmed); the first piece has room w1, the others w2 */
+static int wrap_text(const char *t, int len, int w1, int w2, int *off, int *ln, int max)
+{
+	int n = 0, w = w1 < 1 ? 1 : w1, s = 0, e = len;
+	if (w2 < 1) w2 = 1;
+	while (s < e && t[s] == ' ') s++;
+	while (e > s && t[e - 1] == ' ') e--;
+	while (e - s > w && n < max - 1) {
+		int cut = -1;
+		if (t[s + w] == ' ') cut = w;
+		else {
+			for (int i = w - 1; i >= 1; i--) if (!is_alnum((unsigned char)t[s + i])) { cut = i + 1; break; }
+			if (cut < 0) cut = w;
+		}
+		int pe = s + cut;
+		while (pe > s && t[pe - 1] == ' ') pe--;
+		off[n] = s; ln[n] = pe - s; n++;
+		s += cut;
+		while (s < e && t[s] == ' ') s++;
+		w = w2;
+	}
+	off[n] = s; ln[n] = e - s; n++;
+	return n;
+}
+
+/* rows of a label and a wrapped text (rule W, indent = the label width); returns the rows made */
+static void wrapped(sink *s, const char *label, int indent, const char *colour, const char *text, int maxrows)
+{
+	int off[16], ln[16], n = wrap_text(text, (int)strlen(text), s->w - indent, s->w - indent, off, ln, 16);
+	if (n > maxrows) n = maxrows;
+	for (int i = 0; i < n; i++) {
+		char t[TEXT_BYTES], piece[TEXT_BYTES];
+		snprintf(piece, sizeof(piece), "%.*s", ln[i], text + off[i]);
+		if (i == 0) snprintf(t, sizeof(t), "%s%s%s%s", C_DIM, label, colour, piece);
+		else snprintf(t, sizeof(t), "%*s%s%s", indent, "", colour, piece);
+		sput(s, t);
+	}
+}
+
+/* ---------- the top bar ---------- */
+
+void tv_title_row(char *out, size_t n, const tv_state *st, int w)
+{
+	char up[16], dn[16], left[64], right[64];
+	int spaced = w >= 64;
+	tv_fmt_bits(up, st->up_bps, spaced);
+	tv_fmt_bits(dn, st->down_bps, spaced);
+	snprintf(right, sizeof(right), TV_UP "%s%s " TV_DOWN "%s%s", spaced ? " " : "", up, spaced ? " " : "", dn);
+	snprintf(left, sizeof(left), "gcremote v%s%s", st->version ? st->version : "", st->build_mark ? st->build_mark : "");
+	if ((int)strlen(left) + 1 + (int)strlen(right) > w) snprintf(left, sizeof(left), "gcremote");
+	int lr = (int)strlen(left), rr = (int)strlen(right);
+	if (lr + 1 + rr > w) { snprintf(out, n, C_TITLE "%s", left); }
+	else snprintf(out, n, C_TITLE "%s%*s%s", left, w - lr - rr, "", right);
+	pad_to(out, n, w);
+}
+
+/* page bar: left text, then the first right part that fits with one space between; exactly w wide */
+static void page_bar(char *out, size_t n, int w, const char *left, const char *const *rights, int nr)
+{
+	const char *r = "";
+	for (int i = 0; i < nr; i++) if ((int)strlen(left) + 1 + (int)strlen(rights[i]) <= w) { r = rights[i]; break; }
+	if (r[0]) snprintf(out, n, C_KEY "%s%*s%s", left, w - (int)strlen(left) - (int)strlen(r), "", r);
+	else snprintf(out, n, C_KEY "%s", left);
+	pad_to(out, n, w);
+}
+
+static void top_bar(tv_screen *o, int rows, int w, const tv_state *st, const char *left, const char *const *rights, int nr)
+{
+	char t[TEXT_BYTES];
+	tv_title_row(t, sizeof(t), st, w);
+	put_raw(o, rows, w, t);
+	page_bar(t, sizeof(t), w, left, rights, nr);
+	put_raw(o, rows, w, t);
+}
+
+/* ---------- log entries (rule L) ---------- */
+
+typedef struct { int level, proto, num; char text[TEXT_BYTES]; int np, off[128], ln[128]; } ent;
+
+/* reads one ring entry [p, p + len): the two prefix bytes, the sanitised text, the service tag, the pieces */
+static void ent_load(ent *e, const char *p, int len, int w)
+{
+	e->level = TV_LV_INFO; e->proto = 0; e->num = 0;
+	int cl = TV_CL_NONE;
+	if (len >= 2 && (unsigned char)p[0] >= 1 && (unsigned char)p[0] <= 3 && ((unsigned char)p[1] == TV_CL_NONE || ((unsigned char)p[1] >= 0x10 && (unsigned char)p[1] < 0x1c))) {
+		e->level = (unsigned char)p[0]; cl = (unsigned char)p[1];
+		p += 2; len -= 2;
+	}
+	if (len > (int)sizeof(e->text) - 1) len = (int)sizeof(e->text) - 1;
+	for (int i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)p[i];
+		e->text[i] = c == '\t' ? ' ' : (c < 0x20 || c == 0x7f) ? '?' : (char)c;
+	}
+	e->text[len] = 0;
+	int off = 0;
+	if (tv_client_decode(cl, &e->proto, &e->num) && e->level == TV_LV_INFO) {
+		int tag;
+		if (tv_service(e->text, &tag)) off = tag;
+	} else if (e->level == TV_LV_INFO) e->proto = 0;
+	if (e->level != TV_LV_INFO) e->proto = 0;                     /* a warning or error has no square (the > replaces it) */
+	int a = w - 3;
+	e->np = wrap_text(e->text + off, len - off, a, a, e->off, e->ln, 128);
+	for (int i = 0; i < e->np; i++) e->off[i] += off;
+}
+
+static void ent_row(const ent *e, int k, char *out, size_t n)
+{
+	char piece[TEXT_BYTES];
+	snprintf(piece, sizeof(piece), "%.*s", e->ln[k], e->text + e->off[k]);
+	if (e->level == TV_LV_WARN || e->level == TV_LV_ERR) {
+		const char *band = e->level == TV_LV_ERR ? C_ERRBAR : C_WARNBAR;
+		if (k == 0) snprintf(out, n, " %s>%s %s" C_RESET, e->level == TV_LV_ERR ? C_MARK_ERR : C_MARK_WARN, band, piece);
+		else snprintf(out, n, "  %s %s" C_RESET, band, piece);
+	} else if (k == 0 && e->proto) {
+		const char *sq = e->proto == TV_PROTO_SMB ? C_SQ_SMB : e->proto == TV_PROTO_FTP ? C_SQ_FTP : C_SQ_SSH;
+		snprintf(out, n, " %s%d" C_RESET " " C_VALUE "%s", sq, e->num, piece);
+	} else if (k == 0) snprintf(out, n, " " C_DIM ">" C_VALUE " %s", piece);
+	else snprintf(out, n, "   " C_VALUE "%s", piece);
+}
+
+/* the text without its trailing newlines, and the number of entries in it */
+static int log_len(const char *log) { int l = log ? (int)strlen(log) : 0; while (l && log[l - 1] == '\n') l--; return l; }
+static int log_entries(const char *log, int len)
+{
+	if (!len) return 0;
+	int n = 1;
+	for (int i = 0; i < len; i++) if (log[i] == '\n') n++;
+	return n;
+}
+
+/* the start of the entry that ends at `end` (exclusive); the entry before it ends one byte earlier than that start */
+static int entry_start(const char *log, int end)
+{
+	int s = end;
+	while (s > 0 && log[s - 1] != '\n') s--;
+	return s;
+}
+
+/* where the entries end when `back` newest entries are left out */
+static int end_for_back(const char *log, int len, int back)
+{
+	int end = len;
+	for (int i = 0; i < back && end > 0; i++) {
+		int s = entry_start(log, end);
+		end = s > 0 ? s - 1 : 0;
+	}
+	return end;
+}
+
+/* stores up to `area` rows: the newest entries that end at `end`, the oldest of them possibly cut to its last rows; *shown = entries with a row on screen */
+static void emit_log(tv_screen *o, int rows, int w, const char *log, int end, int area, int *shown)
+{
+	static const int MAXE = 64;
+	int st[64], en[64], ne = 0, sum = 0, e_end = end;
+	ent e;
+	*shown = 0;
+	if (area <= 0 || end <= 0) return;
+	while (e_end > 0 && sum < area && ne < MAXE) {
+		int s = entry_start(log, e_end);
+		ent_load(&e, log + s, e_end - s, w);
+		st[ne] = s; en[ne] = e_end; ne++;
+		sum += e.np;
+		e_end = s > 0 ? s - 1 : 0;
+	}
+	int skip = sum > area ? sum - area : 0;
+	*shown = ne;
+	for (int i = ne - 1; i >= 0; i--) {
+		ent_load(&e, log + st[i], en[i] - st[i], w);
+		for (int k = skip; k < e.np; k++) {
+			char t[TEXT_BYTES];
+			ent_row(&e, k, t, sizeof(t));
+			put_raw(o, rows, w, t);
+		}
+		skip = 0;
+	}
+}
+
+/* ---------- the main page ---------- */
+
+#define LOGS_ROWS 64
+
+static int shown_folder(const tv_state *st, int i) { return !st->folders[i].unformatted; }
+
+/* the Devices block: names greedy on rows of w - 8 characters, at most maxrows rows, the last ending in "+N more" when names are left */
+static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_ROW_BYTES], int cap)
+{
+	int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, avail = w - LABEL_W;
+	int idx[TV_MAX_FOLDERS], n = 0;
+	for (int i = 0; i < nf; i++) if (shown_folder(st, i)) idx[n++] = i;
+	if (maxrows > cap) maxrows = cap;
+	if (n == 0) { snprintf(out[0], TV_ROW_BYTES, C_DIM "Devices " C_DIM "none"); return 1; }
+	int rowstart[8] = { 0 }, nr = 1, used = 0, i;
+	int len[TV_MAX_FOLDERS];
+	for (i = 0; i < n; i++) {
+		int l = (int)strlen(st->folders[idx[i]].name);
+		if (l > 10) l = 10;
+		len[i] = l + (st->folders[idx[i]].busy ? 1 : 0);
+	}
+	for (i = 0; i < n; i++) {
+		int after = used + (used ? 1 : 0) + len[i];
+		if (used && after > avail) {
+			if (nr == maxrows) break;
+			rowstart[nr++] = i; used = 0; after = len[i];
+		}
 		used = after;
 	}
-	if (i < n) {
-		char more[48];
-		snprintf(more, sizeof(more), "%s" C_DIM "+%d more", used ? "  " : "", n - i);
-		add(buf, sizeof(buf), more);
+	int left = n - i;                                            /* names that did not fit */
+	if (left > 0) {                                              /* take names back until "+N more" fits on the last row */
+		for (;;) {
+			char more[24];
+			snprintf(more, sizeof(more), "+%d more", left);
+			int u = 0;
+			for (int k = rowstart[nr - 1]; k < i; k++) u += (u ? 1 : 0) + len[k];
+			if (u == 0 || u + (u ? 1 : 0) + (int)strlen(more) <= avail || i <= rowstart[nr - 1]) break;
+			i--; left++;
+		}
 	}
-	put(o, rows, cols, C_LABEL, line ? "           %s" : " Folders   %s", buf);
+	for (int r = 0; r < nr; r++) {
+		int from = rowstart[r], to = r + 1 < nr ? rowstart[r + 1] : i;
+		char t[TEXT_BYTES];
+		snprintf(t, sizeof(t), "%s", r == 0 ? C_DIM "Devices " : "        ");
+		for (int k = from; k < to; k++) {
+			const tv_folder *f = &st->folders[idx[k]];
+			addf(t, sizeof(t), "%s%s%.10s%s", k > from ? " " : "", f->busy ? C_WARN : C_GOOD, f->name, f->busy ? "*" : "");
+		}
+		if (r == nr - 1 && left > 0) addf(t, sizeof(t), "%s" C_DIM "+%d more", to > from ? " " : "", left);
+		snprintf(out[r], TV_ROW_BYTES, "%s", t);
+	}
+	return nr;
 }
 
-static void clients_row(const tv_state *st, tv_screen *o, int rows, int cols)
+static int clients_block(const tv_state *st, char *out, size_t n)
 {
-	char buf[TEXT_BYTES] = "", piece[80];
-	int any = 0;
-	if (st->ftp_n) {
-		snprintf(piece, sizeof(piece), C_VALUE "FTP %d%s", st->ftp_n, st->ftp_n >= st->ftp_max ? C_WARN " (full)" : "");
-		add(buf, sizeof(buf), piece); any++;
-	}
-	if (st->ssh_n) {
-		snprintf(piece, sizeof(piece), "%s" C_VALUE "SSH %d%s", any ? "   " : "", st->ssh_n, st->ssh_n >= st->ssh_max ? C_WARN " (full)" : "");
-		add(buf, sizeof(buf), piece); any++;
-	}
-	if (st->smb_n) {
-		snprintf(piece, sizeof(piece), "%s" C_VALUE "SMB %d", any ? "   " : "", st->smb_n);
-		add(buf, sizeof(buf), piece); any++;
-	}
-	if (!any) add(buf, sizeof(buf), C_DIM "none");
-	put(o, rows, cols, C_LABEL, " Clients   %s", buf);
+	int on_ssh = st->ssh && st->ssh_state >= 0, on_smb = st->smb, on_ftp = st->ftp, any = 0;
+	if (!st->net_ready) return 0;
+	snprintf(out, n, C_DIM "Clients ");
+	if (on_ssh) { addf(out, n, C_SQ_SSH "%d/%d" C_SSH " SSH", st->ssh_n, st->ssh_max); any++; }
+	if (on_smb) { addf(out, n, "%s" C_SQ_SMB "%d/%d" C_SMB " SMB", any ? C_RESET " " : "", st->smb_n, st->smb_max); any++; }
+	if (on_ftp) { addf(out, n, "%s" C_SQ_FTP "%d/%d" C_FTP " FTP", any ? C_RESET " " : "", st->ftp_n, st->ftp_max); any++; }
+	return any;
 }
 
-static void main_page(const tv_state *st, tv_screen *o, int rows, int cols)
+static const char *const KEY_LINE_A = "Y:settings ", *const KEY_LINE_B = "X:status", *const KEY_LINE_C = " START:exit";
+
+static void key_line(const tv_state *st, int w, char *out, size_t n)
 {
-	if (st->save_note && st->save_note[0]) put(o, rows, cols, C_WARN, " Unfinished save write: %s, see the log", st->save_note);
-	if (st->update_tag) put(o, rows, cols, C_WARN, " Update %s is ready: A installs it, B hides it", st->update_tag);
-	if (st->ssh && st->ssh_state < 0) put(o, rows, cols, C_WARN, " SSH could not start (see the log)");
-	connect_row(st, o, rows, cols);
-	folders_rows(st, o, rows, cols);
-	if (st->net_ready) clients_row(st, o, rows, cols);
+	const char *frame = "";
+	if (st->blink && st->err_new) frame = C_FRAME_ERR;
+	else if (st->blink && st->warn_new) frame = C_FRAME_WARN;
+	if (frame[0]) snprintf(out, n, C_KEY "%s%s%s%s" C_KEY "%s", KEY_LINE_A, frame, KEY_LINE_B, C_KEY, KEY_LINE_C);
+	else snprintf(out, n, C_KEY "%s%s%s", KEY_LINE_A, KEY_LINE_B, KEY_LINE_C);
+	pad_to(out, n, w);
 }
+
+static void notice_row(const tv_state *st, int w, char *out, size_t n)
+{
+	char text[96];
+	snprintf(text, sizeof(text), "Update %s available", st->update_tag);
+	if ((int)strlen(text) > w) snprintf(text, sizeof(text), "Update %s avail", st->update_tag);
+	snprintf(out, n, C_NOTICE "%s", text);
+	pad_to(out, n, w);
+}
+
+/* the connect block: Host, SMB, FTP, SSH (or Address and the hint), or the network status. Returns the rows. */
+static int net_block(const tv_state *st, int w, char out[][TV_ROW_BYTES], int cap)
+{
+	int n = 0;
+	if (!st->net_ready) {
+		const char *status = st->status ? st->status : "";
+		int off[8], ln[8], np = wrap_text(status, (int)strlen(status), w - LABEL_W, w - LABEL_W, off, ln, 8);
+		for (int i = 0; i < np && i < 2 && n < cap; i++)
+			snprintf(out[n++], TV_ROW_BYTES, "%s%s%.*s", i == 0 ? C_DIM "Network " : "        ", C_WARN, ln[i], status + off[i]);
+		return n;
+	}
+	const char *ip = st->ip ? st->ip : "", *host = st->host ? st->host : "";
+	const char *mode = st->dhcp ? " (DHCP)" : " (static)";
+	int hl = (int)strlen(host), show_mode = LABEL_W + hl + (int)strlen(mode) <= w;
+	snprintf(out[n++], TV_ROW_BYTES, C_DIM "Host    " C_VALUE "%s%s%s", host, show_mode ? C_DIM : "", show_mode ? mode : "");
+	if (st->smb) {
+		const char *name = (st->dhcp && st->netbios) ? host : ip;
+		int need = LABEL_W + 2 + (int)strlen(name) + 1 + 8;
+		if (need <= w) snprintf(out[n++], TV_ROW_BYTES, C_DIM "SMB     " C_VALUE "\\\\%s\\gamecube", name);
+		else snprintf(out[n++], TV_ROW_BYTES, C_VALUE "\\\\%s\\gamecube", name);
+	}
+	if (st->ftp) snprintf(out[n++], TV_ROW_BYTES, C_DIM "FTP     " C_VALUE "ftp://%s", ip);
+	if (st->ssh && st->ssh_state >= 0) snprintf(out[n++], TV_ROW_BYTES, C_DIM "SSH     " C_VALUE "gamecube@%s", ip);
+	if (!st->smb && !st->ftp && !st->ssh) {
+		snprintf(out[n++], TV_ROW_BYTES, C_DIM "Address " C_VALUE "%s", ip);
+		snprintf(out[n++], TV_ROW_BYTES, C_WARN "All services off (Y:settings)");
+	}
+	return n;
+}
+
+static void main_page(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	char net[6][TV_ROW_BYTES], dev[4][TV_ROW_BYTES], cl[TV_ROW_BYTES], t[TEXT_BYTES];
+	int nn = net_block(st, w, net, 6), nd = devices_block(st, w, 4, dev, 4);
+	int have_notice = st->update_tag && st->update_tag[0] && !st->update_hidden;
+	int have_cl = clients_block(st, cl, sizeof(cl)), host_row = st->net_ready;
+	/* fitting rule: while fewer than LOG_MIN log rows are left, D1 devices to 2 rows, D2 no Clients row, D3 no Host row */
+	for (int step = 0; step < 4; step++) {
+		int used = 2 + (have_notice ? 1 : 0) + nn + nd + (have_cl ? 1 : 0) + 1;
+		if (rows - used >= LOG_MIN || step == 3) break;
+		if (step == 0) nd = devices_block(st, w, 2, dev, 4);
+		else if (step == 1) have_cl = 0;
+		else if (host_row && nn > 0) { memmove(net[0], net[1], (size_t)(nn - 1) * TV_ROW_BYTES); nn--; host_row = 0; }
+	}
+	key_line(st, w, t, sizeof(t));
+	char tt[TEXT_BYTES];
+	tv_title_row(tt, sizeof(tt), st, w);
+	put_raw(o, rows, w, tt);
+	put_raw(o, rows, w, t);
+	if (have_notice) { notice_row(st, w, t, sizeof(t)); put_raw(o, rows, w, t); }
+	for (int i = 0; i < nn; i++) put_raw(o, rows, w, net[i]);
+	for (int i = 0; i < nd; i++) put_raw(o, rows, w, dev[i]);
+	if (have_cl) put_raw(o, rows, w, cl);
+	snprintf(t, sizeof(t), C_KEY "Activity");
+	pad_to(t, sizeof(t), w);
+	put_raw(o, rows, w, t);
+	int area = rows - o->n;
+	if (area < 0) area = 0;
+	int len = log_len(st->log), shown;
+	o->log_rows = area; o->back = 0;
+	emit_log(o, rows, w, st->log ? st->log : "", len, area, &shown);
+}
+
+/* ---------- the log page (5.5) ---------- */
+
+/* stores a row at a fixed place (the rows below it are made first) */
+static void put_at(tv_screen *o, int rows, int w, int idx, const char *text)
+{
+	int n = o->n;
+	o->n = idx;
+	put_raw(o, rows, w, text);
+	o->n = n;
+}
+
+static void log_page(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	const char *log = st->log ? st->log : "", *hash = st->git_hash ? st->git_hash : "";
+	int len = log_len(log), total = log_entries(log, len), area = rows - 2;
+	if (area < 0) area = 0;
+	/* how many entries from the oldest fit the page: the most that can be scrolled back is the rest */
+	int k = 0, sum = 0;
+	for (int p = 0; p < len;) {
+		int e = p;
+		while (e < len && log[e] != '\n') e++;
+		ent x;
+		ent_load(&x, log + p, e - p, w);
+		if (sum + x.np > area) break;
+		sum += x.np; k++;
+		p = e + 1;
+	}
+	int maxback = total - k;
+	if (maxback > total - 1) maxback = total - 1;
+	if (maxback < 0) maxback = 0;
+	int back = st->back < 0 ? 0 : st->back > maxback ? maxback : st->back;
+	int end = end_for_back(log, len, back), b = total - back, shown = 0;
+	o->n = 2;                                               /* the two top bar rows are stored after the log rows are known */
+	emit_log(o, rows, w, log, end, area, &shown);
+	int a = b - shown + 1;
+	if (a < 1) a = 1;
+	char left[96], l1[96], l2[96], l3[96], t[TEXT_BYTES];
+	const char *right = "B:back";
+	if (!total) snprintf(left, sizeof(left), "Log empty");
+	else {
+		snprintf(l1, sizeof(l1), "Log %s  lines %d-%d of %d", hash, a, b, total);
+		snprintf(l2, sizeof(l2), "Log %s %d-%d/%d", hash, a, b, total);
+		snprintf(l3, sizeof(l3), "Log %d-%d/%d", a, b, total);
+		if (hash[0] && (int)strlen(l1) + 1 + 28 <= w) { snprintf(left, sizeof(left), "%s", l1); right = "D-pad:lines L/R:pages B:back"; }
+		else if (hash[0] && (int)strlen(l2) + 1 + 6 <= w) snprintf(left, sizeof(left), "%s", l2);
+		else snprintf(left, sizeof(left), "%s", l3);
+	}
+	tv_title_row(t, sizeof(t), st, w);
+	put_at(o, rows, w, 0, t);
+	page_bar(t, sizeof(t), w, left, &right, 1);
+	put_at(o, rows, w, 1, t);
+	o->log_rows = area; o->back = back;
+}
+
+/* ---------- the status page (5.7) ---------- */
+
+static void count_part(char *out, size_t n, unsigned c, const char *one, const char *many)
+{
+	if (c > 9999) snprintf(out, n, "9999+ %s", many);
+	else snprintf(out, n, "%u %s", c, c == 1 ? one : many);
+}
+
+static void blank_row(sink *s, int blanks) { if (blanks) sput(s, ""); }
+
+typedef struct { char text[64]; int len; } svc_item;
+
+static void svc_add(svc_item *it, int *n, const char *colour, const char *fmt, ...)
+{
+	va_list ap;
+	char plain[48];
+	va_start(ap, fmt);
+	vsnprintf(plain, sizeof(plain), fmt, ap);
+	va_end(ap);
+	svc_item *x = &it[(*n)++];
+	snprintf(x->text, sizeof(x->text), "%s%s", colour, plain);
+	x->len = (int)strlen(plain);
+}
+
+static void status_body(const tv_state *st, sink *s, int blanks)
+{
+	int w = s->w;
+	char t[TEXT_BYTES], a[48], b[48];
+	/* attention: Problems, Saves, Update */
+	{
+		unsigned e = st->err_count, wn = st->warn_count;
+		count_part(a, sizeof(a), e, "error", "errors");
+		count_part(b, sizeof(b), wn, "warning", "warnings");
+		snprintf(t, sizeof(t), C_DIM "Problems %s%s" C_VALUE ", %s%s", e ? C_ERRBAR : C_VALUE, a, wn ? C_WARN : C_VALUE, b);
+		if (LABEL_WS + (int)strlen(a) + 2 + (int)strlen(b) + 12 <= w) addf(t, sizeof(t), C_VALUE " since start");
+		sput(s, t);
+		if (st->save_note && st->save_note[0]) {
+			char note[TEXT_BYTES];
+			snprintf(note, sizeof(note), "unfinished: %s", st->save_note);
+			wrapped(s, "Saves    ", LABEL_WS, C_WARN, note, 3);
+		} else if (st->saves_writing > 0) sputf(s, C_DIM "Saves    " C_WARN "writing now");
+		else sputf(s, C_DIM "Saves    " C_VALUE "none pending");
+		if (st->update_tag && st->update_tag[0]) sputf(s, C_DIM "Update   " C_VALUE "%s available", st->update_tag);
+	}
+	blank_row(s, blanks);
+	/* devices */
+	{
+		int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, pad = 0;
+		for (int i = 0; i < nf; i++) { int l = (int)strlen(st->folders[i].name); if (l > 10) l = 10; if (st->folders[i].busy) l++; if (l > pad) pad = l; }
+		if (pad > 10) pad = 10;
+		if (nf == 0) sputf(s, C_DIM "Devices  " C_DIM "none");
+		for (int i = 0; i < nf; i++) {
+			const tv_folder *f = &st->folders[i];
+			const char *label = i == 0 ? C_DIM "Devices  " : C_DIM "         ";
+			int room = w - LABEL_WS - pad - 1;
+			char nm[16];
+			snprintf(nm, sizeof(nm), "%.10s%s", f->name, f->busy ? "*" : "");
+			if (f->unformatted) {
+				const char *word = "not formatted";
+				if (LABEL_WS + pad + 1 + 13 <= w) sputf(s, "%s" C_WARN "%-*s %s", label, pad, nm, word);
+				else if (LABEL_WS + (int)strlen(nm) + 1 + 13 <= w) sputf(s, "%s" C_WARN "%s %s", label, nm, word);
+				else { sputf(s, "%s" C_WARN "%s", label, nm); sputf(s, "           " C_WARN "%s", word); }
+			} else if (f->busy) {
+				sputf(s, "%s" C_WARN "%-*s " C_WARN "busy", label, pad, nm);
+			} else {
+				char det[96], size[24];
+				det[0] = 0;
+				if (f->note && f->note[0]) snprintf(det, sizeof(det), "ok %s", f->note);
+				else if (f->free_bytes >= 0) {
+					tv_fmt_size(size, f->free_bytes);
+					char full[64], brief[64];
+					snprintf(full, sizeof(full), "ok %s free", size);
+					snprintf(brief, sizeof(brief), "ok %s", size);
+					snprintf(det, sizeof(det), "%s", (int)strlen(full) <= room ? full : (int)strlen(brief) <= room ? brief : "ok");
+				} else snprintf(det, sizeof(det), "ok");
+				if ((int)strlen(det) > room && room > 0) det[room] = 0;
+				sputf(s, "%s" C_GOOD "%-*s " C_VALUE "%s", label, pad, nm, det);
+			}
+		}
+	}
+	blank_row(s, blanks);
+	/* services */
+	{
+		svc_item it[5], alt[5];
+		int n = 0, na = 0;
+		for (int pass = 0; pass < 2; pass++) {
+			svc_item *x = pass ? alt : it;
+			int *c = pass ? &na : &n;
+			const char *ssh_name = pass ? "SSH/SFTP/SCP" : "SSH";
+			if (st->ftp) { if (st->net_ready) svc_add(x, c, C_FTP, "FTP on %d/%d", st->ftp_n, st->ftp_max); else svc_add(x, c, C_FTP, "FTP on"); }
+			else svc_add(x, c, C_DIM, "FTP off");
+			if (!st->ssh) svc_add(x, c, C_DIM, "SSH off");
+			else if (st->ssh_state < 0) svc_add(x, c, C_WARN, "SSH failed");
+			else if (st->net_ready) svc_add(x, c, C_SSH, "%s on %d/%d", ssh_name, st->ssh_n, st->ssh_max);
+			else svc_add(x, c, C_SSH, "%s on", ssh_name);
+			if (st->smb) { if (st->net_ready) svc_add(x, c, C_SMB, "SMB on %d/%d", st->smb_n, st->smb_max); else svc_add(x, c, C_SMB, "SMB on"); }
+			else svc_add(x, c, C_DIM, "SMB off");
+			svc_add(x, c, st->netbios ? C_VALUE : C_DIM, st->netbios ? "NetBIOS on" : "NetBIOS off");
+		}
+		int total = 0;
+		for (int i = 0; i < na; i++) total += alt[i].len + (i ? 2 : 0);
+		svc_item *use = total <= w - LABEL_WS ? alt : it;
+		int cnt = use == alt ? na : n, used = 0;
+		char row[TEXT_BYTES];
+		snprintf(row, sizeof(row), C_DIM "Services ");
+		int first = 1;
+		for (int i = 0; i < cnt; i++) {
+			int after = used + (used ? 2 : 0) + use[i].len;
+			if (used && after > w - LABEL_WS) { sput(s, row); snprintf(row, sizeof(row), C_DIM "         "); used = 0; after = use[i].len; first = 1; }
+			addf(row, sizeof(row), "%s%s", used ? C_DIM "  " : "", use[i].text);
+			used = after;
+			(void)first;
+		}
+		sput(s, row);
+		if (!(st->update_tag && st->update_tag[0])) {
+			const char *tag = st->update_latest && st->update_latest[0] ? st->update_latest : NULL;
+			char u[96], tagbuf[48];
+			if (!tag) { snprintf(tagbuf, sizeof(tagbuf), "v%s", st->version ? st->version : ""); tag = tagbuf; }
+			if (st->update_mode == 0) snprintf(u, sizeof(u), "off");
+			else {
+				const char *mode = st->update_mode == 2 ? "auto" : "prompt";
+				if (st->update_check == 0 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, not checked yet", mode);
+				else if (st->update_check < 0 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, check failed", mode);
+				else if (st->update_newer) snprintf(u, sizeof(u), "%s, %s pending", mode, tag);
+				else snprintf(u, sizeof(u), "%s, latest %s", mode, tag);
+			}
+			sputf(s, C_DIM "Update   " C_VALUE "%.*s", w - LABEL_WS > 0 ? w - LABEL_WS : 0, u);
+		}
+	}
+	blank_row(s, blanks);
+	/* network */
+	{
+		if (!st->net_ready) wrapped(s, "Network  ", LABEL_WS, C_WARN, st->status ? st->status : "", 2);
+		else {
+			const char *mode = st->dhcp ? " (DHCP)" : " (static)", *ip = st->ip ? st->ip : "";
+			sputf(s, C_DIM "Network  " C_VALUE "%s", st->net_adapter && st->net_adapter[0] ? st->net_adapter : "Network adapter");
+			int show = LABEL_WS + (int)strlen(ip) + (int)strlen(mode) <= w;
+			sputf(s, C_DIM "Address  " C_VALUE "%s%s%s", ip, show ? C_DIM : "", show ? mode : "");
+			sputf(s, C_DIM "Gateway  " C_VALUE "%s", st->gateway && st->gateway[0] ? st->gateway : "unknown");
+		}
+	}
+	blank_row(s, blanks);
+	/* about */
+	{
+		char up[24], text[96];
+		tv_fmt_uptime(up, st->uptime_s);
+		sputf(s, C_DIM "Version  " C_VALUE "v%s%s (%s)", st->version ? st->version : "", st->build_mark ? st->build_mark : "", st->git_hash ? st->git_hash : "");
+		sputf(s, C_DIM "Uptime   " C_VALUE "%s", up);
+		const char *card = st->conf_card ? st->conf_card : "";
+		int room = w - LABEL_WS;
+		const char *col = C_VALUE;
+		if (st->conf_src == TV_CONF_LOADED) {
+			snprintf(text, sizeof(text), "config.ini on %s", card);
+			if ((int)strlen(text) > room) snprintf(text, sizeof(text), "on %s", card);
+		} else if (st->conf_src == TV_CONF_RESTORED) {
+			snprintf(text, sizeof(text), "config.ini restored, on %s", card);
+			if ((int)strlen(text) > room) snprintf(text, sizeof(text), "restored, on %s", card);
+		} else if (st->conf_src == TV_CONF_FIRST) snprintf(text, sizeof(text), "defaults, first start");
+		else { snprintf(text, sizeof(text), "defaults, no card"); col = C_WARN; }
+		sputf(s, C_DIM "Config   %s%.*s", col, room > 0 ? room : 0, text);
+	}
+}
+
+static void status_page(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	int A = rows - 2;
+	if (A < 0) A = 0;
+	sink s = { o, rows, w, 0, 0, 0 };
+	status_body(st, &s, 0);
+	int T = s.idx, blanks = T + 4 <= A, top = 0;
+	if (blanks) T += 4;
+	if (T > A) { top = st->top < 0 ? 0 : st->top; if (top > T - A) top = T - A; }
+	char left[48];
+	if (T > A) snprintf(left, sizeof(left), "Status %d-%d/%d", top + 1, top + A, T);
+	else snprintf(left, sizeof(left), "Status");
+	static const char *const rights[3] = { "X:log B:back Y:settings", "X:log B:back", "B:back" };
+	top_bar(o, rows, w, st, left, rights, 3);
+	sink out = { o, rows, w, top, A, 0 };
+	status_body(st, &out, blanks);
+	o->status_rows = A; o->status_total = T;
+}
+
+/* ---------- the settings page (7.2) ---------- */
+
+static void settings_body(const tv_state *st, sink *s, int blanks)
+{
+	int w = s->w, sel = st->menu_sel, row = 0, wide = w >= 53;
+	int n = st->menu_n > TV_MENU_MAX ? TV_MENU_MAX : st->menu_n, offer = st->update_tag && st->update_tag[0];
+	char t[TEXT_BYTES];
+	if (st->menu_msg && st->menu_msg[0]) wrapped(s, " ", 1, C_WARN, st->menu_msg, 2);
+	if (offer) {
+		const char *mark = sel == row ? C_TITLE ">" C_RESET : " ";
+		if (st->update_ask) sputf(s, "%s " C_NOTICE "A again to install, B cancels", mark);
+		else sputf(s, "%s " C_VALUE "Install %s available", mark, st->update_tag);
+		row++;
+	}
+	blank_row(s, blanks);
+	for (int i = 0; i < n; i++, row++) {
+		const tv_menu_item *m = &st->menu[i];
+		const char *mark = sel == row ? C_TITLE ">" C_RESET : " ";
+		const char *label = wide ? m->label : (m->short_label && m->short_label[0] ? m->short_label : m->label);
+		char val[64];
+		if (m->text) snprintf(val, sizeof(val), C_VALUE "%s", m->text);
+		else snprintf(val, sizeof(val), "%s", m->on ? C_GOOD "on" : C_DIM "off");
+		if (wide) snprintf(t, sizeof(t), "%s " C_LABEL "%-36.36s " "%s%s", mark, label, val, m->changed ? C_WARN "  (changed)" : "");
+		else snprintf(t, sizeof(t), "%s " C_LABEL "%-24.24s " "%s%s", mark, label, val, m->changed ? C_WARN " *" : "");
+		sput(s, t);
+	}
+	sputf(s, "%s " C_VALUE "Save and restart", sel == row ? C_TITLE ">" C_RESET : " ");
+	blank_row(s, blanks);
+	const char *ver = st->version ? st->version : "", *mark = st->build_mark ? st->build_mark : "", *build = st->git_hash ? st->git_hash : "";
+	int room = w - 12 - (int)strlen(ver) - (int)strlen(mark);
+	if (room >= (int)strlen("  (build )") + (int)strlen(build)) sputf(s, C_LABEL " Version   " C_VALUE "v%s%s" C_DIM "  (build %s)", ver, mark, build);
+	else if (room >= (int)strlen(" ()") + (int)strlen(build)) sputf(s, C_LABEL " Version   " C_VALUE "v%s%s" C_DIM " (%s)", ver, mark, build);
+	else sputf(s, C_LABEL " Version   " C_VALUE "v%s%s", ver, mark);
+	const char *key = st->ssh ? (st->ssh_key ? st->ssh_key : "") : "SSH is off";
+	int kl = (int)strlen(key);
+	if (11 + kl <= w) sputf(s, C_LABEL " SSH key   " C_DIM "%s", key);
+	else {
+		sputf(s, C_LABEL " SSH key");
+		for (int i = 0; i < 2 && i * (w - 1) < kl; i++) sputf(s, " " C_DIM "%.*s", w - 1, key + i * (w - 1));
+	}
+}
+
+static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	int A = rows - 2;
+	if (A < 0) A = 0;
+	sink s = { o, rows, w, 0, 0, 0 };
+	settings_body(st, &s, 0);
+	int T = s.idx, blanks = 0, top = 0;
+	if (T + 2 <= A) { blanks = 1; T += 2; }
+	if (T > A) { top = st->menu_top < 0 ? 0 : st->menu_top; if (top > T - A) top = T - A; }
+	char left[48], bar[TEXT_BYTES], t[TEXT_BYTES];
+	if (T > A) snprintf(left, sizeof(left), "Settings %d-%d/%d", top + 1, top + A, T);
+	else snprintf(left, sizeof(left), "Settings");
+	static const char *const tail[4] = { "D-pad, A:change, START:save and restart, B:back", "A:change START:save B:back", "A:change B:back", "B:back" };
+	snprintf(bar, sizeof(bar), C_KEY "%s", left);
+	for (int i = 0; i < 4; i++) {
+		int need = (int)strlen(left) + (i == 0 ? 3 : 1) + (int)strlen(tail[i]);
+		if (need <= w) { snprintf(bar, sizeof(bar), C_KEY "%s%s%s", left, i == 0 ? "   " : " ", tail[i]); break; }
+	}
+	pad_to(bar, sizeof(bar), w);
+	tv_title_row(t, sizeof(t), st, w);
+	put_raw(o, rows, w, t);
+	put_raw(o, rows, w, bar);
+	sink out = { o, rows, w, top, A, 0 };
+	settings_body(st, &out, blanks);
+	o->menu_rows = A; o->menu_total = T;
+}
+
+/* ---------- the Leave? overlay (5.9) ---------- */
+
+enum { LK_NORMAL, LK_RUN, LK_O1, LK_O2, LK_PARA, LK_O3, LK_BAR, LK_PROMPT, LK_AKEY, LK_BKEY };
+typedef struct { int kind; char t[TEXT_BYTES]; } lrow;
+#define LMAX 24
+
+/* the rows of the overlay for a text width tw; box = the 64 column box (adds the B row) */
+static int leave_rows(const tv_state *st, int tw, int box, lrow *r)
+{
+	int n = 0, xf = st->xfers_active < 0 ? 0 : st->xfers_active, sv = st->saves_writing < 0 ? 0 : st->saves_writing;
+	int wait = st->leave_open == 2;
+	tv_leave_state state = tv_leave_step(st->hold_ms, xf, sv);
+	char t[TEXT_BYTES];
+#define ADD(k, ...) do { if (n < LMAX) { r[n].kind = (k); snprintf(r[n].t, sizeof(r[n].t), __VA_ARGS__); n++; } } while (0)
+	if (state == TV_LEAVE_NOW) {
+		ADD(LK_NORMAL, C_VALUE "Nothing is running.");
+		ADD(LK_NORMAL, "%s", "");
+		ADD(LK_NORMAL, C_VALUE "Press START to leave.");
+		if (box) { ADD(LK_NORMAL, "%s", ""); ADD(LK_BKEY, C_VALUE "B:back"); }
+		return n;
+	}
+	tv_leave_counts(t, sizeof(t), xf, sv, box);
+	ADD(LK_RUN, C_VALUE "%s", t);
+	ADD(LK_O1, "%s", "");
+	if (wait) ADD(LK_PARA, C_VALUE "Leaves by itself when done.");
+	else {
+		ADD(LK_O2, C_DIM "Leaving now:");
+		static const char *const paras[2] = { "Transfers: connections are cut, copies are incomplete.", "Save write: may be half written. Restore the backup from .gcremote/backups." };
+		for (int p = 0; p < 2; p++) {
+			if (!(p == 0 ? xf : sv)) continue;
+			int off[8], ln[8], np = wrap_text(paras[p], (int)strlen(paras[p]), tw, tw - 2, off, ln, 8);
+			for (int i = 0; i < np; i++) ADD(LK_PARA, C_VALUE "%s%.*s", i ? "  " : "", ln[i], paras[p] + off[i]);
+		}
+	}
+	ADD(LK_O3, "%s", "");
+	int cells = tv_leave_cells(st->hold_ms, tw);
+	snprintf(t, sizeof(t), "%s%*s" C_KEY "%*s", sv > 0 ? C_ERRBAR : C_WARNBAR, cells, "", tw - cells, "");
+	ADD(LK_BAR, "%s", t);
+	if (st->hold_ms > 0) ADD(LK_PROMPT, C_VALUE "Keep holding START: %d s", tv_leave_secs(st->hold_ms));
+	else if (st->leave_cancelled) ADD(LK_PROMPT, C_WARN "Cancelled");
+	else ADD(LK_PROMPT, C_VALUE "%s", wait ? "Hold START 5 s to leave now" : "Hold START for 5 s to leave");
+	if (!wait) {
+		const char *a = tw >= 35 ? "A:wait for it to finish, then leave" : tw >= 25 ? "A:wait for it, then leave" : "A:wait, then leave";
+		ADD(LK_AKEY, C_VALUE "%s", a);
+	}
+	if (box) ADD(LK_BKEY, C_VALUE "%s", wait ? "B:stop waiting" : "B:back");
+#undef ADD
+	return n;
+}
+
+static void leave_page(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	int tw = w - 2, wait = st->leave_open == 2;
+	lrow r[LMAX];
+	int n = leave_rows(st, tw, 0, r), avail = rows - 2;
+	static const int drop[3] = { LK_O1, LK_O2, LK_O3 };
+	for (int d = 0; d < 3 && n > avail; d++)
+		for (int i = 0; i < n; i++) if (r[i].kind == drop[d]) { memmove(&r[i], &r[i + 1], (size_t)(n - i - 1) * sizeof(lrow)); n--; break; }
+	while (n > avail) {                                       /* still too long: the paragraph rows from the bottom, then the A row */
+		int victim = -1;
+		for (int i = n - 1; i >= 0; i--) if (r[i].kind == LK_PARA) { victim = i; break; }
+		if (victim < 0) for (int i = n - 1; i >= 0; i--) if (r[i].kind == LK_AKEY) { victim = i; break; }
+		if (victim < 0) { for (int i = n - 1; i >= 0; i--) if (r[i].kind == LK_O1 || r[i].kind == LK_O2 || r[i].kind == LK_O3 || r[i].kind == LK_NORMAL) { victim = i; break; } }
+		if (victim < 0) break;
+		memmove(&r[victim], &r[victim + 1], (size_t)(n - victim - 1) * sizeof(lrow)); n--;
+	}
+	tv_leave_state state = tv_leave_step(st->hold_ms, st->xfers_active, st->saves_writing);
+	const char *right = wait ? "B:stop waiting" : "B:back";
+	(void)state;
+	top_bar(o, rows, w, st, wait ? "Waiting to leave" : "Leave gcremote?", &right, 1);
+	for (int i = 0; i < n; i++) {
+		char t[TEXT_BYTES];
+		snprintf(t, sizeof(t), " %s%s", r[i].t, r[i].kind == LK_BAR ? C_RESET : "");
+		put_raw(o, rows, w, t);
+	}
+}
+
+/* the 64 column box over the page that is already in `o` */
+static void leave_box(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	int tw = 42, bw = 46, lm = (w - bw) / 2;
+	lrow r[LMAX];
+	int n = leave_rows(st, tw, 1, r), total = n + 1, top = (rows - total) / 2;
+	int xf = st->xfers_active, sv = st->saves_writing;
+	int nothing = tv_leave_step(st->hold_ms, xf, sv) == TV_LEAVE_NOW;
+	const char *name = st->leave_open == 2 ? "Waiting to leave" : "Leave gcremote?";
+	const char *col = nothing ? C_KEY : sv > 0 ? C_ERRBAR : C_WARNBAR;
+	while (o->n < top + total && o->n < TV_MAX_ROWS) { o->row[o->n][0] = 0; o->n++; }
+	for (int i = 0; i < total; i++) {
+		char t[TEXT_BYTES], body[TEXT_BYTES];
+		if (top + i >= TV_MAX_ROWS) break;
+		if (i == 0) {
+			snprintf(body, sizeof(body), "%s %s", col, name);
+			pad_to(body, sizeof(body), bw);
+			snprintf(t, sizeof(t), "%*s%s" C_RESET, lm, "", body);
+		} else {
+			snprintf(body, sizeof(body), "%s", r[i - 1].t);
+			if (r[i - 1].kind == LK_BAR) { char bar[TEXT_BYTES]; snprintf(bar, sizeof(bar), "%s", body); snprintf(body, sizeof(body), "%s" C_RESET, bar); }
+			else pad_to(body, sizeof(body), tw);
+			snprintf(t, sizeof(t), "%*s" C_KEY " " C_RESET " %s" C_RESET " " C_KEY " " C_RESET, lm, "", body);
+		}
+		int save = o->n;
+		o->n = top + i;
+		put_raw(o, rows, w, t);
+		o->n = save;
+	}
+}
+
+/* ---------- the whole screen ---------- */
 
 void tv_layout(const tv_state *st, tv_screen *o)
 {
-	int rows = st->rows > TV_MAX_ROWS + 1 ? TV_MAX_ROWS + 1 : st->rows;
-	int cols = st->cols > 200 ? 200 : st->cols;
-	o->n = 0; o->log_rows = 0; o->back = 0;
-	title(st, o, rows, cols);
-	if (st->menu_open) { settings(st, o, rows, cols); return; }
-	main_page(st, o, rows, cols);
-
-	unsigned total = tv_count_lines(st->log);
-	int log_rows = rows - 1 - o->n - 1;                       /* minus the separator */
-	if (log_rows < 0) log_rows = 0;
-	int back = st->back < 0 ? 0 : st->back;
-	int maxback = (int)total > log_rows ? (int)total - log_rows : 0;
-	if (back > maxback) back = maxback;
-	char sep[160];
-	if (back) snprintf(sep, sizeof(sep), " Activity, %d lines back (D-pad down: newer) ", back);
-	else snprintf(sep, sizeof(sep), " Activity ");
-	char line[TEXT_BYTES];
-	int dashes = cols - 1 - (int)strlen(sep);
-	snprintf(line, sizeof(line), "%s", sep);
-	for (int i = 0; i < dashes && strlen(line) < sizeof(line) - 1; i++) strcat(line, "-");
-	put(o, rows, cols, C_DIM, "%s", line);
-	o->log_rows = log_rows;
-	o->back = back;
-
-	int end = (int)total - back, start = end - log_rows;
-	if (start < 0) start = 0;
-	const char *p = st->log ? st->log : "";
-	int idx = 0;
-	while (*p && idx < end) {
-		const char *nl = strchr(p, '\n');
-		size_t len = nl ? (size_t)(nl - p) : strlen(p);
-		if (idx >= start) {
-			char text[TEXT_BYTES - 2];
-			if (len > sizeof(text) - 1) len = sizeof(text) - 1;
-			memcpy(text, p, len);
-			text[len] = 0;
-			for (size_t i = 0; i < len; i++)                    /* log text can come from the network (a user name): no escape sequence may reach the console */
-				if ((unsigned char)text[i] == '\t') text[i] = ' ';
-				else if ((unsigned char)text[i] < 0x20 || (unsigned char)text[i] == 0x7f) text[i] = '?';
-			put(o, rows, cols, C_RESET, " %s", text);
-		}
-		idx++;
-		if (!nl) break;
-		p = nl + 1;
+	int rows = st->rows > TV_MAX_ROWS ? TV_MAX_ROWS : st->rows, w = st->cols > MAXCOLS ? MAXCOLS : st->cols;
+	o->n = 0; o->log_rows = 0; o->back = 0; o->status_rows = o->status_total = o->menu_rows = o->menu_total = 0;
+	if (rows < 1 || w < 1) return;
+	if (st->menu_open) settings_page(st, o, rows, w);
+	else if (st->leave_open && !(w >= 64 && rows >= 24)) leave_page(st, o, rows, w);
+	else {
+		if (st->page == TV_PAGE_LOG) log_page(st, o, rows, w);
+		else if (st->page == TV_PAGE_STATUS) status_page(st, o, rows, w);
+		else main_page(st, o, rows, w);
+		if (st->leave_open) leave_box(st, o, rows, w);
 	}
+	if (o->n > rows) o->n = rows;
 }
 
 /* ---------- scrolling ---------- */

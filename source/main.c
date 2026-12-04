@@ -2040,7 +2040,7 @@ static void draw_screen(void)
 	tv_state *st = &tv_st;
 	memset(st, 0, sizeof(*st));
 	st->cols = scr_cols; st->rows = scr_rows;
-	st->version = VERSION; st->build = BUILD;
+	st->version = VERSION; st->build_mark = ""; st->git_hash = BUILD;     /* step 3e fills the real build mark and git hash */
 	st->net_ready = server_ready; st->status = status_text;
 	st->ip = localip; st->host = host_name;
 	st->dhcp = cfg.dhcp; st->netbios = cfg.netbios; st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
@@ -2052,7 +2052,7 @@ static void draw_screen(void)
 	st->save_note = tv_save_note;
 	st->update_tag = update_offer[0] && !update_tv_later ? update_offer : NULL;
 	st->log = copy;
-	st->menu_open = menu_open; st->menu_pos = menu_pos; st->menu_msg = menu_msg;
+	st->menu_open = menu_open; st->menu_sel = menu_pos; st->menu_msg = menu_msg;
 	st->menu_n = MENU_N < TV_MENU_MAX ? MENU_N : TV_MENU_MAX;
 	for (int i = 0; i < st->menu_n; i++) {
 		st->menu[i].label = menu_items[i].label;
