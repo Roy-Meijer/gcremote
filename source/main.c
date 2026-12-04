@@ -104,9 +104,10 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int gb_player, rom_cache;             /* [gameboy] player: GBPL_OFF / GBPL_GBA / GBPL_GB; [backup] cache_roms */
 	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
+	int margin;                           /* [screen] margin: percent of the picture left empty on EACH side, 0..15 */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 0, 20, 1 };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 0, 20, 1, 10 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -119,7 +120,8 @@ static int ssh_ready;                     /* 0 not (yet) started, 1 running, -1 
 static char update_offer[48];             /* tag of a newer release waiting for an answer (prompt mode), "" = none */
 static atomic_int update_go;              /* the TV said yes to the offer */
 #ifndef GCREMOTE_HOST
-static int update_tv_later;               /* the TV said later: it stops showing the offer (shells still ask) */
+static int update_tv_later;               /* B on the home page hid the update notice until the next start */
+static int tv_update_ask;                 /* the first A on the settings Install row was pressed: the install waits for a second A */
 static char tv_save_note[80];             /* "<save> on <folder>" while a save write is unfinished (hot-swap work fills it), "" = none */
 #endif
 static char launch_path[128] = "unknown";
@@ -2022,49 +2024,91 @@ static void *accept_thread(void *arg)
 /* ---------- settings menu (Y on the controller) ---------- */
 #ifndef GCREMOTE_HOST
 
-typedef struct { const char *label, *section, *key; int *val; } menu_item;
+enum { MENU_BOOL, MENU_MARGIN };
+typedef struct { const char *label, *short_label, *section, *key; int *val; int kind; } menu_item;
 static const menu_item menu_items[] = {
-	{ "FTP", "ftp", "enabled", &cfg.ftp },
-	{ "SSH and SFTP", "ssh", "enabled", &cfg.ssh },
-	{ "SMB (Windows file sharing)", "smb", "enabled", &cfg.smb },
-	{ "SMB guests", "smb", "guest", &cfg.smb_guest },
-	{ "Network name (NetBIOS)", "netbios", "enabled", &cfg.netbios },
-	{ "Clock from the internet", "clock", "sync", &cfg.clock_sync },
-	{ "DHCP (off: address in config.ini)", "network", "dhcp", &cfg.dhcp },
-	{ "Back up saves before a change", "backup", "autobackup_saves", &cfg.save_backup },
-	{ "Keep cartridge ROMs on the card", "backup", "cache_roms", &cfg.rom_cache },
-	{ "Uploads replace saves", "memcard", "replace", &cfg.mc_replace },
-	{ "GBA on the link cable", "gba", "enabled", &cfg.gba },
+	{ "FTP", "FTP", "ftp", "enabled", &cfg.ftp, MENU_BOOL },
+	{ "SSH and SFTP", "SSH and SFTP", "ssh", "enabled", &cfg.ssh, MENU_BOOL },
+	{ "SMB (Windows file sharing)", "SMB (Windows sharing)", "smb", "enabled", &cfg.smb, MENU_BOOL },
+	{ "SMB guests", "SMB guests", "smb", "guest", &cfg.smb_guest, MENU_BOOL },
+	{ "Network name (NetBIOS)", "NetBIOS name", "netbios", "enabled", &cfg.netbios, MENU_BOOL },
+	{ "Clock from the internet", "Clock from the internet", "clock", "sync", &cfg.clock_sync, MENU_BOOL },
+	{ "DHCP (off: address in config.ini)", "DHCP (off: fixed IP)", "network", "dhcp", &cfg.dhcp, MENU_BOOL },
+	{ "Back up saves before a change", "Back up saves first", "backup", "autobackup_saves", &cfg.save_backup, MENU_BOOL },
+	{ "Keep cartridge ROMs on the card", "Keep cartridge ROMs", "backup", "cache_roms", &cfg.rom_cache, MENU_BOOL },
+	{ "Uploads replace saves", "Uploads replace saves", "memcard", "replace", &cfg.mc_replace, MENU_BOOL },
+	{ "GBA on the link cable", "GBA on the link cable", "gba", "enabled", &cfg.gba, MENU_BOOL },
+	{ "Screen margin (A: test picture)", "Screen margin (A: test)", "screen", "margin", &cfg.margin, MENU_MARGIN },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
-static int menu_open, menu_pos, menu_val[MENU_N];
+/* menu_pos counts the rows you can stop on: the Install row first while an update is offered, then the items, then "Save and restart" */
+static int menu_open, menu_pos, menu_top, menu_val[MENU_N];
 static const char *menu_msg = "";
+static u32 tv_update_ask_since;                 /* when the first A on the Install row was pressed */
 
-static void menu_key(u32 down)
+/* the margin in percent per side: the value being changed while the settings page is open, else the saved one */
+static int margin_in_use(void)
+{
+	int v = cfg.margin;
+	if (menu_open) for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) v = menu_val[i];
+	return v < 0 ? 0 : v > 15 ? 15 : v;
+}
+
+/* `shown`, `total` and `sel0` are what the last drawing said about the page: the rows it showed, the rows it has and the body row of the first selectable row */
+static void menu_key(u32 down, int shown, int total, int sel0)
 {
 	if (!menu_open) {
 		if (!(down & PAD_BUTTON_Y)) return;
 		for (int i = 0; i < MENU_N; i++) menu_val[i] = *menu_items[i].val;
 		menu_open = 1;
-		menu_pos = 0;
+		menu_pos = 0;                         /* the Install row when there is one, else the first item */
+		menu_top = 0;
 		menu_msg = "";
+		tv_update_ask = 0;
 		return;
 	}
-	if (down & PAD_BUTTON_UP) menu_pos = (menu_pos + MENU_N) % (MENU_N + 1);
-	if (down & PAD_BUTTON_DOWN) menu_pos = (menu_pos + 1) % (MENU_N + 1);
-	if (down & PAD_BUTTON_B) { menu_open = 0; return; }
-	if ((down & PAD_BUTTON_A) && menu_pos < MENU_N) {
-		if (menu_items[menu_pos].val == &cfg.dhcp && menu_val[menu_pos] && !conf_ip(cfg.address))
-			menu_msg = "Put address, netmask and gateway in config.ini first";
-		else menu_val[menu_pos] = !menu_val[menu_pos];
+	if (!down) return;
+	int off = update_offer[0] ? 1 : 0, nrow = off + MENU_N + 1;
+	/* the update key helper first: the Install row asks on the first A and installs on the second; any other key cancels the ask */
+	int key = (down & PAD_BUTTON_A) ? TV_KEY_A : (down & PAD_BUTTON_B) ? TV_KEY_B : TV_KEY_OTHER;
+	int r = tv_update_key(&tv_update_ask, &update_tv_later, off, off && menu_pos == 0 ? TV_UPD_ROW : TV_UPD_MENU, key);
+	if (r == TV_UPD_CONSUMED) { if (tv_update_ask) tv_update_ask_since = now_ms() ? now_ms() : 1; return; }
+	if (r == TV_UPD_INSTALL) { update_go = 1; menu_open = 0; return; }       /* the same install the A key of the home page ran before; unsaved changes are dropped */
+	int move = ((down & PAD_BUTTON_DOWN) ? 1 : 0) - ((down & PAD_BUTTON_UP) ? 1 : 0);
+	if (move) {                                                                 /* the cursor stops at the first and the last row; the view follows it */
+		if (move > 0 && menu_pos == nrow - 1 && menu_top + shown < total) menu_top++;     /* down on "Save and restart": Version and the SSH key come into view */
+		else if (move < 0 && menu_pos == 0 && menu_top > 0) menu_top--;
+		menu_pos += move;
+		if (menu_pos < 0) menu_pos = 0;
+		if (menu_pos > nrow - 1) menu_pos = nrow - 1;
+		menu_top = tv_menu_top(sel0 + menu_pos, menu_top, shown, total);
 	}
-	if ((down & PAD_BUTTON_START) || ((down & PAD_BUTTON_A) && menu_pos == MENU_N)) {
-		for (int i = 0; i < MENU_N; i++)
-			if (menu_val[i] != *menu_items[i].val && conf_set(menu_items[i].section, menu_items[i].key, menu_val[i] ? "on" : "off")) {
+	int it = menu_pos - off;                                                    /* the item under the cursor: -1 Install row, MENU_N "Save and restart" */
+	if (down & PAD_BUTTON_B) { menu_open = 0; tv_update_ask = 0; return; }
+	if (it >= 0 && it < MENU_N && menu_items[it].kind == MENU_MARGIN) {
+		if ((down & PAD_BUTTON_LEFT) && menu_val[it] > 0) menu_val[it]--;
+		if ((down & PAD_BUTTON_RIGHT) && menu_val[it] < 15) menu_val[it]++;
+	}
+	if ((down & PAD_BUTTON_A) && it >= 0 && it < MENU_N && menu_items[it].kind == MENU_BOOL) {
+		if (menu_items[it].val == &cfg.dhcp && menu_val[it] && !conf_ip(cfg.address))
+			menu_msg = "Put address, netmask and gateway in config.ini first";
+		else menu_val[it] = !menu_val[it];
+	}
+	if ((down & PAD_BUTTON_START) || ((down & PAD_BUTTON_A) && it == MENU_N)) {
+		int restart = 0;
+		for (int i = 0; i < MENU_N; i++) {
+			if (menu_val[i] == *menu_items[i].val) continue;
+			char v[8];
+			if (menu_items[i].kind == MENU_MARGIN) snprintf(v, sizeof(v), "%d", menu_val[i]);
+			else { snprintf(v, sizeof(v), "%s", menu_val[i] ? "on" : "off"); restart = 1; }
+			if (conf_set(menu_items[i].section, menu_items[i].key, v)) {
 				menu_msg = "Could not write config.ini";
 				return;
 			}
+		}
+		for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) cfg.margin = menu_val[i];     /* the margin works without a restart */
 		say("Settings saved\n");
+		if (!restart) { menu_open = 0; tv_update_ask = 0; return; }
 		static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
 		const char *why = restart_self(&fi);
 		if (why) { say("Restart: %s\n", why); menu_msg = "Saved. Start gcremote again to use them"; }
@@ -2078,11 +2122,8 @@ static tv_state tv_st;
 static tv_screen tv_cur, tv_old;
 static tv_scroll tv_sc;
 static int tv_page;                             /* TV_PAGE_MAIN, TV_PAGE_STATUS or TV_PAGE_LOG; the settings page is drawn over any of them */
-static int tv_update_ask;                          /* the install waits for a second A (the settings page, step 4) */
 static tv_geom tv_g, tv_g_last;                 /* the text grid of the video mode in use, and the one the screen was last drawn with */
 
-/* the margin in percent per side (step 4 makes it a setting) */
-static int margin_in_use(void) { return 10; }
 #endif
 
 static void draw_screen(void)
@@ -2134,12 +2175,15 @@ static void draw_screen(void)
 		}
 		st->up_bps = up_bps; st->down_bps = down_bps;
 	}
-	st->menu_open = menu_open; st->menu_sel = menu_pos; st->menu_msg = menu_msg;
+	st->menu_open = menu_open; st->menu_sel = menu_pos; st->menu_top = menu_top; st->menu_msg = menu_msg;
 	st->menu_n = MENU_N < TV_MENU_MAX ? MENU_N : TV_MENU_MAX;
+	static char margin_text[8];
 	for (int i = 0; i < st->menu_n; i++) {
 		st->menu[i].label = menu_items[i].label;
+		st->menu[i].short_label = menu_items[i].short_label;
 		st->menu[i].on = menu_val[i];
 		st->menu[i].changed = menu_val[i] != *menu_items[i].val;
+		if (menu_items[i].kind == MENU_MARGIN) { snprintf(margin_text, sizeof(margin_text), "%d%%", menu_val[i]); st->menu[i].text = margin_text; }
 	}
 	st->ssh_key = ssh_fingerprint;
 
@@ -2442,12 +2486,13 @@ int main(int argc, char **argv)
 		PAD_ScanPads();
 		u32 down = PAD_ButtonsDown(0);
 #ifndef GCREMOTE_HOST
-		if (menu_open || (down & PAD_BUTTON_Y)) { menu_key(down); if (down) draw_screen(); }
+		int menu_took = menu_open || (down & PAD_BUTTON_Y);                   /* the settings page owns the buttons, also the one that closes it */
+		if (menu_took) { menu_key(down, tv_cur.menu_rows, tv_cur.menu_total, tv_cur.menu_sel0); if (down) draw_screen(); }
 		else
 #endif
 		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
 #ifndef GCREMOTE_HOST
-		if (!menu_open) {                                                     /* B hides the update notice on the home page; X and B change the page (5.5, 5.7) */
+		if (!menu_open && !menu_took) {                                       /* B hides the update notice on the home page; X and B change the page (5.5, 5.7) */
 			int key = (down & PAD_BUTTON_B) ? TV_KEY_B : (down & PAD_BUTTON_A) ? TV_KEY_A : (down & PAD_BUTTON_X) ? TV_KEY_X : TV_KEY_OTHER;
 			int r = tv_update_key(&tv_update_ask, &update_tv_later, update_offer[0] != 0, tv_page == TV_PAGE_MAIN ? TV_UPD_MAIN : TV_UPD_OTHER, key);
 			if (r == TV_UPD_CONSUMED) draw_screen();
@@ -2466,6 +2511,9 @@ int main(int argc, char **argv)
 			                !!(held & PAD_BUTTON_RIGHT), PAD_SubStickY(0) };
 			if (tv_scroll_keys(&tv_sc, &in, now_ms(), tv_cur.log_rows > 1 ? tv_cur.log_rows - 1 : 1)) draw_screen();
 		}
+#endif
+#ifndef GCREMOTE_HOST
+		if (tv_update_ask && now_ms() - tv_update_ask_since >= 10000) { tv_update_ask = 0; draw_screen(); }      /* 10 seconds without the second A cancel the ask */
 #endif
 		update_tick();
 		di_idle_tick();

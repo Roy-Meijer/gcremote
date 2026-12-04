@@ -113,9 +113,10 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | `[backup]` | `autobackup_saves` (on: copy a save before it is replaced or deleted), `save_backups_kept` (per save, 0 keeps all), `cache_roms` (off: copying a cartridge ROM always reads the cartridge), `target` (`\\pc\share\folder`), `user`, `password`: copy every save backup to a PC or NAS |
 | `[disc]` | `enabled`: look for the original disc drive |
 | `[gba]` | `enabled`: look for a GBA on the link cable |
+| `[screen]` | `margin`: the empty border around the text in percent of the picture on each side (0 to 15, default 10). In the settings menu (Y) use Left and Right on "Screen margin"; it works at once, without a restart. A TV that cuts off the edges needs a larger margin |
 | `[gameboy]` | `player`: `gb` (GBA and Game Boy cartridges in a Game Boy Player), `gba` (GBA only) or `off` |
 | `[cards]` | `sd_sectors`: SD card sectors per read (8 to 128; more is faster, some adapters fail at 64). `bench <file>` measures it |
-| `[update]` | `mode`: `off` (never looks by itself), `prompt` (the default: asks when a newer release exists, at an SSH login and on the TV where A installs) or `auto` (installs without asking); `repo`: the GitHub repository it looks in. It looks about a minute after the start and then daily; the `update` command always works |
+| `[update]` | `mode`: `off` (never looks by itself), `prompt` (the default: asks when a newer release exists, at an SSH login, and on the TV as a grey line on the home page: B hides it until the next start; to install it from the TV press Y, A on the first row `Install` and A again to confirm) or `auto` (installs without asking); `repo`: the GitHub repository it looks in. It looks about a minute after the start and then daily; the `update` command always works |
 
 Also in `.gcremote/`: `config-example.ini` (every setting with its explanation, always the current one), the SSH host key and `backups/`.
 When gcremote is updated, settings that are new are added to your `config.ini` with their explanation; your own values are kept.
@@ -149,6 +150,8 @@ Build instructions, the tests and the developer tools are in [DEVELOPING.md](DEV
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+TV font: font8x8 by Daniel Hepper (public domain), based on the IBM VGA font.
 
 The ethernet icon in the banner is from Bootstrap Icons (https://icons.getbootstrap.com), Copyright (c) 2019-2024 The Bootstrap Authors, used under the MIT License. The icon was modified to a square frame (square corners instead of rounded ones).
 
