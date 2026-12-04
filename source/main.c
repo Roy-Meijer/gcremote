@@ -2077,6 +2077,8 @@ static void menu_key(u32 down)
 static tv_state tv_st;
 static tv_screen tv_cur, tv_old;
 static tv_scroll tv_sc;
+static int tv_page;                             /* TV_PAGE_MAIN, TV_PAGE_STATUS or TV_PAGE_LOG; the settings page is drawn over any of them */
+static int tv_update_ask;                          /* the install waits for a second A (the settings page, step 4) */
 static tv_geom tv_g, tv_g_last;                 /* the text grid of the video mode in use, and the one the screen was last drawn with */
 
 /* the margin in percent per side (step 4 makes it a setting) */
@@ -2117,7 +2119,7 @@ static void draw_screen(void)
 	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
 	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns; st->smb_max = SMB_MAX_CLIENTS;
 	st->save_note = tv_save_note;
-	st->update_tag = update_offer[0] && !update_tv_later ? update_offer : NULL;
+	st->update_tag = update_offer[0] ? update_offer : NULL; st->update_hidden = update_tv_later; st->update_ask = tv_update_ask; st->page = tv_page;
 	st->log = copy;
 	{                                                                /* the speeds: the average of the last second, worked out once a second (5.3) */
 		static u32 net_t0, net_tx0, net_rx0;
@@ -2445,11 +2447,20 @@ int main(int argc, char **argv)
 #endif
 		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
 #ifndef GCREMOTE_HOST
-		if (!menu_open && update_offer[0] && !update_tv_later) {              /* the offer of a newer release */
-			if (down & PAD_BUTTON_A) update_go = 1;
-			else if (down & PAD_BUTTON_B) { update_tv_later = 1; draw_screen(); }
+		if (!menu_open) {                                                     /* B hides the update notice on the home page; X and B change the page (5.5, 5.7) */
+			int key = (down & PAD_BUTTON_B) ? TV_KEY_B : (down & PAD_BUTTON_A) ? TV_KEY_A : (down & PAD_BUTTON_X) ? TV_KEY_X : TV_KEY_OTHER;
+			int r = tv_update_key(&tv_update_ask, &update_tv_later, update_offer[0] != 0, tv_page == TV_PAGE_MAIN ? TV_UPD_MAIN : TV_UPD_OTHER, key);
+			if (r == TV_UPD_CONSUMED) draw_screen();
+			else if (key == TV_KEY_X || key == TV_KEY_B) {
+				int np = tv_page_key(tv_page, key);
+				if (np != tv_page) {
+					tv_page = np;
+					if (np == TV_PAGE_LOG) tv_sc.back = 0;                    /* the log page starts at the newest entries */
+					draw_screen();
+				}
+			}
 		}
-		if (!menu_open) {                                                     /* scroll back through the activity */
+		if (!menu_open && tv_page == TV_PAGE_LOG) {                           /* scroll back through the log: only on the log page */
 			u32 held = PAD_ButtonsHeld(0);
 			tv_input in = { !!(held & PAD_BUTTON_UP), !!(held & PAD_BUTTON_DOWN), !!(held & PAD_BUTTON_LEFT),
 			                !!(held & PAD_BUTTON_RIGHT), PAD_SubStickY(0) };
