@@ -302,6 +302,38 @@ try: hold.close()
 except Exception: pass
 sa.stop()
 
+# a slow SMB write (longer than the idle window) holds the automatic update back; it comes after the write is done
+nx = lambda r: os.path.join(r, "flippyroot", "apps", "gcremote", "default-next.dol")
+sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="5000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500",
+            GCREMOTE_TEST_UPDATE_IDLE_MS="2500", GCREMOTE_TEST_SMB_WRITE_MS="7000"), ini="[update]\nmode = auto\n[smb]\nguest = on\n")
+open(os.path.join(sa.run, "up.bin"), "wb").write(b"x" * 4000)
+sm = subprocess.Popen(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gc", "-m", "SMB3", "-N", "-c", "put %s /flippy/up.bin" % os.path.join(sa.run, "up.bin")],
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+time.sleep(6.5)                                                                   # the first look at GitHub (5 s) fell inside the write
+t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
+check("mode = auto during a slow SMB write: not installed, the log says why", sa.p.poll() is None and "nobody is busy" in t and not os.path.exists(nx(sa.run)), t[-400:])
+smout = sm.communicate(timeout=30)[0].decode(errors="replace")
+check("... the upload itself finished", os.path.exists(os.path.join(sa.run, "flippyroot", "up.bin")) and os.path.getsize(os.path.join(sa.run, "flippyroot", "up.bin")) == 4000, smout)
+code = sa.p.wait(20) if sa.p.poll() is None else sa.p.returncode
+check("... and after the write (plus the window) the update is installed", code == 77, code)
+sa.stop()
+
+# busy again after the download: the automatic update does not start, cleans up, and comes later
+sa = Server("flippy:/apps/gcremote/default.dol", env=dict(fast, GCREMOTE_TEST_UPDATE_MS="1000", GCREMOTE_TEST_UPDATE_RETRY_MS="1500",
+            GCREMOTE_TEST_UPDATE_IDLE_MS="4000", GCREMOTE_TEST_UPDATE_PRESTART_MS="6000"), ini="[update]\nmode = auto\n")
+time.sleep(3)                                                                     # looked at about 1.5 s, downloaded, waiting before the start until about 8 s
+hold = _ft.FTP()
+hold.connect("127.0.0.1", PORT, timeout=20); hold.login("a", "b"); hold.nlst("/")
+time.sleep(4)
+t = open(os.path.join(sa.run, "server.log"), errors="replace").read()
+check("busy again right before the start: not started, the log says so", sa.p.poll() is None and "someone started a transfer or command" in t, t[-400:])
+check("... the downloaded file and the notes are gone again", not os.path.exists(nx(sa.run)) and not os.path.exists(os.path.join(sa.run, "flippyroot", ".gcremote", "update"))
+      and not os.path.exists(os.path.join(sa.run, "flippyroot", ".gcremote", "update-tried")))
+hold.quit()
+code = sa.p.wait(25) if sa.p.poll() is None else sa.p.returncode
+check("... and when it is quiet again the update is installed", code == 77, code)
+sa.stop()
+
 # update-tried that cannot be read (not "missing") or written: nothing is installed by itself
 ut = tempfile.mkdtemp(prefix="websrv.", dir=PARENT)
 os.makedirs(os.path.join(ut, "flippyroot", ".gcremote", "update-tried"))                 # a folder where the file should be: a read fails, but not with "missing"

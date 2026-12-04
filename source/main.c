@@ -98,7 +98,9 @@ static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
-static atomic_uint smb_last_op;           /* when an SMB client last opened, read or wrote a file (ms since start; 0 = never) */
+static atomic_uint smb_last_op;           /* when an SMB client last started or finished an open, close, read or write (ms since start; 0 = never) */
+static atomic_int smb_ops;                /* SMB opens, closes, reads and writes running right now */
+static atomic_int smb_write_open;         /* SMB files open for writing (a card or save is held in RAM until the close) */
 static int sockets_in_use(void);
 static char ssh_fingerprint[64] = "(no key yet)";
 static int ssh_ready;                     /* 0 not (yet) started, 1 running, -1 failed */

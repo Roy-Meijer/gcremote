@@ -158,6 +158,7 @@ static int smb_io_close(smb_open *h)
 	int r = 0;
 	smb_ra_drop(h);
 	if (h->mode) r = v_close(&h->vf);
+	if (h->mode == 2) atomic_fetch_sub(&smb_write_open, 1);
 	h->mode = 0;
 	return r;
 }
@@ -170,6 +171,7 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 	int r = v_open(h->path, &h->vf, h->fi, write, write && !truncate);
 	if (r) return r;
 	h->mode = write ? 2 : 1;
+	if (write) atomic_fetch_add(&smb_write_open, 1);
 	if (!write || truncate) h->size = h->vf.size;
 	return 0;
 }
@@ -412,9 +414,8 @@ static int smb_pipe_write(smb_open *h, const u8 *data, int n)
 
 /* ---------- open / close ---------- */
 
-static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_create_request *req, struct smb2_create_reply *rep)
+static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_create_request *req, struct smb2_create_reply *rep)
 {
-	smb_last_op = now_ms() | 1;
 	char path[PATH_MAX_LEN];
 	if (req->name && !strcasecmp(req->name, "srvsvc")) {
 		smb_open *h = NULL;
@@ -495,7 +496,7 @@ static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct
 	return 0;
 }
 
-static int smb_close(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_close_request *req, struct smb2_close_reply *rep)
+static int smb_close_run(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_close_request *req, struct smb2_close_reply *rep)
 {
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_CLOSE, SMB2_STATUS_FILE_CLOSED);
@@ -511,9 +512,8 @@ static int smb_close(struct smb2_server *srv, struct smb2_context *smb2, struct 
 
 /* ---------- data ---------- */
 
-static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_read_request *req, struct smb2_read_reply *rep)
+static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_read_request *req, struct smb2_read_reply *rep)
 {
-	smb_last_op = now_ms() | 1;
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_FILE_CLOSED);
 	if (h->pipe) {
@@ -557,9 +557,8 @@ static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct s
 	return 0;
 }
 
-static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_write_request *req, struct smb2_write_reply *rep)
+static int smb_write_run(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_write_request *req, struct smb2_write_reply *rep)
 {
-	smb_last_op = now_ms() | 1;
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_FILE_CLOSED);
 	if (h->pipe) {
@@ -899,6 +898,27 @@ static int smb_ioctl(struct smb2_server *srv, struct smb2_context *smb2, struct 
 	if (req->ctl_code == SMB2_FSCTL_DFS_GET_REFERRALS || req->ctl_code == SMB2_FSCTL_DFS_GET_REFERRALS_EX)
 		return smb_fail(smb2, SMB2_IOCTL, SMB2_STATUS_FS_DRIVER_REQUIRED);
 	return smb_fail(smb2, SMB2_IOCTL, SMB2_STATUS_NOT_SUPPORTED);
+}
+
+/* An SMB operation running, or one that finished less than a minute ago, or a file open for writing, keeps an
+ * automatic update away (update_busy): the restart would drop a card or save held in RAM until the handle is closed */
+static void smb_op_begin(void) { atomic_fetch_add(&smb_ops, 1); smb_last_op = now_ms() | 1; }
+static void smb_op_end(void) { smb_last_op = now_ms() | 1; atomic_fetch_sub(&smb_ops, 1); }
+static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_create_request *req, struct smb2_create_reply *rep)
+{ smb_op_begin(); int r = smb_create_run(srv, smb2, req, rep); smb_op_end(); return r; }
+static int smb_close(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_close_request *req, struct smb2_close_reply *rep)
+{ smb_op_begin(); int r = smb_close_run(srv, smb2, req, rep); smb_op_end(); return r; }
+static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_read_request *req, struct smb2_read_reply *rep)
+{ smb_op_begin(); int r = smb_read_run(srv, smb2, req, rep); smb_op_end(); return r; }
+static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_write_request *req, struct smb2_write_reply *rep)
+{
+	smb_op_begin();
+#ifdef GCREMOTE_HOST
+	if (getenv("GCREMOTE_TEST_SMB_WRITE_MS")) usleep(atoi(getenv("GCREMOTE_TEST_SMB_WRITE_MS")) * 1000);   /* a slow write */
+#endif
+	int r = smb_write_run(srv, smb2, req, rep);
+	smb_op_end();
+	return r;
 }
 
 static struct smb2_server_request_handlers smb_handlers = {
