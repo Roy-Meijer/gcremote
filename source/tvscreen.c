@@ -213,6 +213,9 @@ void tv_layout(const tv_state *st, tv_screen *o)
 			if (len > sizeof(text) - 1) len = sizeof(text) - 1;
 			memcpy(text, p, len);
 			text[len] = 0;
+			for (size_t i = 0; i < len; i++)                    /* log text can come from the network (a user name): no escape sequence may reach the console */
+				if ((unsigned char)text[i] == '\t') text[i] = ' ';
+				else if ((unsigned char)text[i] < 0x20 || (unsigned char)text[i] == 0x7f) text[i] = '?';
 			put(o, rows, cols, C_RESET, " %s", text);
 		}
 		idx++;

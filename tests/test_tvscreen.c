@@ -112,6 +112,20 @@ int main(int argc, char **argv)
 	st = base(27); folders(&st, 4, four); st.log = idle_log;
 	run(dir, "idle", &st);
 
+	st = base(27); folders(&st, 4, four);                           /* a user name with escape sequences must not reach the console */
+	st.log = "SMB: login \x1b[2J\x1b[1;1Hfake line\x07\tx\x7f from PC\r\nSMB: login ok\n";
+	run(dir, "escape", &st);
+	{
+		static tv_screen e;
+		tv_layout(&st, &e);
+		int stray = 0;
+		for (int i = 0; i < e.n; i++) {
+			const char *r = e.row[i];
+			if (strstr(r, "login ")) for (const char *q = strstr(r, "login ") + 6; *q; q++) if ((unsigned char)*q < 0x20 && *q != 0x1b) stray++;
+		}
+		CHECK(!stray, "control bytes left in a log row: %d", stray);
+	}
+
 	const char *nine[] = { "flippy", "sd-slot-a", "sd-slot-b", "sd2sp2", "memcard-a", "memcard-b", "gcloader", "gb-player", "disc" };
 	char *log200 = mklog(200, 60);
 	st = base(27); folders(&st, 9, nine); st.folders[2].busy = 1;
@@ -215,6 +229,16 @@ int main(int argc, char **argv)
 		CHECK(sc.back == 0, "back to newest after a minute: %d", sc.back);
 		sc.back = 4; sc.seen = 50; tv_scroll_follow(&sc, 40, 1000 + 60000);
 		CHECK(sc.back == 4 && sc.seen == 40, "log shrank: back %d", sc.back);
+
+		/* a full ring: the lines kept stay at 100, a running counter still goes up: the scrolled view stays on the same text */
+		memset(&sc, 0, sizeof(sc));
+		sc.back = 10; sc.seen = 1000; sc.last_key = 5000;
+		for (unsigned said = 1001; said <= 1005; said++) tv_scroll_follow(&sc, said, 5100);
+		CHECK(sc.back == 15 && sc.seen == 1005, "full ring, running counter: back %d seen %u", sc.back, sc.seen);
+		tv_scroll sc2; memset(&sc2, 0, sizeof(sc2));
+		sc2.back = 10; sc2.seen = 100; sc2.last_key = 5000;
+		for (int k = 0; k < 5; k++) tv_scroll_follow(&sc2, 100, 5100);        /* what a flat line count gives: the view drifts */
+		CHECK(sc2.back == 10, "flat count does not follow (the bug this replaces): back %d", sc2.back);
 
 		st = base(27); st.log = log200; st.back = 500;
 		static tv_screen o;
