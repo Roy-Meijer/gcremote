@@ -414,6 +414,7 @@ static int smb_pipe_write(smb_open *h, const u8 *data, int n)
 
 static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_create_request *req, struct smb2_create_reply *rep)
 {
+	smb_last_op = now_ms() | 1;
 	char path[PATH_MAX_LEN];
 	if (req->name && !strcasecmp(req->name, "srvsvc")) {
 		smb_open *h = NULL;
@@ -512,6 +513,7 @@ static int smb_close(struct smb2_server *srv, struct smb2_context *smb2, struct 
 
 static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_read_request *req, struct smb2_read_reply *rep)
 {
+	smb_last_op = now_ms() | 1;
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_FILE_CLOSED);
 	if (h->pipe) {
@@ -557,6 +559,7 @@ static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct s
 
 static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_write_request *req, struct smb2_write_reply *rep)
 {
+	smb_last_op = now_ms() | 1;
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_FILE_CLOSED);
 	if (h->pipe) {
@@ -567,7 +570,7 @@ static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct 
 	if (h->isdir || !h->want_write) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_ACCESS_DENIED);
 	int r = smb_io_open(h, 1, 0);
 	if (r) return smb_fail(smb2, SMB2_WRITE, smb_status(r));
-	if (req->offset + req->length > 0xFFFFFFFFULL) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
+	if ((u64)req->offset > 0xFFFFFFFFULL || (u64)req->length > 0xFFFFFFFFULL - (u64)req->offset) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
 	u8 *buf = memalign(32, (req->length + 31) & ~31);       /* the FlippyDrive wants aligned buffers */
 	if (!buf) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_INSUFFICIENT_RESOURCES);
 	memcpy(buf, req->buf, req->length);

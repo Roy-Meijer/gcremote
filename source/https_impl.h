@@ -488,9 +488,13 @@ static const char *update_install(const release_info *ri, flippyfileinfo *fi, te
 	free(m.buf);
 	char marker[2 * PATH_MAX_LEN + 4];
 	int n = snprintf(marker, sizeof(marker), "%s\n%s\n", next, target);
-	if (!err && conf_write("update", (const u8 *)marker, n)) err = "could not save the update note";
+	/* automatic mode never installs a tag twice: if that cannot be noted, nothing is installed (a build that crashes would come back every day) */
+	if (!err && conf_write("update-tried", (const u8 *)ri->tag, (int)strlen(ri->tag)) && auto_mode) err = "could not write update-tried, so it is not installed by itself";
+	if (!err && conf_write("update", (const u8 *)marker, n)) {
+		err = "could not save the update note";
+		if (auto_mode) conf_remove("update-tried");
+	}
 	if (!err) {
-		conf_write("update-tried", (const u8 *)ri->tag, (int)strlen(ri->tag));   /* automatic mode never installs this tag again */
 		say("Update %s saved as %s\n", ri->tag, next);
 		update_note(t, "Starting %s. It replaces %s once it has run for a minute.\n", ri->tag, target);
 		u32 len;
@@ -530,13 +534,20 @@ static release_info update_ri_get(void)
 	return ri;
 }
 
-/* a save write or any open connection: an update of its own accord waits */
+/* a save write, a transfer or command running, or one that finished less than a minute ago: an update of its own
+ * accord waits. An idle connection does not count (a Windows mapped drive keeps an SMB connection for days, a shell
+ * can stay logged in). */
 static int update_busy(void)
 {
-	int n = saves_writing + smb_conns;
-	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
-	for (int i = 0; i < MAX_SSH; i++) n += sshs[i].active;
-	return n > 0;
+	u32 window = 60000, now = now_ms();
+#ifdef GCREMOTE_HOST
+	if (getenv("GCREMOTE_TEST_UPDATE_IDLE_MS")) window = atoi(getenv("GCREMOTE_TEST_UPDATE_IDLE_MS"));
+#endif
+	if (saves_writing > 0) return 1;
+	if (smb_last_op && now - smb_last_op < 5000) return 1;          /* an SMB read, write or open just now */
+	for (int i = 0; i < MAX_SESSIONS; i++) if (sessions[i].active && (sessions[i].in_cmd || now - sessions[i].last_cmd < window)) return 1;
+	for (int i = 0; i < MAX_SSH; i++) if (sshs[i].active && (sshs[i].in_cmd || now - sshs[i].last_cmd < window)) return 1;
+	return 0;
 }
 
 /* At the start of an SSH session: a newer release waits for an answer (prompt mode). */
@@ -592,7 +603,7 @@ static void update_poll(void)
 	if (cfg.update_mode == UPD_AUTO) {
 		if (update_busy()) {                                      /* not while someone is connected or a save is written */
 			static char told[48];
-			if (strcmp(told, ri.tag)) say("Update: %s is available, installing it when no save is being written and nobody is connected\n", ri.tag);
+			if (strcmp(told, ri.tag)) say("Update: %s is available, installing it when no save is being written and nobody is busy with a transfer or command\n", ri.tag);
 			snprintf(told, sizeof(told), "%s", ri.tag);
 			u32 retry = 300000;
 #ifdef GCREMOTE_HOST
@@ -602,7 +613,12 @@ static void update_poll(void)
 			return;
 		}
 		char tried[48] = "";
-		int tn = conf_read("update-tried", (u8 *)tried, sizeof(tried) - 1);
+		int terr, tn = conf_read_ex("update-tried", (u8 *)tried, sizeof(tried) - 1, &terr);
+		if (tn < 0 && terr != CONF_MISSING) {                    /* an I/O error or a locked bus is not "never tried" */
+			say("Update: could not read update-tried, not installing %s by itself (trying again later)\n", ri.tag);
+			next = now_ms() + 3600000;
+			return;
+		}
 		if (tn > 0) tried[tn] = 0;
 		else tried[0] = 0;
 		if (!strcmp(tried, ri.tag)) {                             /* a build that crashes must not be installed again and again */

@@ -261,7 +261,12 @@ f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
 check("an old-style backup equal to the cartridge's save: no new copy", backups(run) == ["20261201-100000-TESTGB.sav", "20261201-110000-TESTGB.sav"], backups(run))
 f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(save))
 b = backups(run)
-check("the next write backs up the new content and retention counts the old-style ones", len(b) == 2 and "20261201-100000-TESTGB.sav" not in b and any(re.search(r"TESTGB \[[0-9a-f]{8}\]\.sav$", x) for x in b), b)
+check("the next write backs up the new content; the old-style backups are kept (a hack may share the title)", len(b) == 3 and "20261201-100000-TESTGB.sav" in b and "20261201-110000-TESTGB.sav" in b and sum(bool(re.search(r"TESTGB \[[0-9a-f]{8}\]\.sav$", x)) for x in b) == 1, b)
+f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(other))
+f.storbinary("STOR /gb-player/TESTGB.sav", io.BytesIO(new))
+b = backups(run)
+fp = [x for x in b if re.search(r"TESTGB \[[0-9a-f]{8}\]\.sav$", x)]
+check("retention still limits the fingerprinted backups to 2, and never touches the old-style ones", len(fp) == 2 and len(b) == 4 and "20261201-100000-TESTGB.sav" in b, b)
 stop(p, f, run)
 
 # ---- two clients writing the same .sav at once: the second is told it is busy ----
