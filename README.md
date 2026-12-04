@@ -84,7 +84,7 @@ No extra software needed: point the emulator at the share.
 ## Install
 
 Copy `apps/gcremote/` from the release zip to your SD card and start `default.dol` (`config-example.ini` in that folder lists every setting; to prepare your own, copy it to `.gcremote/config.ini` on the card first) from Swiss,
-the FlippyDrive menu or any other loader. The screen shows the console's IP address.
+the FlippyDrive menu or any other loader. The screen shows how to connect (`\\gamecube\gc` and the IP address), the folders, and what happens. The D-pad or the C-stick scrolls back through the activity; Y opens the settings, which also show the SSH key.
 
 Press START on the controller to quit gcremote and go back to the loader (`stop` in a shell, `SITE EXIT` in FTP do the same), Y for the settings menu.
 `exit` in a shell only closes that session; gcremote keeps running.

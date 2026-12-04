@@ -174,7 +174,7 @@ time.sleep(4)
 f = ftp(); f.nlst("/")
 check("the network came up after the retries: FTP answers", "flippy" in f.nlst("/"))
 t = s.text()
-check("the log says it waited and then came up", "No network: waiting for a network adapter, try 1" in t and "Network up" in t, t[-400:])
+check("the log says it waited and then came up", "No network adapter found, try 1" in t and "Network up" in t, t[-400:])
 check("the services started once", t.count("Ready for FTP clients") == 1 and t.count("Services: FTP") == 1, t[-400:])
 f.quit(); s.stop()
 

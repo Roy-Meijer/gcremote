@@ -51,6 +51,7 @@ static void di_take_back(void);
 #define flippy_closefrom(...) (di_flippy_ok() ? flippy_closefrom(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
 #include "dolrun.h"
 #include "format.h"
+#include "tvscreen.h"
 
 #define BUILD         "2026-12-04a"
 #define VERSION       "0.9.0"              /* release tags are v<VERSION>; update compares them */
@@ -1900,36 +1901,10 @@ static void *accept_thread(void *arg)
  * TV screen: status panel on top, activity log below. Only the main thread draws.
  * ==================================================================== */
 
-#define PANEL_ROWS 11
-#define C_TITLE   "\x1b[44m\x1b[37;1m"     /* white on blue */
-#define C_LABEL   "\x1b[40m\x1b[36;1m"     /* bright cyan */
-#define C_VALUE   "\x1b[40m\x1b[37;1m"     /* bright white */
-#define C_DIM     "\x1b[40m\x1b[37m"       /* grey */
-#define C_GOOD    "\x1b[40m\x1b[32;1m"     /* bright green */
-#define C_WARN    "\x1b[40m\x1b[33;1m"     /* bright yellow */
-#define C_RESET   "\x1b[40m\x1b[37m"
-
 static int scr_cols = 80, scr_rows = 24;
 #ifdef GCREMOTE_HOST
-static void unused_scr(void) { (void)scr_rows; }
+static void unused_scr(void) { (void)scr_cols; (void)scr_rows; }
 #endif
-
-/* Print one screen row: text is cut to fit so the console never scrolls. */
-static void scr_row(int row, const char *color, const char *fmt, ...)
-{
-	char text[256], out[300];
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(text, sizeof(text), fmt, ap);
-	va_end(ap);
-	int seen = 0;                                /* cut at the screen width, colour codes not counted */
-	for (char *p = text; *p; p++) {
-		if (*p == 0x1b) { while (p[1] && !isalpha((u8)p[1])) p++; if (p[1]) p++; continue; }
-		if (++seen > scr_cols - 1) { *p = 0; break; }
-	}
-	snprintf(out, sizeof(out), "\x1b[%d;0H%s%s\x1b[K" C_RESET, row, color, text);
-	fputs(out, stdout);
-}
 
 /* ---------- settings menu (Y on the controller) ---------- */
 #ifndef GCREMOTE_HOST
@@ -1984,63 +1959,17 @@ static void menu_key(u32 down)
 		else menu_open = 0;
 	}
 }
+#endif
 
-static void draw_menu(int first, int lines)
-{
-	scr_row(first, C_TITLE, " Settings   D-pad, A: change, START: save and restart, B: back");
-	for (int i = 0; i <= MENU_N && i + 2 < lines; i++) {
-		const char *mark = i == menu_pos ? C_TITLE ">" : " ";
-		if (i == MENU_N) scr_row(first + 2 + i, C_VALUE, "%s Save and restart", mark);
-		else scr_row(first + 2 + i, C_LABEL, "%s %-36s %s%s", mark, menu_items[i].label, menu_val[i] ? C_GOOD "on" : C_DIM "off",
-		             menu_val[i] != *menu_items[i].val ? C_WARN "  (changed)" : "");
-	}
-	for (int i = MENU_N + 3; i < lines; i++) scr_row(first + i, "", "");
-	if (MENU_N + 4 < lines) scr_row(first + MENU_N + 4, C_WARN, " %s", menu_msg);
-}
+#ifndef GCREMOTE_HOST
+static tv_state tv_st;
+static tv_screen tv_cur, tv_old;
+static tv_scroll tv_sc;
 #endif
 
 static void draw_screen(void)
 {
 #ifndef GCREMOTE_HOST
-	char buf[160];
-	int n = 0;
-
-	scr_row(0, C_TITLE, " gcremote " BUILD "%*s", scr_cols - 1 - (int)strlen(" gcremote " BUILD), "Y: settings  START: back to the loader ");
-
-	if (update_offer[0] && !update_tv_later) scr_row(1, C_WARN, " Update %s available: A install, B later", update_offer);
-	else scr_row(1, "", "");
-	if (server_ready) scr_row(2, C_LABEL, " Address   " C_VALUE "%s" C_DIM " (%s)   name " C_VALUE "%s", localip, cfg.dhcp ? "DHCP" : "fixed", host_name);
-	else scr_row(2, C_LABEL, " Status    " C_WARN "%s", status_text);
-
-	buf[0] = 0;
-	for (int i = 0; i < NDEV; i++) {                          /* only the cards that are there */
-		int len = strlen(buf);
-		if (dev_shown(i)) snprintf(buf + len, sizeof(buf) - len, C_GOOD "%s  ", devices[i].folder);
-	}
-	if (!buf[0]) snprintf(buf, sizeof(buf), C_DIM "none");
-	scr_row(3, C_LABEL, " Cards     %s", buf);
-
-	int nsh = 0;
-	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
-	for (int i = 0; i < MAX_SSH; i++) nsh += sshs[i].active;
-	if (server_ready) scr_row(4, C_LABEL, " Clients   " C_VALUE "FTP %d of %d, SSH %d of %d", n, MAX_SESSIONS, nsh, MAX_SSH);
-	else scr_row(4, "", "");
-
-	if (ssh_password[0]) scr_row(5, C_LABEL, " Password  " C_VALUE "%s" C_DIM "  (FTP, SSH, SMB)", ssh_password);
-	else scr_row(5, C_LABEL, " Password  " C_DIM "none (passwd sets one)");
-	scr_row(6, C_LABEL, " FTP %s  SSH %s" C_DIM "  ssh gamecube@%s",
-	        cfg.ftp ? C_GOOD "on" C_LABEL : C_DIM "off" C_LABEL,
-	        ssh_ready > 0 ? C_GOOD "on" : ssh_ready < 0 ? C_WARN "failed" : cfg.ssh ? C_DIM "starting" : C_DIM "off", localip);
-	if (cfg.smb) scr_row(7, C_LABEL, " SMB       " C_VALUE "\\\\%s\\gc" C_DIM "  user gamecube, password " C_VALUE "%s", cfg.netbios ? host_name : localip, smb_password());
-	else scr_row(7, C_LABEL, " SMB       " C_DIM "off");
-	scr_row(8, C_LABEL, " SSH key   " C_DIM "%s", ssh_fingerprint);
-	scr_row(9, C_DIM, " Activity %.*s", scr_cols - 12 > 0 ? scr_cols - 12 : 0,
-	        "--------------------------------------------------------------------------------------------");
-
-	/* the log: as many of the newest lines as fit */
-	int first = PANEL_ROWS - 1, lines = scr_rows - first - 1;
-	if (lines < 1) return;
-	if (menu_open) { draw_menu(first, lines); fflush(stdout); return; }
 	char *copy = malloc(LOG_SIZE + 1);
 	if (!copy) return;
 	LWP_MutexLock(log_lock);
@@ -2049,23 +1978,45 @@ static void draw_screen(void)
 	log_dirty = 0;
 	LWP_MutexUnlock(log_lock);
 	copy[len] = 0;
-	while (len && copy[len - 1] == '\n') copy[--len] = 0;
 
-	/* walk back from the end to where the newest `lines` lines start */
-	char *from = copy;
-	int seen = 0;
-	for (char *q = copy + len; q > copy; q--) {
-		if (q[-1] == '\n' && ++seen == lines) { from = q; break; }
+	tv_state *st = &tv_st;
+	memset(st, 0, sizeof(*st));
+	st->cols = scr_cols; st->rows = scr_rows;
+	st->version = VERSION; st->build = BUILD;
+	st->net_ready = server_ready; st->status = status_text;
+	st->ip = localip; st->host = host_name;
+	st->dhcp = cfg.dhcp; st->netbios = cfg.netbios; st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
+	for (int i = 0; i < NDEV && st->nfolders < TV_MAX_FOLDERS; i++)
+		if (dev_shown(i)) st->folders[st->nfolders++].name = devices[i].folder;
+	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
+	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
+	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns;
+	st->update_tag = update_offer[0] && !update_tv_later ? update_offer : NULL;
+	st->log = copy;
+	st->menu_open = menu_open; st->menu_pos = menu_pos; st->menu_msg = menu_msg;
+	st->menu_n = MENU_N < TV_MENU_MAX ? MENU_N : TV_MENU_MAX;
+	for (int i = 0; i < st->menu_n; i++) {
+		st->menu[i].label = menu_items[i].label;
+		st->menu[i].on = menu_val[i];
+		st->menu[i].changed = menu_val[i] != *menu_items[i].val;
 	}
-	for (int i = 0; i < lines; i++) {
-		char *nl = from && *from ? strchr(from, '\n') : NULL;
-		if (nl) *nl = 0;
-		if (from && *from) scr_row(first + i, C_RESET, " %s", from);
-		else scr_row(first + i, "", "");
-		from = nl ? nl + 1 : NULL;
-	}
+	st->ssh_key = ssh_fingerprint;
+
+	tv_scroll_follow(&tv_sc, tv_count_lines(copy), now_ms());
+	st->back = tv_sc.back;
+	tv_layout(st, &tv_cur);
+	tv_sc.back = tv_cur.back;
 	free(copy);
+
+	/* print only the rows that changed since the last drawing */
+	int top = tv_cur.n > tv_old.n ? tv_cur.n : tv_old.n;
+	for (int r = 0; r < top; r++) {
+		const char *a = r < tv_cur.n ? tv_cur.row[r] : "", *b = r < tv_old.n ? tv_old.row[r] : "";
+		if (!strcmp(a, b)) continue;
+		printf("\x1b[%d;0H%s\x1b[K" C_RESET, r, a);
+	}
 	fflush(stdout);
+	memcpy(&tv_old, &tv_cur, sizeof(tv_old));
 #endif
 }
 
@@ -2174,7 +2125,7 @@ static void network_up(char *netmask, char *gateway)
 	for (int attempt = 1;; attempt++) {
 		s32 r = if_config(localip, netmask, gateway, cfg.dhcp);
 		if (r >= 0) return;
-		snprintf(status, sizeof(status), "%s, try %d. START leaves", r == -2 ? "No network: waiting for the router to answer (cable?)" : "No network: waiting for a network adapter", attempt);
+		snprintf(status, sizeof(status), "%s, try %d", r == -2 ? "No answer from the router (cable?)" : "No network adapter found", attempt);
 		status_text = status;
 		if (attempt == 1 || attempt % 60 == 0) say("Network: %s\n", status);
 		draw_screen();
@@ -2222,6 +2173,7 @@ int main(int argc, char **argv)
 	LWP_SemInit(&aio_wake, 0, 64);
 	{ lwp_t th; start_thread(&th, aio_thread, NULL, 64 * 1024, "the card worker"); }
 	init_video();
+	say("gcremote %s (build %s)\n", VERSION, BUILD);
 	boot_time = gettime();
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
