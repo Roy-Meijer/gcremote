@@ -464,7 +464,9 @@ void tv_title_row(char *out, size_t n, const tv_state *st, int w)
 	int spaced = w >= 64;
 	tv_fmt_bits(up, st->up_bps, spaced);
 	tv_fmt_bits(dn, st->down_bps, spaced);
-	snprintf(right, sizeof(right), TV_UP "%s%s " TV_DOWN "%s%s", spaced ? " " : "", up, spaced ? " " : "", dn);
+	/* two fixed width fields: the arrows and the units never move, the number is right aligned inside its field (8 characters "888 Kbps" at 64 columns, 7 characters "888Kbps" in the tight modes) */
+	int fw = spaced ? 8 : 7;
+	snprintf(right, sizeof(right), TV_UP "%s%*s " TV_DOWN "%s%*s", spaced ? " " : "", fw, up, spaced ? " " : "", fw, dn);
 	snprintf(left, sizeof(left), "gcremote v%s%s", st->version ? st->version : "", st->build_mark ? st->build_mark : "");
 	if ((int)strlen(left) + 1 + (int)strlen(right) > w) snprintf(left, sizeof(left), "gcremote");
 	int lr = (int)strlen(left), rr = (int)strlen(right);
