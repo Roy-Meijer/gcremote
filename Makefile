@@ -24,7 +24,7 @@ export OUTPUT  := $(CURDIR)/$(TARGET)
 export VPATH   := $(CURDIR)/$(SOURCES)
 export DEPSDIR := $(CURDIR)/$(BUILD)
 export LD      := $(CC)
-export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o gba_mb_sio.o gbdump.o gcif_std.o
+export OFILES  := $(patsubst %.c,%.o,$(notdir $(wildcard $(SOURCES)/*.c))) $(patsubst %.S,%.o,$(notdir $(wildcard $(SOURCES)/*.S))) gba_mb.o gba_mb_sio.o gbdump.o config_example.o gcif_std.o
 export INCLUDE := -I$(CURDIR)/$(SOURCES) -I$(CURDIR)/$(WOLFSSL) -I$(CURDIR)/$(WOLFSSH) -I$(CURDIR)/$(BUILD) -I$(LIBOGC_INC) $(foreach dir,$(PORTLIBS),-I$(dir)/include)
 export LIBPATHS := -L$(LIBOGC_LIB) $(foreach dir,$(PORTLIBS),-L$(dir)/lib)
 
@@ -42,7 +42,7 @@ WOLF_FLAGS = -O2 -g $(MACHDEP) -ffunction-sections -fdata-sections $(DEFS) -I$(S
 
 .PHONY: all clean dist
 
-all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s $(BUILD)/gbdump.s
+all: $(BUILD)/libgcssh.a $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s $(BUILD)/gbdump.s $(BUILD)/config_example.s
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 $(BUILD)/wolf/crypt_%.o: $(WOLFSSL)/wolfcrypt/src/%.c $(SOURCES)/user_settings.h
@@ -76,6 +76,13 @@ $(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s: $(wildcard gba/*.c gba/*.h) source/gbps
 	@$(ARMBIN)objcopy -O binary $(@:.s=.elf) $(@:.s=.gba)
 	@bin2s -a 32 $(@:.s=.gba) > $@
 
+# the default config.ini (package/config-example.ini, also in the release zip), with a NUL behind it, as a C string
+$(BUILD)/config_example.ini: package/config-example.ini
+	@mkdir -p $(BUILD)
+	@{ cat $<; printf '\0'; } > $@
+$(BUILD)/config_example.s: $(BUILD)/config_example.ini
+	@bin2s -a 32 $< > $@
+
 # the Game Boy program for the Player (gb/gbdump.asm, assembled with RGBDS into gb/gbdump.bin)
 $(BUILD)/gbdump.s: gb/gbdump.bin
 	@mkdir -p $(BUILD)
@@ -88,7 +95,7 @@ VERSION := $(shell sed -n 's/^\#define VERSION *"\(.*\)".*/\1/p' $(SOURCES)/main
 dist: all
 	@rm -rf $(BUILD)/dist && mkdir -p $(BUILD)/dist/apps/$(TARGET)
 	@cp $(TARGET).dol $(BUILD)/dist/apps/$(TARGET)/default.dol
-	@cp package/opening.bnr $(BUILD)/dist/apps/$(TARGET)/
+	@cp package/opening.bnr package/config-example.ini $(BUILD)/dist/apps/$(TARGET)/
 	@rm -f $(TARGET)-$(VERSION).zip
 	@cd $(BUILD)/dist && zip -qr ../../$(TARGET)-$(VERSION).zip apps
 	@echo $(TARGET)-$(VERSION).zip

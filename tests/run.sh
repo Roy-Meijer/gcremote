@@ -11,12 +11,13 @@ SSHLIB=$HERE/libgcssh_host.a; [ "$SAN" = address,undefined ] || SSHLIB=$HERE/lib
 [ -f "$HERE/libsmb2_host.a" ] || "$HERE/build_smb_host.sh" || exit 2
 rm -f "$HERE/gcremote_host"
 export LSAN_OPTIONS=suppressions=$HERE/lsan.supp     # a small leak inside libsmb2 on repeated logins
+python3 "$HERE/mk_config_c.py" "$HERE/../package/config-example.ini" "$HERE/config_example_host.c" || exit 2
 gcc -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-format-truncation \
     -fsanitize=$SAN -fno-omit-frame-pointer -DHOST_CTRL_PORT=$PORT -DIDLE_KICK_MS=1500 -DSMB_QUIET_MS=4000 \
     -I "$HERE/shim" -I "$HERE/../source" "$HERE/../source/main.c" "$HERE/../source/dolcheck.c" "$HERE/../source/format.c" \
     "$HERE/../source/ssh_port.c" -DGCREMOTE_HOST_BUILD -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS \
     -I"$HERE/../lib/wolfssl" -I"$HERE/../lib/wolfssh" -I"$HERE/../lib/libsmb2/include" \
-    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_dolrun.c" "$HERE/fakegba.c" "$SSHLIB" "$HERE/libsmb2_host.a" -lz -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
+    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_dolrun.c" "$HERE/fakegba.c" "$HERE/config_example_host.c" "$SSHLIB" "$HERE/libsmb2_host.a" -lz -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
 RUN=$(mktemp -d "$PARENT/ftprun.XXXXXX") || exit 2
 mkdir "$RUN/flippyroot" "$RUN/sda:" "$RUN/sd2:"
 python3 -c "import calendar; print(calendar.timegm((2026, 7, 1, 12, 0, 0)))" > "$RUN/ntp_time"

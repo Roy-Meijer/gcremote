@@ -12,3 +12,4 @@ tests/test_format
 tests/libsmb2_host.a
 tests/smbobj/
 tests/libgcssh_host_tsan.a
+tests/config_example_host.c
