@@ -106,6 +106,14 @@ int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size)
 	static u8 tmp[0x20000];
 	memcpy(tmp, buf ? buf : zero, size);
 	if (fail) memset(tmp + size / 2, 0xAA, size - size / 2);      /* the first half arrived, the rest is rubbish */
+	long bad = 0;                                                  /* "gba.corrupt": how many of the next writes report success but come out wrong */
+	FILE *cc = fopen("gba.corrupt", "r");
+	if (cc) { if (fscanf(cc, "%ld", &bad) != 1) bad = 0; fclose(cc); }
+	if (bad > 0) {
+		tmp[0] ^= 0xFF;
+		cc = fopen("gba.corrupt", "w");
+		if (cc) { fprintf(cc, "%ld\n", bad - 1); fclose(cc); }
+	}
 	FILE *f = fopen("gba.sav", "wb");
 	r = f && fwrite(tmp, 1, size, f) == size ? 0 : -1;
 	if (f) fclose(f);
