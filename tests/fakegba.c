@@ -1,12 +1,21 @@
 /* Fake GBA on the link cable for the Linux build. In the run dir: "gba.link" = a GBA without
  * cartridge, "gba.rom" = a GBA with this cartridge, "gba.sav" = its save. Dumps run at 1 MB/s;
- * every cable action is logged to gba.log. */
+ * every cable action is logged to gba.log.
+ * The cartridge slot is watched like the payload does (gba/watch.h, the same rules): a thread checks gba.rom every
+ * GCREMOTE_TEST_GBA_TICK_MS (default 150, the real one is about 1000) with two header reads, a cartridge is reported
+ * (gbal_info) only after two stable valid checks in a row and a "measuring" time of GCREMOTE_TEST_GBA_MEASURE_MS
+ * (default 50; gbal_info says 2 meanwhile), and going away is noticed the same way. gba.log gets "cart reading",
+ * "cart found", "cart removed" and "cart bounce" (a candidate that vanished before it was reported).
+ * "gba.bounce": one character per header read while gba.rom exists, '1' = the read is right, '0' = it gives garbage
+ * (a cartridge that is being pushed in); the characters are used up, then reads are right again. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../source/gbalink.h"
+#include "../gba/watch.h"
 
 static FILE *dump;
 
@@ -22,20 +31,99 @@ static long fsize(const char *n)
 	return stat(n, &st) ? -1 : st.st_size;
 }
 
+static pthread_mutex_t wm = PTHREAD_MUTEX_INITIALIZER;
+static watch_t w;
+static s32 w_rom = -1;
+static int w_started;
+
+static int env_ms(const char *name, int def) { return getenv(name) ? atoi(getenv(name)) : def; }
+
+/* one read of the cartridge header; no cartridge: the bus reads as zeros */
+static void cart_read(u8 *hdr)
+{
+	memset(hdr, 0, WATCH_LEN);
+	FILE *f = fopen("gba.rom", "rb");
+	if (!f) return;
+	if (fread(hdr, 1, WATCH_LEN, f) != WATCH_LEN) memset(hdr, 0, WATCH_LEN);
+	fclose(f);
+	FILE *b = fopen("gba.bounce", "r");
+	if (!b) return;
+	char pat[256];
+	size_t n = fread(pat, 1, sizeof(pat) - 1, b);
+	fclose(b);
+	if (!n) { remove("gba.bounce"); return; }
+	pat[n] = 0;
+	if (pat[0] == '0') for (int i = 0; i < WATCH_LEN; i++) hdr[i] ^= 0x5A;     /* garbage */
+	if (n > 1) { b = fopen("gba.bounce", "w"); if (b) { fputs(pat + 1, b); fclose(b); } }
+	else remove("gba.bounce");
+}
+
+static void cart_pair(u8 *a, u8 *b) { cart_read(a); usleep(16000); cart_read(b); }
+
+static void *watch_thread(void *arg)
+{
+	for (;;) {
+		usleep(env_ms("GCREMOTE_TEST_GBA_TICK_MS", 150) * 1000);
+		u8 a[WATCH_LEN], b[WATCH_LEN];
+		int present = fsize("gba.rom") >= 0 || fsize("gba.link") >= 0;
+		pthread_mutex_lock(&wm);
+		if (!present) { watch_init(&w); w_rom = -1; pthread_mutex_unlock(&wm); continue; }     /* a GBA that is off has no payload */
+		pthread_mutex_unlock(&wm);
+		cart_pair(a, b);
+		pthread_mutex_lock(&wm);
+		int ev = watch_tick(&w, a, b);
+		if (ev == WE_BOUNCE) note("cart bounce");
+		else if (ev == WE_REMOVED) note("cart removed");
+		else if (ev == WE_READING) {
+			note("cart reading");
+			pthread_mutex_unlock(&wm);
+			usleep(env_ms("GCREMOTE_TEST_GBA_MEASURE_MS", 50) * 1000);               /* measuring the size and the save type */
+			long n = fsize("gba.rom");
+			cart_pair(a, b);
+			pthread_mutex_lock(&wm);
+			int ok = n >= WATCH_LEN && watch_stable(a, b) && !memcmp(a, w.cand, WATCH_LEN);
+			w_rom = n;
+			watch_found(&w, ok);
+			if (w.state == WS_FOUND) note("cart found");
+		}
+		pthread_mutex_unlock(&wm);
+	}
+	return NULL;
+}
+
 int gbal_find(void)
 {
-	return fsize("gba.rom") >= 0 || fsize("gba.link") >= 0 ? 1 : -1;
+	if (fsize("gba.rom") < 0 && fsize("gba.link") < 0) return -1;
+	if (!w_started) {
+		w_started = 1;
+		/* a cartridge that is in when the link starts has been seen long ago (the debounce is the watch thread's job for a later one) */
+		u8 a[WATCH_LEN];
+		cart_read(a);
+		long n = fsize("gba.rom");
+		if (n >= WATCH_LEN && watch_header_ok(a)) { memcpy(w.cand, a, WATCH_LEN); memcpy(w.hdr, a, WATCH_LEN); w.state = WS_FOUND; w_rom = n; }
+		pthread_t t;
+		pthread_create(&t, NULL, watch_thread, NULL);
+		pthread_detach(t);
+	}
+	return 1;
 }
 
 int gbal_info(int chn, u8 *hdr, s32 *romsize, u32 *savesize)
 {
-	long n = fsize("gba.rom"), s = fsize("gba.sav");
+	long s = fsize("gba.sav");
 	*savesize = s > 0 ? s : 0;
-	if (n < 0xC0) { *romsize = -1; return 1; }
-	FILE *f = fopen("gba.rom", "rb");
-	if (!f || fread(hdr, 1, 0xC0, f) != 0xC0) { if (f) fclose(f); return -1; }
-	fclose(f);
-	*romsize = n;
+	*romsize = -1;
+	pthread_mutex_lock(&wm);
+	if (w.state == WS_READING) { pthread_mutex_unlock(&wm); return 2; }
+	if (w.state != WS_FOUND) { pthread_mutex_unlock(&wm); return 1; }
+	u8 a[WATCH_LEN], b[WATCH_LEN];
+	cart_pair(a, b);
+	int v = watch_verify(&w, a, b);                      /* a read right now must still match the reported cartridge */
+	if (v < 0) note("cart removed");
+	if (v <= 0) { pthread_mutex_unlock(&wm); return 1; }
+	memcpy(hdr, a, WATCH_LEN);
+	*romsize = w_rom;
+	pthread_mutex_unlock(&wm);
 	return 0;
 }
 
@@ -44,7 +132,8 @@ static int same(const u8 *hdr, u32 *save)
 	u8 now[0xC0];
 	s32 rom;
 	int r = gbal_info(1, now, &rom, save);
-	return r ? r : memcmp(now, hdr, 0xC0) ? 1 : 0;
+	if (r) return 1;
+	return memcmp(now, hdr, 0xC0) ? 1 : 0;
 }
 
 /* "<prefix>.failwrite" holds how many of the next writes fail half way (the first half of the data is on the
