@@ -446,7 +446,8 @@ static void gba_dump_ram(const gba_info_t *g)
 	if (!ring || ring_cap != want) {
 		free(ring);
 		ring = NULL;
-		for (ring_cap = want; ring_cap >= GBA_CHUNK && !(ring = memalign(32, ring_cap)); ring_cap /= 2);
+		for (ring_cap = want; ring_cap >= GBA_CHUNK && !(ring = memalign(32, ring_cap)); ring_cap = (ring_cap / 2) & ~(u32)(GBA_CHUNK - 1));   /* whole chunks: none may straddle the end */
+		if (!ring) ring_cap = 0;
 	}
 	LWP_MutexUnlock(gba_state);
 	int ok = ring && g->cart && gba_chn >= 0 && !link_dump_begin(gba_chn, g->hdr);
