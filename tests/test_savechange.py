@@ -11,7 +11,8 @@ def check(n, c, d=""):
     if c: passes += 1
     else: fails.append(n); print("FAIL", n, repr(d)[:500])
 
-hdr = bytearray(0xC0); hdr[0xA0:0xAC] = b"TESTGAME    "; hdr[0xAC:0xB0] = b"ATSE"; hdr[0xB0:0xB2] = b"01"
+import gbahdr
+hdr = gbahdr.make()
 rom = bytes(hdr) + bytes((i * 13) & 0xFF for i in range((1 << 20) - 0xC0))
 save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
 new = bytes((i * 3) & 0xFF for i in range(0x8000))

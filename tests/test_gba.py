@@ -13,7 +13,8 @@ def check(n, c, d=""):
 run = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
 os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
 open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[backup]\ncache_roms = on\nsave_backups_kept = 2\n")
-hdr = bytearray(0xC0); hdr[0xA0:0xAC] = b"TESTGAME    "; hdr[0xAC:0xB0] = b"ATSE"; hdr[0xB0:0xB2] = b"01"
+import gbahdr
+hdr = gbahdr.make()
 rom = bytes(hdr) + bytes((i * 13) & 0xFF for i in range((1 << 20) - 0xC0))
 save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
 open(os.path.join(run, "gba.rom"), "wb").write(rom)
@@ -132,6 +133,104 @@ try: p.wait(8)
 except subprocess.TimeoutExpired: p.kill()
 t = open(os.path.join(run, "server.log"), errors="replace").read()
 check("server clean (cache off)", "Sanitizer" not in t and "runtime error" not in t, t[-500:])
+
+# the payload's rules for waiting for a cartridge (gba/watch.h) and its screen (gba/ui.h), on the host
+hd = tempfile.mkdtemp(prefix="gbawatch.", dir=PARENT)
+open(os.path.join(hd, "hdr.bin"), "wb").write(bytes(hdr))
+here = os.path.dirname(os.path.abspath(__file__))
+cc = subprocess.run(["gcc", "-std=gnu11", "-Wall", "-Wextra", "-fsanitize=address,undefined", "-o", os.path.join(hd, "t"), os.path.join(here, "test_gbawatch.c")], capture_output=True, text=True)
+check("test_gbawatch builds", cc.returncode == 0, cc.stderr)
+tr = subprocess.run([os.path.join(hd, "t"), os.path.join(hd, "hdr.bin")], capture_output=True, text=True)
+print(tr.stdout.strip())
+check("watch rules and screen: all pass", tr.returncode == 0 and " 0 failed" in tr.stdout, tr.stdout + tr.stderr)
+
+# a cartridge at any time after the link is up: late, out, back, bouncing, invalid (the fake GBA watches the slot like the payload)
+def start(tick, measure):
+    r = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
+    os.makedirs(os.path.join(r, "flippyroot")); os.mkdir(os.path.join(r, "sda:"))
+    open(os.path.join(r, "gba.link"), "w").close()                 # a GBA without a cartridge
+    lg = open(os.path.join(r, "server.log"), "wb")
+    pr = subprocess.Popen([BIN], cwd=r, stdout=lg, stderr=subprocess.STDOUT,
+                          env=dict(os.environ, TZ="UTC", GCREMOTE_TEST_GBA_TICK_MS=str(tick), GCREMOTE_TEST_GBA_MEASURE_MS=str(measure),
+                                   LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+    time.sleep(3)
+    ff = ftplib.FTP(); ff.connect("127.0.0.1", PORT, timeout=60); ff.login("a", "b")
+    return r, pr, ff
+def put(r, name, data):
+    open(os.path.join(r, name + ".tmp"), "wb").write(data); os.rename(os.path.join(r, name + ".tmp"), os.path.join(r, name))
+def clog(r):
+    lp = os.path.join(r, "gba.log")
+    return [l for l in open(lp).read().split("\n") if l.startswith("cart")] if os.path.exists(lp) else []
+def stop(r, pr, ff):
+    ff.quit(); pr.send_signal(15)
+    try: pr.wait(8)
+    except subprocess.TimeoutExpired: pr.kill()
+    t = open(os.path.join(r, "server.log"), errors="replace").read()
+    check("server clean (cartridge watching)", "Sanitizer" not in t and "runtime error" not in t, t[-500:])
+    return t
+def until(pred, secs):
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        if pred(): return True
+        time.sleep(0.25)
+    return pred()
+NAMES = ["TESTGAME [ATSE01].gba", "TESTGAME [ATSE01].sav", "gba_bios.bin"]
+def folder(ff):
+    try: return sorted(ff.nlst("/gba-link-2"))
+    except ftplib.error_perm: return None
+
+r, pr, ff = start(200, 100)
+check("watch: no cartridge at the start: only the BIOS", folder(ff) == ["gba_bios.bin"], folder(ff))
+# pushed in late and bouncing: one read pair differs, then a stable check, then a vanish, then stable again
+put(r, "gba.sav", save)
+put(r, "gba.bounce", b"1011001111")
+put(r, "gba.rom", rom)
+check("watch: a cartridge put in late appears without a restart", until(lambda: folder(ff) == NAMES, 12), folder(ff))
+check("watch: bounces never reported: bounce, one measuring, one report", clog(r) == ["cart bounce", "cart reading", "cart found"], clog(r))
+check("watch: the late cartridge's save reads", get(ff, "/gba-link-2/TESTGAME [ATSE01].sav") == save)
+check("watch: the link stayed up (folder is still there)", "gba-link-2" in ff.nlst("/"))
+# taken out: the folder keeps only the BIOS, the link stays
+os.remove(os.path.join(r, "gba.rom"))
+check("watch: cartridge taken out: only the BIOS, link still up", until(lambda: folder(ff) == ["gba_bios.bin"], 8), folder(ff))
+check("watch: removal reported", clog(r)[-1:] == ["cart removed"], clog(r))
+# back in
+put(r, "gba.rom", rom)
+check("watch: the cartridge comes back", until(lambda: folder(ff) == NAMES, 12), folder(ff))
+check("watch: reported again after the debounce", clog(r)[-3:] == ["cart removed", "cart reading", "cart found"], clog(r))
+check("watch: the save reads after it came back", get(ff, "/gba-link-2/TESTGAME [ATSE01].sav") == save)
+# out, and something that is not a cartridge (no logo) in the slot: never reported
+os.remove(os.path.join(r, "gba.rom"))
+check("watch: out again", until(lambda: folder(ff) == ["gba_bios.bin"], 8), folder(ff))
+before = clog(r)
+put(r, "gba.rom", bytes(0x1000))
+time.sleep(4)
+check("watch: a slot content without a valid header is never reported", folder(ff) == ["gba_bios.bin"] and clog(r) == before, (folder(ff), clog(r)))
+# a pair of reads that keeps differing (contact bouncing for a long time) is never measured
+os.remove(os.path.join(r, "gba.rom"))
+time.sleep(1)
+before = clog(r)
+put(r, "gba.bounce", b"10" * 40)
+put(r, "gba.rom", rom)
+time.sleep(5)
+check("watch: contact bouncing at every check: nothing measured or reported", clog(r) == before and folder(ff) == ["gba_bios.bin"], (clog(r), folder(ff)))
+check("watch: then it settles and is reported", until(lambda: folder(ff) == NAMES, 12), folder(ff))
+t = stop(r, pr, ff)
+check("watch: the console log says removed", "GBA: cartridge removed" in t, t[-800:])
+
+# the GBA is measuring a new cartridge for a long time: the console keeps the link and asks again later
+r, pr, ff = start(200, 5000)
+put(r, "gba.sav", save)
+put(r, "gba.rom", rom)
+seen = []
+t0 = time.time()
+while time.time() - t0 < 4.5:
+    seen.append((folder(ff), "gba-link-2" in ff.nlst("/")))
+    time.sleep(0.7)
+check("watch: while measuring the link stays up and the cartridge is not shown yet", all(l == ["gba_bios.bin"] for l, _ in seen) and all(u for _, u in seen) and "cart found" not in clog(r), (seen, clog(r)))
+check("watch: after measuring the cartridge appears", until(lambda: folder(ff) == NAMES, 12), folder(ff))
+t = stop(r, pr, ff)
+check("watch: a busy GBA is not a lost GBA", "GBA: not found" not in t, t[-800:])
+
 print("\ngba: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
 sys.exit(1 if fails else 0)
