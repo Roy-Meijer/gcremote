@@ -452,6 +452,9 @@ static void update_note(term *t, const char *fmt, ...)
 
 /* Downloads the release, checks it, saves it next to the running file, notes it and starts it. NULL when the
  * new build is on its way, else why not. Used by the update command, the answer to an offer and auto mode. */
+static int update_busy(void);
+static const char update_busy_again[] = "someone started a transfer or command while it was downloaded, not started (it will try again later)";
+
 static const char *update_install(const release_info *ri, flippyfileinfo *fi, term *t, int auto_mode)
 {
 	static char why[160];
@@ -493,6 +496,15 @@ static const char *update_install(const release_info *ri, flippyfileinfo *fi, te
 	if (!err && conf_write("update", (const u8 *)marker, n)) {
 		err = "could not save the update note";
 		if (auto_mode) conf_remove("update-tried");
+	}
+#ifdef GCREMOTE_HOST
+	if (auto_mode && !err && getenv("GCREMOTE_TEST_UPDATE_PRESTART_MS")) { usleep(atoi(getenv("GCREMOTE_TEST_UPDATE_PRESTART_MS")) * 1000); unsetenv("GCREMOTE_TEST_UPDATE_PRESTART_MS"); }
+#endif
+	if (!err && auto_mode && update_busy()) {                /* the download took a while: look again right before the restart */
+		conf_remove("update");
+		conf_remove("update-tried");
+		v_delete(next);
+		err = update_busy_again;
 	}
 	if (!err) {
 		say("Update %s saved as %s\n", ri->tag, next);
@@ -536,7 +548,8 @@ static release_info update_ri_get(void)
 
 /* a save write, a transfer or command running, or one that finished less than a minute ago: an update of its own
  * accord waits. An idle connection does not count (a Windows mapped drive keeps an SMB connection for days, a shell
- * can stay logged in). */
+ * can stay logged in). For SMB that means an operation running, or one that started or ended less than a minute ago,
+ * and any file open for writing (a card or save upload is held in RAM until the close). */
 static int update_busy(void)
 {
 	u32 window = 60000, now = now_ms();
@@ -544,10 +557,20 @@ static int update_busy(void)
 	if (getenv("GCREMOTE_TEST_UPDATE_IDLE_MS")) window = atoi(getenv("GCREMOTE_TEST_UPDATE_IDLE_MS"));
 #endif
 	if (saves_writing > 0) return 1;
-	if (smb_last_op && now - smb_last_op < 5000) return 1;          /* an SMB read, write or open just now */
+	if (smb_ops > 0 || smb_write_open > 0) return 1;
+	if (smb_last_op && now - smb_last_op < window) return 1;        /* an SMB open, close, read or write just now */
 	for (int i = 0; i < MAX_SESSIONS; i++) if (sessions[i].active && (sessions[i].in_cmd || now - sessions[i].last_cmd < window)) return 1;
 	for (int i = 0; i < MAX_SSH; i++) if (sshs[i].active && (sshs[i].in_cmd || now - sshs[i].last_cmd < window)) return 1;
 	return 0;
+}
+
+static u32 update_retry_ms(void)
+{
+	u32 retry = 300000;
+#ifdef GCREMOTE_HOST
+	if (getenv("GCREMOTE_TEST_UPDATE_RETRY_MS")) retry = atoi(getenv("GCREMOTE_TEST_UPDATE_RETRY_MS"));
+#endif
+	return retry;
 }
 
 /* At the start of an SSH session: a newer release waits for an answer (prompt mode). */
@@ -605,11 +628,7 @@ static void update_poll(void)
 			static char told[48];
 			if (strcmp(told, ri.tag)) say("Update: %s is available, installing it when no save is being written and nobody is busy with a transfer or command\n", ri.tag);
 			snprintf(told, sizeof(told), "%s", ri.tag);
-			u32 retry = 300000;
-#ifdef GCREMOTE_HOST
-			if (getenv("GCREMOTE_TEST_UPDATE_RETRY_MS")) retry = atoi(getenv("GCREMOTE_TEST_UPDATE_RETRY_MS"));
-#endif
-			next = now_ms() + retry;
+			next = now_ms() + update_retry_ms();
 			return;
 		}
 		char tried[48] = "";
@@ -632,7 +651,10 @@ static void update_poll(void)
 			return;
 		}
 		say("Update: %s is available (this is %s), installing it\n", ri.tag, VERSION);
-		if ((err = update_install(&ri, &fi, NULL, 1))) say("Update: %s\n", err);
+		if ((err = update_install(&ri, &fi, NULL, 1))) {
+			say("Update: %s\n", err);
+			if (err == update_busy_again) next = now_ms() + update_retry_ms();
+		}
 		return;
 	}
 	LWP_MutexLock(sess_lock);
