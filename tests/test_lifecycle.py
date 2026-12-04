@@ -146,7 +146,9 @@ for label, how, code in (("run during upload", "run", 77), ("START during upload
     conn.sendall(b"x" * 200000)
     time.sleep(0.5)                       # the upload is open and waiting for more data
     if how == "run":
-        check(label + ": accepted", b.sendcmd(("SITE RUN /" + D.FLIPPY + "/Apps/good.dol")).startswith("200"))
+        try: b.sendcmd(("SITE RUN /" + D.FLIPPY + "/Apps/good.dol")); check(label + ": refused while the upload runs", False)
+        except ftplib.error_temp as e: check(label + ": refused while the upload runs", str(e).startswith("450 busy: 1 transfer is running"), str(e))
+        check(label + ": accepted with FORCE", b.sendcmd(("SITE RUN /" + D.FLIPPY + "/Apps/good.dol FORCE")).startswith("200"))
     else:
         s.p.send_signal(signal.SIGTERM)   # the shim turns this into the START button
     check(label + ": ends with code %d and does not hang" % code, s.wait() == code)

@@ -46,6 +46,7 @@ FTP_PORT=$PORT python3 "$HERE/test_gba.py" "$HERE/gcremote_host" "$PARENT" || RC
 FTP_PORT=$PORT python3 "$HERE/test_savechange.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_gb.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_dvd.py" "$HERE/gcremote_host" "$PARENT" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_exit_force.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_config.py" "$HERE/gcremote_host" "$PARENT" "$HERE/../gcremote.dol" || RC=1
 echo "--- server log: problems"
 grep -n -E "MISUSE|ERROR|runtime error|Sanitizer|SUMMARY|leak|WARNING: Thread|data race|SHIM sockets" "$RUN/server.log" | head -40

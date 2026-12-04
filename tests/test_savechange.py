@@ -135,20 +135,23 @@ check("the upload finished and the cartridge holds it", res.get("r") is True and
 check("only one write reached the cartridge", cable(run).count("save write") == 1 and cable(run).count("save clear") == 0, cable(run))
 stop(p, run)
 
-# ---- leaving while a save write runs: SITE EXIT waits, holding START for 5 s leaves anyway ----
+# ---- leaving while a save write runs: SITE EXIT is refused (PLAN-crt-video.md 5.9 part 9), SITE EXIT FORCE leaves at once and does not wait for the write ----
 run, p, f = start({"GCREMOTE_TEST_WRITE_MS": "20000", "GCREMOTE_TEST_HOLD_START": "1"})
 res = {}
 th = stor_async(f, new, res)
 time.sleep(1.5)
 g = conn()
+try: g.sendcmd("SITE EXIT"); refused = None
+except ftplib.error_temp as e: refused = str(e)
+check("SITE EXIT is refused while a save write runs", refused is not None and refused.startswith("450 busy:") and "1 save write" in refused and p.poll() is None, refused)
 t0 = time.time()
-reply = g.sendcmd("SITE EXIT")
+reply = g.sendcmd("SITE EXIT FORCE")
 try: rc = p.wait(40)
 except subprocess.TimeoutExpired: rc = None
 el = time.time() - t0
 t = open(os.path.join(run, "server.log"), errors="replace").read()
-check("holding START leaves after about 5 s, not after the write", rc == 0 and 4 < el < 15, (rc, el))
-check("the log warns that a save write was cut", "WARNING: leaving while a save write" in t, t[-400:])
+check("FORCE leaves without waiting for the write", rc == 0 and el < 15 and "FORCE: " in reply, (rc, el, reply))
+check("the log says it was on purpose", "Left gcremote on purpose by a FORCE command" in t, t[-400:])
 if rc is None: p.kill()
 th.join(5)
 print("test_savechange: %d passed, %d failed" % (passes, len(fails)))
