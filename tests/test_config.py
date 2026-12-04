@@ -137,10 +137,15 @@ check("upgrade: a second start changes nothing", s.ini() == ini and "new setting
 s.stop()
 # a setting the user deleted stays gone: only what is new since the last default is added
 s = Server(ini="[network]\nname = cube7\n"); first = s.ini(); s.stop()
-trimmed = first.replace("fast_driver = off\n", "")
+trimmed = first.replace("sd_sectors = 8\n", "")
 s = Server(ini=trimmed, files={"config.default": first})
-check("a deleted setting is not put back", "fast_driver" not in s.ini() and "new settings added" not in s.text(), s.text()[-300:])
+check("a deleted setting is not put back", "sd_sectors" not in s.ini() and "new settings added" not in s.text(), s.text()[-300:])
 s.stop()
+# an old config.ini that still has fast_driver loads, the key is ignored and not re-added when it is removed from the defaults
+s = Server(ini="[network]\nname = cube8\nfast_driver = on\n[security]\npassword = secret55\n")
+check("an old fast_driver key is ignored: the program starts and the password still counts", "Network up" in s.text() and "faster adapter driver" not in s.text() and "password = secret55" in s.ini(), s.text()[-300:])
+s.stop()
+
 # a setting that is new since the last default is added, once, with its explanation and without blank lines between
 prev = first.replace("cache_roms = off\n", "").replace("; keep every cartridge ROM that was read on this card, so the next copy is fast.\n", "").replace(";   Off: every copy of a .gb or .gba reads the cartridge again\n", "")
 s = Server(ini=prev, files={"config.default": prev + "# marker\n"}); ini = s.ini()

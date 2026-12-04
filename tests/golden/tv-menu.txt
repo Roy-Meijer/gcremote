@@ -13,7 +13,7 @@
 {L}  Keep cartridge ROMs on the card      {G}on|
 {L}  Uploads replace saves                {D}off|
 {L}  GBA on the link cable                {G}on|
-{L}  Faster network driver (test)         {D}off|
+{L}  Update check                         {D}off|
 {L}  Progress saving                      {G}on|
 {V}  Save and restart|
 |
