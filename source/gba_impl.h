@@ -409,6 +409,7 @@ static void gba_poll(void)
 	} else if (chn >= 0) {
 		s32 rom;
 		int r = link_info(chn, g.hdr, &rom, &g.savesize);
+		if (r == 2) return;                                       /* link cable: the GBA is reading a newly seen cartridge; keep what is shown, ask again next time */
 		if (r < 0) chn = -1;
 		else if (r == 0 && rom > 0) { g.cart = 1; g.romsize = rom; gba_make_names(&g); }
 	}
@@ -421,6 +422,7 @@ static void gba_poll(void)
 	else if (chn >= 0) snprintf(want, sizeof(want), DEVN_GBALINK_FMT, chn + 1);
 	else snprintf(want, sizeof(want), "%s", folder);
 	LWP_MutexLock(gba_state);
+	int was_cart = gba_cur.cart;
 	int changed = (chn >= 0) != devices[GBA_DEV].mounted || g.cart != gba_cur.cart || memcmp(g.hdr, gba_cur.hdr, sizeof(g.hdr)) || strcmp(want, folder);
 	snprintf(folder, sizeof(folder), "%s", want);
 	devices[GBA_DEV].folder = folder;
@@ -441,7 +443,7 @@ static void gba_poll(void)
 		if (chn < 0) say("GBA: not found\n");
 		else if (g.cart && g.gb) say("Game Boy Player: %s.gb, %u KB, save %u KB\n", g.name, g.romsize >> 10, g.savesize >> 10);
 		else if (g.cart) say("GBA%s: %s, %u KB, save %u KB\n", gba_gbp ? " (Game Boy Player)" : "", g.name, g.romsize >> 10, g.savesize >> 10);
-		else if (!gb_live) say("GBA: no cartridge\n");
+		else if (!gb_live) say(was_cart ? "GBA: cartridge removed\n" : "GBA: no cartridge\n");
 	}
 }
 
