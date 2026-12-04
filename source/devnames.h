@@ -23,7 +23,7 @@
 #define DEVN_MMCE_SP2    "mmce-sp2"
 #define DEVN_GBPLAYER    "gbplayer"
 /* A GBA on the link cable: a folder per controller port (2 to 4), printf format with the port number */
-#define DEVN_GBALINK_FMT "gba-link-%d"
+#define DEVN_GBALINK_FMT "gbalink-%d"
 
 /* The order the devices are listed in: the TV screen, the status output, `cards`, `df`, the root of FTP/SFTP/SMB */
 #define DEVN_ORDER DEVN_DISC, DEVN_GCLOADER, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_A, DEVN_MMCE_A, \

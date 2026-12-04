@@ -245,7 +245,7 @@ static device devices[] = {
 #define GBA_DEV (NDEV - 1)
 
 /* Display order: device indexes in the order of DEVN_ORDER (devnames.h). The GBA device is found by its kind,
- * because its folder changes (gbplayer, gba-link-2..4). Built once at the start of main(). */
+ * because its folder changes (gbplayer, gbalink-2..4). Built once at the start of main(). */
 static int dev_order[NDEV];
 static void dev_order_build(void)
 {

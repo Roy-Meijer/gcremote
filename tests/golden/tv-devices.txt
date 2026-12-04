@@ -51,7 +51,7 @@
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {G}gcloader {G}mmce-a {G}mmce-b|
-        {G}mmce-sp2 {G}disc {G}gba-link-4|
+        {G}mmce-sp2 {G}disc {G}gbalink-4|
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
 # rows=10 log_rows=6 back=0 status=0/0 menu=0/0
@@ -62,7 +62,7 @@
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {G}gcloader  {G}mmce-a  {G}mmce-b  {G}mmce-sp2  {G}disc  {G}gba-link-4|
+{D}Devices {G}gcloader  {G}mmce-a  {G}mmce-b  {G}mmce-sp2  {G}disc  {G}gbalink-4|
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0

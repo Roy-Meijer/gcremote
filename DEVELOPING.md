@@ -26,6 +26,7 @@ A release is tagged `v<VERSION>` (the `VERSION` in `source/main.c`) and carries 
 their labels and the order they are listed in (TV screen, status, `cards`, `df`, the root folder over FTP/SFTP/SMB/SSH).
 main.c, shell_impl.h, gba_impl.h, memcard_impl.h and `tests/test_tvscreen.c` include it; the Python tests read it through
 `tests/devnames.py` (it parses the header, nothing is copied). There are no aliases: only the names in the header work in paths.
+The GBA is one device that is listed last, in the place of `gbplayer`: its folder is `gbplayer` (Game Boy Player) or `gbalink-2` to `gbalink-4` (`DEVN_GBALINK_FMT`, one per controller port; only the port that has a GBA shows, and `gbalink-N` is shown everywhere the other folders are: the TV Devices row and status page, `cards`, `df`, the root of FTP/SFTP/SMB/SSH).
 The array `devices[]` in main.c keeps its fixed indexes (some are used by number, see the comment there); the displayed order is
 `dev_order[]`, built from `DEVN_ORDER`. A rename or a new device must be changed by hand in what cannot include the header:
 `README.md` (the folder table and the examples), `package/config-example.ini` (comments), `local/TODO.md`, and

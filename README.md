@@ -26,7 +26,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/sdcard-sp2` | SD2SP2 (serial port 2) |
   | `/mmce-sp2` | an MMCE in serial port 2 |
   | `/gbplayer` | the GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (no cable, no Player disc), see below |
-  | `/gba-link-2` to `/gba-link-4` | a GBA on the link cable in controller port 2 to 4 |
+  | `/gbalink-2` to `/gbalink-4` | a GBA on the link cable in controller port 2 to 4 |
 
   This is also the order they are listed in (TV screen, `ls /`, FTP, SMB, `cards`). Only these names work in paths:
   there are no short names or older spellings.
@@ -42,7 +42,7 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   are converted on upload. Uploading a save that is already on the card replaces it.
   `card.raw` is the whole card as one Dolphin image; uploading a `.raw` imports every save in it.
 - **Cartridges:** a GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (`/gbplayer`), or a GBA on
-  the link cable (`/gba-link-2` to `-4`). The folder shows the cartridge as `<title>.gb` or `<title> [<ID>].gba`
+  the link cable (`/gbalink-2` to `-4`). The folder shows the cartridge as `<title>.gb` or `<title> [<ID>].gba`
   and its save as `.sav`; a GBA also shows `gba_bios.bin`.
   - **The save** is read when the cartridge goes in and kept in memory, so copying it is instant.
     Copy a `.sav` into the folder, under any name, and it is written to the cartridge (the size must match);
@@ -146,7 +146,7 @@ These work in the emulated test setup but have not run on a console yet:
 - `unzip` and `update` on the console (`wget` over https works)
 - Backups copied to a PC or NAS share (tested against gcremote's own SMB server)
 - Network adapters other than the Broadband Adapter (W5500, W6100/W6300, ENC28J60): libogc2 looks for them, so they should work
-- The GBA link cable (`/gba-link-2` to `-4`, tested with an emulated GBA)
+- The GBA link cable (`/gbalink-2` to `-4`, tested with an emulated GBA)
 - The new DOL loader behind `run`, `restart` and remote update (`source/dolrun.c`)
 - Card reads and writes overlapping the network (faster transfers)
 

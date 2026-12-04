@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A GBA on the link cable as /gba-link-2 (tests/fakegba.c plays the GBA).
+"""A GBA on the link cable as /gbalink-2 (tests/fakegba.c plays the GBA).
 usage: test_gba.py <host binary> <parent dir>"""
 import ftplib, io, os, subprocess, sys, tempfile, time
 BIN, PARENT = sys.argv[1:3]
@@ -28,75 +28,76 @@ def get(f, path):
     b = io.BytesIO(); f.retrbinary("RETR " + path, b.write); return b.getvalue()
 
 f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=60); f.login("a", "b")
-check("gba-link-2 folder in the root (controller port 2)", "gba-link-2" in f.nlst("/"), f.nlst("/"))
-names = sorted(f.nlst("/gba-link-2"))
+check("gbalink-2 folder in the root (controller port 2)", "gbalink-2" in f.nlst("/"), f.nlst("/"))
+check("the old name gba-link-2 is gone", "gba-link-2" not in f.nlst("/") and not any(n.startswith("gba-link") for n in f.nlst("/")), f.nlst("/"))
+names = sorted(f.nlst("/gbalink-2"))
 check("cartridge, save and BIOS listed", names == ["TESTGAME [ATSE01].gba", "TESTGAME [ATSE01].sav", "gba_bios.bin"], names)
-check("save read", get(f, "/gba-link-2/TESTGAME [ATSE01].sav") == save)
+check("save read", get(f, "/gbalink-2/TESTGAME [ATSE01].sav") == save)
 
-check("ROM dumped while it is read", get(f, "/gba-link-2/TESTGAME [ATSE01].gba") == rom)
+check("ROM dumped while it is read", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom)
 cache = os.path.join(run, "flippyroot", ".gcremote", "gba")
 check("dump kept on the card", any(n.endswith(".gba") and os.path.getsize(os.path.join(cache, n)) == len(rom) for n in os.listdir(cache)), os.listdir(cache))
-check("ROM read again from the card, no new dump", get(f, "/gba-link-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 1, cable())
+check("ROM read again from the card, no new dump", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 1, cable())
 
-bios = get(f, "/gba-link-2/gba_bios.bin")
+bios = get(f, "/gbalink-2/gba_bios.bin")
 check("BIOS read", bios == bytes((i * 7) & 0xFF for i in range(0x4000)))
-get(f, "/gba-link-2/gba_bios.bin")
+get(f, "/gbalink-2/gba_bios.bin")
 check("BIOS kept on the card, read once", cable().count("bios") == 1 and os.path.exists(os.path.join(cache, "gba_bios.bin")), cable())
 
 new = bytes((i * 3) & 0xFF for i in range(0x8000))
-f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
+f.storbinary("STOR /gbalink-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
 check("save written to the cartridge", open(os.path.join(run, "gba.sav"), "rb").read() == new)
-check("reading the save afterwards gives the new one", get(f, "/gba-link-2/TESTGAME [ATSE01].sav") == new)
+check("reading the save afterwards gives the new one", get(f, "/gbalink-2/TESTGAME [ATSE01].sav") == new)
 bk = os.path.join(run, "flippyroot", ".gcremote", "backups", "gba")
 olds = sorted(os.listdir(bk)) if os.path.isdir(bk) else []
 check("old save backed up first", len(olds) == 1 and open(os.path.join(bk, olds[0]), "rb").read() == save, olds)
 writes = cable().count("save write")
-f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
+f.storbinary("STOR /gbalink-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
 check("the same save again: nothing written, no new backup", len(os.listdir(bk)) == 1 and cable().count("save write") == writes, cable())
 try:
-    f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(b"x" * 100)); check("wrong size refused", False)
+    f.storbinary("STOR /gbalink-2/TESTGAME [ATSE01].sav", io.BytesIO(b"x" * 100)); check("wrong size refused", False)
 except ftplib.error_perm as e:
     check("wrong size refused", "size" in str(e), str(e))
 check("cartridge untouched after a refused upload", open(os.path.join(run, "gba.sav"), "rb").read() == new)
 try:
-    f.rename("/gba-link-2/TESTGAME [ATSE01].gba", "/gba-link-2/x.gba"); check("rename refused", False)
+    f.rename("/gbalink-2/TESTGAME [ATSE01].gba", "/gbalink-2/x.gba"); check("rename refused", False)
 except ftplib.error_perm:
     check("rename refused", True)
-f.delete("/gba-link-2/TESTGAME [ATSE01].sav")
+f.delete("/gbalink-2/TESTGAME [ATSE01].sav")
 check("delete clears the save, after a backup", open(os.path.join(run, "gba.sav"), "rb").read() == bytes(0x8000) and len(os.listdir(bk)) == 2)
-check("reading a cleared save gives zeros", get(f, "/gba-link-2/TESTGAME [ATSE01].sav") == bytes(0x8000))
+check("reading a cleared save gives zeros", get(f, "/gbalink-2/TESTGAME [ATSE01].sav") == bytes(0x8000))
 oldest = [n for n in os.listdir(bk) if open(os.path.join(bk, n), "rb").read() == save][0]     # the first backup holds the original save
-f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(save))
+f.storbinary("STOR /gbalink-2/TESTGAME [ATSE01].sav", io.BytesIO(save))
 left = sorted(os.listdir(bk))
 check("save_backups_kept = 2: a third backup pushes the oldest out", len(left) == 2 and oldest not in left, left)
 other = bytes((i * 11 + 5) & 0xFF for i in range(0x8000))
-f.storbinary("STOR /gba-link-2/Some other name (emulator).sav", io.BytesIO(other))
+f.storbinary("STOR /gbalink-2/Some other name (emulator).sav", io.BytesIO(other))
 check("a .sav under any name is the save of this cartridge", open(os.path.join(run, "gba.sav"), "rb").read() == other)
-check("the folder still shows the cartridge's own names", sorted(f.nlst("/gba-link-2")) == ["TESTGAME [ATSE01].gba", "TESTGAME [ATSE01].sav", "gba_bios.bin"], f.nlst("/gba-link-2"))
+check("the folder still shows the cartridge's own names", sorted(f.nlst("/gbalink-2")) == ["TESTGAME [ATSE01].gba", "TESTGAME [ATSE01].sav", "gba_bios.bin"], f.nlst("/gbalink-2"))
 try:
-    f.storbinary("STOR /gba-link-2/notes.txt", io.BytesIO(b"hello")); check("a file that is not a .sav is refused", False)
+    f.storbinary("STOR /gbalink-2/notes.txt", io.BytesIO(b"hello")); check("a file that is not a .sav is refused", False)
 except ftplib.error_perm:
     check("a file that is not a .sav is refused", True)
-f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
+f.storbinary("STOR /gbalink-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
 cur = open(os.path.join(run, "gba.sav"), "rb").read()
 open(os.path.join(run, "gba.failwrite"), "w").write("1\n")                    # the write fails half way: the old save goes back
 try:
-    f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(other)); check("GBA: a write that fails half way: an error", False)
+    f.storbinary("STOR /gbalink-2/TESTGAME [ATSE01].sav", io.BytesIO(other)); check("GBA: a write that fails half way: an error", False)
 except ftplib.error_perm as e:
     check("GBA: a failed write says the old save was put back", "put back" in str(e), str(e))
 check("GBA: the cartridge holds the old save again, whole", open(os.path.join(run, "gba.sav"), "rb").read() == cur)
 open(os.path.join(run, "gba.failwrite"), "w").write("3\n")                    # the write and both tries to put the old save back fail: say so
 try:
-    f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(other)); check("GBA: write and restore failing: an error", False)
+    f.storbinary("STOR /gbalink-2/TESTGAME [ATSE01].sav", io.BytesIO(other)); check("GBA: write and restore failing: an error", False)
 except ftplib.error_perm as e:
     check("GBA: says the cartridge may hold a mix and where the backup is", "mix" in str(e) and "backups folder" in str(e), str(e))
 open(os.path.join(run, "gba.failwrite"), "w").write("0\n")
-f.storbinary("STOR /gba-link-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
+f.storbinary("STOR /gbalink-2/TESTGAME [ATSE01].sav", io.BytesIO(new))
 check("GBA: writing works again afterwards", open(os.path.join(run, "gba.sav"), "rb").read() == new)
 
 os.remove(os.path.join(run, "gba.rom")); os.remove(os.path.join(run, "gba.sav"))
 open(os.path.join(run, "gba.link"), "w").close(); time.sleep(3.5)
-check("no cartridge: only the BIOS", f.nlst("/gba-link-2") == ["gba_bios.bin"], f.nlst("/gba-link-2"))
+check("no cartridge: only the BIOS", f.nlst("/gbalink-2") == ["gba_bios.bin"], f.nlst("/gbalink-2"))
 os.remove(os.path.join(run, "gba.link")); time.sleep(3.5)
 check("GBA unplugged: folder gone", not [n for n in f.nlst("/") if n.startswith("gba")], f.nlst("/"))
 f.quit()
@@ -116,14 +117,14 @@ p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
                      env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
 time.sleep(3)
 f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=60); f.login("a", "b")
-check("cache off: ROM read from the cartridge", get(f, "/gba-link-2/TESTGAME [ATSE01].gba") == rom)
-check("cache off: read again, from RAM (same cartridge still in)", get(f, "/gba-link-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 1, cable())
-check("cache off: save and BIOS read", get(f, "/gba-link-2/TESTGAME [ATSE01].sav") == save and len(get(f, "/gba-link-2/gba_bios.bin")) == 0x4000)
-b = io.BytesIO(); f.retrbinary("RETR /gba-link-2/TESTGAME [ATSE01].gba", b.write, rest=700001)
+check("cache off: ROM read from the cartridge", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom)
+check("cache off: read again, from RAM (same cartridge still in)", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 1, cable())
+check("cache off: save and BIOS read", get(f, "/gbalink-2/TESTGAME [ATSE01].sav") == save and len(get(f, "/gbalink-2/gba_bios.bin")) == 0x4000)
+b = io.BytesIO(); f.retrbinary("RETR /gbalink-2/TESTGAME [ATSE01].gba", b.write, rest=700001)
 check("cache off: reading from the middle (resume)", b.getvalue() == rom[700001:])
 os.remove(os.path.join(run, "gba.rom")); time.sleep(3.5)
 open(os.path.join(run, "gba.rom"), "wb").write(rom); time.sleep(3.5)
-check("cache off: cartridge out and in again: read from the cartridge again", get(f, "/gba-link-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 2, cable())
+check("cache off: cartridge out and in again: read from the cartridge again", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 2, cable())
 gc = os.path.join(run, "flippyroot", ".gcremote")
 left = [os.path.join(d, n) for d, _, ns in os.walk(gc) for n in ns if n.endswith((".gba", ".part", ".bin"))] if os.path.isdir(gc) else []
 check("cache off: no ROM, part or BIOS file on the card", not left, left)
@@ -176,7 +177,7 @@ def until(pred, secs):
     return pred()
 NAMES = ["TESTGAME [ATSE01].gba", "TESTGAME [ATSE01].sav", "gba_bios.bin"]
 def folder(ff):
-    try: return sorted(ff.nlst("/gba-link-2"))
+    try: return sorted(ff.nlst("/gbalink-2"))
     except ftplib.error_perm: return None
 
 r, pr, ff = start(200, 100)
@@ -187,8 +188,8 @@ put(r, "gba.bounce", b"1011001111")
 put(r, "gba.rom", rom)
 check("watch: a cartridge put in late appears without a restart", until(lambda: folder(ff) == NAMES, 12), folder(ff))
 check("watch: bounces never reported: bounce, one measuring, one report", clog(r) == ["cart bounce", "cart reading", "cart found"], clog(r))
-check("watch: the late cartridge's save reads", get(ff, "/gba-link-2/TESTGAME [ATSE01].sav") == save)
-check("watch: the link stayed up (folder is still there)", "gba-link-2" in ff.nlst("/"))
+check("watch: the late cartridge's save reads", get(ff, "/gbalink-2/TESTGAME [ATSE01].sav") == save)
+check("watch: the link stayed up (folder is still there)", "gbalink-2" in ff.nlst("/"))
 # taken out: the folder keeps only the BIOS, the link stays
 os.remove(os.path.join(r, "gba.rom"))
 check("watch: cartridge taken out: only the BIOS, link still up", until(lambda: folder(ff) == ["gba_bios.bin"], 8), folder(ff))
@@ -197,7 +198,7 @@ check("watch: removal reported", clog(r)[-1:] == ["cart removed"], clog(r))
 put(r, "gba.rom", rom)
 check("watch: the cartridge comes back", until(lambda: folder(ff) == NAMES, 12), folder(ff))
 check("watch: reported again after the debounce", clog(r)[-3:] == ["cart removed", "cart reading", "cart found"], clog(r))
-check("watch: the save reads after it came back", get(ff, "/gba-link-2/TESTGAME [ATSE01].sav") == save)
+check("watch: the save reads after it came back", get(ff, "/gbalink-2/TESTGAME [ATSE01].sav") == save)
 # out, and something that is not a cartridge (no logo) in the slot: never reported
 os.remove(os.path.join(r, "gba.rom"))
 check("watch: out again", until(lambda: folder(ff) == ["gba_bios.bin"], 8), folder(ff))
@@ -224,7 +225,7 @@ put(r, "gba.rom", rom)
 seen = []
 t0 = time.time()
 while time.time() - t0 < 4.5:
-    seen.append((folder(ff), "gba-link-2" in ff.nlst("/")))
+    seen.append((folder(ff), "gbalink-2" in ff.nlst("/")))
     time.sleep(0.7)
 check("watch: while measuring the link stays up and the cartridge is not shown yet", all(l == ["gba_bios.bin"] for l, _ in seen) and all(u for _, u in seen) and "cart found" not in clog(r), (seen, clog(r)))
 check("watch: after measuring the cartridge appears", until(lambda: folder(ff) == NAMES, 12), folder(ff))
