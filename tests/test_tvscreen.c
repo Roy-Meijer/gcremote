@@ -891,8 +891,9 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 3; i++) { st.menu_top = tops[i]; char nm[48]; snprintf(nm, sizeof(nm), "menu scrolled %d", tops[i]); run_to(f, nm, &st); }
 		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "5-18/18") && any_row_has(o, "SSH key") && any_row_has(o, "Version"), "scrolled to the end: %s", o->row[1]); }
 		st.menu_top = 0; st.menu_msg = "Put address, netmask and gateway in config.ini first"; run_to(f, "menu 2 row message", &st);
-		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 20 && row_has(o, 2, C_WARN), "message rows come first and make the page longer: %d", o->menu_total); }
+		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 20 && row_has(o, 2, C_WARN) && o->menu_sel0 == 2, "message rows come first and make the page longer: %d, sel0 %d", o->menu_total, o->menu_sel0); }
 		st.menu_msg = NULL; st.update_ask = 1; st.menu_sel = 0; run_to(f, "menu confirm", &st);
+		CHECK(lay(&st)->menu_sel0 == 0, "no message: the first selectable row is body row 0");
 		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, C_NOTICE "A again to install, B cancels") && visible(o->row[2]) == 31, "confirm row: %d", visible(o->row[2])); }
 		st.update_ask = 0; st.menu_sel = 12; st.menu_top = 3; run_to(f, "menu cursor on the margin row", &st);
 		fclose(f);

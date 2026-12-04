@@ -132,6 +132,7 @@ check("upgrade: [memcard] backup = off carries over to autobackup_saves", "autob
 check("upgrade: said in the log", "new settings added to config.ini" in s.text(), s.text()[-500:])
 ex = open(os.path.join(s.run, "flippyroot", ".gcremote", "config-example.ini")).read()
 check("config-example.ini shows the current defaults", "autobackup_saves = on" in ex and "[gameboy]" in ex, ex[:200])
+check("config-example.ini has the [screen] margin (10 percent per side)", "[screen]" in ex and "\nmargin = 10\n" in ex, ex[-300:])
 s.stop()
 s = Server(ini=ini)                                  # started again: nothing more to add
 check("upgrade: a second start changes nothing", s.ini() == ini and "new settings added" not in s.text(), s.text()[-300:])

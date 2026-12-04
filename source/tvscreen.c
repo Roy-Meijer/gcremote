@@ -931,6 +931,11 @@ static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 	sink out = { o, rows, w, top, A, 0 };
 	settings_body(st, &out, blanks);
 	o->menu_rows = A; o->menu_total = T;
+	{
+		int off[8], ln[8], n = 0;                               /* the message rows come first in the body: they sit above the first selectable row */
+		if (st->menu_msg && st->menu_msg[0]) { n = wrap_text(st->menu_msg, (int)strlen(st->menu_msg), w - 1, w - 1, off, ln, 8); if (n > 2) n = 2; }
+		o->menu_sel0 = n;
+	}
 }
 
 /* ---------- the Leave? overlay (5.9) ---------- */
@@ -1046,7 +1051,7 @@ static void leave_box(const tv_state *st, tv_screen *o, int rows, int w)
 void tv_layout(const tv_state *st, tv_screen *o)
 {
 	int rows = st->rows > TV_MAX_ROWS ? TV_MAX_ROWS : st->rows, w = st->cols > MAXCOLS ? MAXCOLS : st->cols;
-	o->n = 0; o->log_rows = 0; o->back = 0; o->status_rows = o->status_total = o->menu_rows = o->menu_total = 0;
+	o->n = 0; o->log_rows = 0; o->back = 0; o->status_rows = o->status_total = o->menu_rows = o->menu_total = o->menu_sel0 = 0;
 	if (rows < 1 || w < 1) return;
 	if (st->menu_open) settings_page(st, o, rows, w);
 	else if (st->leave_open && !(w >= 64 && rows >= 24)) leave_page(st, o, rows, w);

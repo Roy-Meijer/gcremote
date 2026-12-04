@@ -90,6 +90,7 @@ typedef struct {
 	int back;                                  /* st->back clamped to what the log holds */
 	int status_rows, status_total;             /* status page: rows shown, rows in all (0 when it is not drawn) */
 	int menu_rows, menu_total;                 /* settings page */
+	int menu_sel0;                             /* settings page: the body row (counted without blank rows) of the first row the cursor can stop on */
 	char row[TV_MAX_ROWS][TV_ROW_BYTES];       /* colour codes included, exactly cols visible characters at most */
 } tv_screen;
 
