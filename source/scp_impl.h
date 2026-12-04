@@ -150,17 +150,20 @@ static int scp_send_path(scp_ctx *c, const char *path, const char *name, int top
 	char head[PATH_MAX_LEN + 64];
 	if (v_isdir(path)) {
 		if (!c->recursive) { scp_error(t, "not a regular file (use -r)"); return top ? -1 : 0; }
+		if (c->depth >= SCP_DEPTH) { scp_error(t, "folders too deep"); return -1; }
 		int n = snprintf(head, sizeof(head), "D0755 0 %s\n", name);
 		term_write(t, head, n);
 		if (scp_ack(t)) return -1;
 		dirlist dl = {0};
 		if (v_listdir(path, &dl) < 0) { scp_error(t, "cannot read that folder"); return -1; }
 		int r = 0;
+		c->depth++;
 		for (int i = 0; i < dl.n && !r; i++) {
 			char sub[PATH_MAX_LEN];
 			if (!scp_name_ok(dl.e[i].name) || snprintf(sub, sizeof(sub), "%s%s%s", path, strcmp(path, "/") ? "/" : "", dl.e[i].name) >= (int)sizeof(sub)) continue;
 			r = scp_send_path(c, sub, dl.e[i].name, 0);
 		}
+		c->depth--;
 		free(dl.e);
 		if (r) return r;
 		term_write(t, "E\n", 2);
