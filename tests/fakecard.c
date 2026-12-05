@@ -16,7 +16,11 @@ static struct { int mounted; fentry_t f[ENTRIES]; } card[2];
 static int present(s32 chn) { return access(chn ? "mcb.present" : "mca.present", F_OK) == 0; }
 static int used_blocks(s32 chn) { int b = 0; for (int i = 0; i < ENTRIES; i++) if (card[chn].f[i].used) b += card[chn].f[i].d.filelen / 8192; return b; }
 
-s32 CARD_Init(const char *g, const char *c) { (void)g; (void)c; return 0; }
+/* like libogc2: a new file gets these codes, whatever the card_dir says */
+static char gamecode[4] = { '\xff', '\xff', '\xff', '\xff' }, company[2] = { '\xff', '\xff' };
+s32 CARD_SetGamecode(const char *g) { memset(gamecode, 0xff, 4); if (g && strlen(g) <= 4) memcpy(gamecode, g, strlen(g) < 4 ? strlen(g) + 1 : 4); return 0; }
+s32 CARD_SetCompany(const char *c) { memset(company, 0xff, 2); if (c && strlen(c) <= 2) memcpy(company, c, strlen(c) < 2 ? strlen(c) + 1 : 2); return 0; }
+s32 CARD_Init(const char *g, const char *c) { CARD_SetGamecode(g); CARD_SetCompany(c); return 0; }
 s32 CARD_Probe(s32 chn) { return present(chn) ? 1 : 0; }
 s32 CARD_ProbeEx(s32 chn, s32 *mem, s32 *sect) { if (!present(chn)) return CARD_ERROR_NOCARD; if (mem) *mem = 16; if (sect) *sect = 8192; return 0; }
 s32 CARD_Mount(s32 chn, void *w, cardcallback cb) { (void)w; (void)cb; if (!present(chn)) return CARD_ERROR_NOCARD; card[chn].mounted = 1; return 0; }
@@ -70,10 +74,13 @@ s32 CARD_CreateEntry(s32 chn, card_dir *d, card_file *f)
 		e->used = 1;
 		e->d = *d;
 		e->d.fileno = i;
+		memset(e->d.gamecode, 0, 4);
+		memset(e->d.company, 0, 2);
+		if ((u8)gamecode[0] != 0xff) { memcpy(e->d.gamecode, gamecode, 4); memcpy(e->d.company, company, 2); }
 		e->data = calloc(1, d->filelen);
 		memcpy(e->st.filename, d->filename, CARD_FILENAMELEN);
-		memcpy(e->st.gamecode, d->gamecode, 4);
-		memcpy(e->st.company, d->company, 2);
+		memcpy(e->st.gamecode, e->d.gamecode, 4);
+		memcpy(e->st.company, e->d.company, 2);
 		e->st.len = d->filelen;
 		f->chn = chn; f->filenum = i; f->len = d->filelen; f->offset = 0;
 		return 0;

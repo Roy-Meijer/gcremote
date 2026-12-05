@@ -235,6 +235,96 @@ try:
 except ftplib.error_perm:
     check("full card refuses", True)
 f.delete(("/" + D.MEMCARD_B + "/01-GBIG-big.gci"))
+
+# Browse an image without changing the backing file or restoring its other save.
+track = gci(b"GIKP", b"70", b"ikaruga", 3, 13)
+image = bytearray(make_raw([track, g4], mbits=4))
+block = 8192
+image[5 * block:6 * block], image[7 * block:8 * block] = image[7 * block:8 * block], image[5 * block:6 * block]
+struct.pack_into(">H", image, 2 * block + 0x36, 7)
+image[3 * block - 4:3 * block] = csum(image[2 * block:3 * block - 4])
+struct.pack_into(">HHH", image, 4 * block + 10, 0xFFFF, 5, 6)
+image[4 * block:4 * block + 4] = csum(image[4 * block + 4:5 * block])
+card = "/" + D.MEMCARD_B
+name = "70-GIKP-ikaruga.gci"
+expected = track[:0x36] + b"\x00\x05" + track[0x38:]
+for device in (D.FLIPPY, D.SDCARD_A):
+    root = "/" + device
+    raw = root + "/MemoryCardB.EUR.raw"
+    view = raw + ".contents"
+    put(f, raw, image)
+    check("image and companion directory are both listed on " + device,
+          {"MemoryCardB.EUR.raw", "MemoryCardB.EUR.raw.contents"} <= names(f, root).keys())
+    check("virtual card lists the same file types as a physical card on " + device,
+          names(f, view) == {"card.raw": len(image), name: len(track), "8P-GFZE-f-zero.gci": len(g4)})
+    check("original image and its card.raw are identical on " + device, get(f, raw) == get(f, view + "/card.raw") == image)
+    check("fragmented save exports in the correct order on " + device, get(f, view + "/" + name) == expected)
+    resume = io.BytesIO()
+    f.retrbinary("RETR " + view + "/" + name, resume.write, rest=block + 73)
+    check("resumed virtual save read crosses a fragmented block on " + device,
+          resume.getvalue() == expected[block + 73:])
+    if device == D.FLIPPY:
+        for label, fn in (
+            ("invalid raw import", lambda: put(f, view + "/card.raw", b"bad")),
+            ("mkdir", lambda: f.mkd(view + "/sub")),
+            ("delete the raw alias", lambda: f.delete(view + "/card.raw")),
+            ("rename across devices", lambda: f.rename(view + "/" + name, "/" + D.SDCARD_A + "/moved.gci")),
+        ):
+            try: fn(); check("virtual view refuses " + label, False)
+            except ftplib.error_perm: check("virtual view refuses " + label, True)
+        out = ssh("cp " + view + "/" + name + " " + card + "/")
+        check("one console-side copy imports only the selected save",
+              saves(f, card) == {name: len(track)} and get(f, card + "/" + name)[64:] == track[64:], out)
+        f.delete(card + "/" + name)
+        check("the source image was not modified", get(f, raw) == image)
+
+    updated = gci(b"GIKP", b"70", b"ikaruga", 2, 59)
+    if device == D.FLIPPY:
+        held = raw + ".gcremote-old"
+        put(f, held, b"previous interrupted update")
+        try: put(f, view + "/replace.gci", updated); check("unfinished recovery prevents overwrite", False)
+        except ftplib.error_perm:
+            check("unfinished recovery prevents overwrite",
+                  get(f, raw) == image and get(f, held) == b"previous interrupted update")
+        f.delete(held)
+    if device == D.FLIPPY:
+        local = os.path.join(RUN, "virtual-test.gci")
+        with open(local, "wb") as save_file: save_file.write(updated)
+        p = subprocess.run(["sftp", "-q", "-b", "-", "-P", str(BASE + 1), "-o", "UserKnownHostsFile=" + os.path.join(RUN, "kh_mc"),
+                            "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "PubkeyAuthentication=no", "gc@127.0.0.1"],
+                           input=f'put "{local}" {view}/{name}\n', text=True, capture_output=True, timeout=30)
+        check("SFTP can replace an existing virtual save", p.returncode == 0, p.stderr)
+        os.remove(local)
+    else:
+        put(f, view + "/replace.gci", updated)
+    bad, changed = read_raw(get(f, raw))
+    check("write updates the backing image without losing unrelated saves on " + device,
+          not bad and changed.get(name, b"")[64:] == updated[64:] and
+          changed.get("8P-GFZE-f-zero.gci", b"")[64:] == g4[64:], bad)
+    f.delete(view + "/" + name)
+    check("delete removes only the named save on " + device,
+          names(f, view) == {"card.raw": len(image), "8P-GFZE-f-zero.gci": len(g4)})
+    if device == D.FLIPPY:
+        def virtual_backups():
+            return {open(os.path.join(d, n), "rb").read()[64:] for d, _, ns in os.walk(os.path.dirname(BK))
+                    if os.path.basename(d).startswith("virtual-") for n in ns if n.endswith("-" + name)}
+        check("overwrite and deletion backed up each previous save", {track[64:], updated[64:]} <= virtual_backups())
+        put(f, view + "/merge.raw", make_raw([track], mbits=4))
+        check("virtual raw import merges saves instead of replacing the image",
+              get(f, view + "/" + name)[64:] == track[64:] and get(f, view + "/8P-GFZE-f-zero.gci")[64:] == g4[64:])
+        f.rename(raw, root + "/renamed.raw")
+        check("renaming the backing file also moves the companion view",
+              "MemoryCardB.EUR.raw.contents" not in names(f, root) and
+              names(f, root + "/renamed.raw.contents")[name] == len(track))
+        f.delete(root + "/renamed.raw")
+    else:
+        # A pre-existing physical directory with the same name must not be hidden.
+        disk_view = os.path.join(RUN, "sda:", "MemoryCardB.EUR.raw.contents")
+        os.mkdir(disk_view)
+        check("physical directory wins a name collision", names(f, view) == {})
+        os.rmdir(disk_view)
+        f.delete(raw)
+
 out = ssh(("format " + D.MEMCARD_B + " " + D.MEMCARD_B))
 check("memory cards are not formatted", "Only SD cards" in out, out)
 os.remove(os.path.join(RUN, "mcb.present"))

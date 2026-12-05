@@ -31,6 +31,8 @@ typedef struct _card_stat {
 	u32 offset_icon_tlut[CARD_MAXICONS]; u32 offset_data;
 } card_stat;
 s32 CARD_Init(const char *gamecode, const char *company);
+s32 CARD_SetGamecode(const char *gamecode);
+s32 CARD_SetCompany(const char *company);
 s32 CARD_Probe(s32 chn);
 s32 CARD_ProbeEx(s32 chn, s32 *mem_size, s32 *sector_size);
 s32 CARD_Mount(s32 chn, void *workarea, cardcallback detach_cb);

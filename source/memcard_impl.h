@@ -74,6 +74,23 @@ static u32 mc_card_blocks(int dev)
 	return 0;
 }
 
+/* Space usable by saves; the first five blocks belong to the card. */
+static int mc_space(int dev, u32 *total, u32 *free)
+{
+	u32 blocks = mc_card_blocks(dev), used = 0;
+	if (blocks <= 5) return -1;
+	card_dir d;
+	int r = CARD_FindFirst(mc_chan(dev), &d, true);
+	while (r == CARD_ERROR_READY) {
+		used += (d.filelen + MC_BLOCK - 1) / MC_BLOCK;
+		r = CARD_FindNext(&d);
+	}
+	if (r != CARD_ERROR_NOFILE) return -1;
+	*total = blocks - 5;
+	*free = used < *total ? *total - used : 0;
+	return 0;
+}
+
 static s64 mc_filesize(int dev, const char *name)
 {
 	card_dir d;
@@ -118,12 +135,9 @@ static u32 get32(const u8 *p) { return (u32)p[0] << 24 | p[1] << 16 | p[2] << 8 
 
 static flippyfileinfo bk_fi ATTRIBUTE_ALIGN(32);
 
-/* the card for settings and backups: the one gcremote was started from, else the first card */
 static int home_dev(void)
 {
-	if (launch_dev >= 0 && launch_dev < NDEV && devices[launch_dev].mounted && devices[launch_dev].kind <= DEV_FAT) return launch_dev;
-	for (int i = 0; i < NDEV; i++) if (devices[i].mounted && devices[i].kind <= DEV_FAT) return i;
-	return -1;
+	return data_dev >= 0 && devices[data_dev].mounted ? data_dev : -1;
 }
 
 /* sets the FAT hidden attribute on a folder (SD cards; the FlippyDrive API has no attributes) */
@@ -222,7 +236,7 @@ static int bk_same(const char *path, const u8 *data, u32 n)
 static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 {
 	int b = home_dev();
-	if (b < 0) { log_warn(LS_BACKUP, "no SD card to keep it on"); return -1; }
+	if (b < 0) { log_warn(LS_BACKUP, "no writable data card for the backup"); return -1; }
 	char dir[96], path[PATH_MAX_LEN];
 	snprintf(dir, sizeof(dir), "/%s/%s", devices[b].folder, conf_dir);
 	int fresh = !x_isdir(dir);
@@ -328,6 +342,161 @@ static int mc_sum_ok(const u8 *p, u32 len, const u8 *stored)
 	return !memcmp(t, stored, 4);
 }
 
+static u32 mc_image_blocks(s64 size)
+{
+	if (size < 64 * MC_BLOCK || size > MC_RAW_MAX || size % MC_BLOCK) return 0;
+	u32 blocks = size / MC_BLOCK;
+	return blocks & (blocks - 1) ? 0 : blocks;
+}
+
+/* The five system blocks are enough to inspect the card and locate any save. */
+static int mc_raw_tables(const u8 *img, u32 blocks, const u8 **dir_out, const u8 **bat_out)
+{
+	if (get16(img + 0x22) * 16 != blocks || !mc_sum_ok(img, 0x1FC, img + 0x1FC)) return -1;
+	const u8 *dir = img + MC_BLOCK, *dir2 = img + 2 * MC_BLOCK;
+	int d1 = mc_sum_ok(dir, 0x1FFC, dir + 0x1FFC), d2 = mc_sum_ok(dir2, 0x1FFC, dir2 + 0x1FFC);
+	if (d2 && (!d1 || (s16)get16(dir2 + 0x1FFA) > (s16)get16(dir + 0x1FFA))) dir = dir2;
+	const u8 *bat = img + 3 * MC_BLOCK, *bat2 = img + 4 * MC_BLOCK;
+	int b1 = mc_sum_ok(bat + 4, MC_BLOCK - 4, bat), b2 = mc_sum_ok(bat2 + 4, MC_BLOCK - 4, bat2);
+	if (b2 && (!b1 || (s16)get16(bat2 + 4) > (s16)get16(bat + 4))) bat = bat2;
+	if ((!d1 && !d2) || (!b1 && !b2)) return -2;
+	*dir_out = dir;
+	*bat_out = bat;
+	return 0;
+}
+
+static int mc_raw_chain(const u8 *e, const u8 *bat, u32 blocks, u16 *map)
+{
+	u32 nb = get16(e + 0x38), b = get16(e + 0x36);
+	if (!nb || nb > blocks - 5) return -1;
+	for (u32 k = 0; k < nb; k++) {
+		if (b < 5 || b >= blocks) return -1;
+		if (map) map[k] = b;
+		b = get16(bat + 10 + 2 * (b - 5));
+	}
+	return b == 0xFFFF ? 0 : -1;
+}
+
+struct vmc_save {
+	u8 header[64];
+	u16 blocks[];
+};
+
+static flippyfileinfo vmc_probe;
+
+/* Callers hold st_lock, so transfers can share an aligned scratch sector. */
+static u8 vmc_sector[MC_BLOCK] ATTRIBUTE_ALIGN(32);
+
+static int vmc_metadata(vfile *vf, const char *name, dirlist *dl, int prepare, s64 *size)
+{
+	u32 blocks = mc_image_blocks(vf->size);
+	if (!blocks) return FLIPPY_RESULT_INVALID_PARAMETER;
+	if (name && !strcasecmp(name, MC_RAW_NAME)) {
+		*size = vf->size;
+		return 0;
+	}
+	u8 *img = memalign(32, 5 * MC_BLOCK);
+	if (!img) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
+	/* Read one block at a time; the bridge gets the same bounded reads as a save transfer. */
+	int r = 0;
+	for (u32 i = 0; i < 5 && !r; i++)
+		if (x_read_file(vf, img + i * MC_BLOCK, MC_BLOCK, i * MC_BLOCK)) r = FLIPPY_RESULT_DISK_ERR;
+	const u8 *dir, *bat;
+	if (!r && mc_raw_tables(img, blocks, &dir, &bat)) r = FLIPPY_RESULT_INVALID_PARAMETER;
+	if (!r && dl && dirlist_add(dl, MC_RAW_NAME, 0, vf->size, 1980, 1, 1) < 0) r = -1;
+	int found = 0;
+	for (int i = 0; !r && i < MC_DIRLEN; i++) {
+		const u8 *e = dir + i * 64;
+		if (get32(e) == 0xFFFFFFFF) continue;
+		card_dir d = {0};
+		memcpy(d.gamecode, e, 4);
+		memcpy(d.company, e + 4, 2);
+		memcpy(d.filename, e + 8, CARD_FILENAMELEN);
+		char filename[80];
+		mc_name(&d, filename, sizeof(filename));
+		if (strpbrk(filename, "/\\") || (name && strcasecmp(name, filename))) continue;
+		if (mc_raw_chain(e, bat, blocks, NULL)) { r = FLIPPY_RESULT_INVALID_PARAMETER; break; }
+		u32 nb = get16(e + 0x38);
+		s64 bytes = 64 + nb * MC_BLOCK;
+		if (!name) {
+			time_t t = (time_t)get32(e + 0x28) + DIFF_SEC_1970_2000_MC;
+			struct tm tmv;
+			if (gmtime_r(&t, &tmv)) r = dirlist_add(dl, filename, 0, bytes, tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+			else r = dirlist_add(dl, filename, 0, bytes, 2000, 1, 1);
+		} else {
+			if (found) { r = FLIPPY_RESULT_INVALID_NAME; break; }  /* ambiguous sanitized names */
+			found = 1;
+			*size = bytes;
+			if (prepare) {
+				struct vmc_save *save = malloc(sizeof(*save) + nb * sizeof(save->blocks[0]));
+				if (!save) { r = FLIPPY_RESULT_NOT_ENOUGH_CORE; break; }
+				memcpy(save->header, e, sizeof(save->header));
+				put16(save->header + 0x36, 5);   /* as with a GCI from a physical card */
+				mc_raw_chain(e, bat, blocks, save->blocks);
+				vf->virtual_save = save;
+			}
+		}
+	}
+	free(img);
+	return r ? r : name && !found ? FLIPPY_RESULT_NO_FILE : 0;
+}
+
+static int vmc_prepare(vfile *vf, const char *name)
+{
+	s64 size;
+	int r = vmc_metadata(vf, name, NULL, 1, &size);
+	if (!r) vf->size = size;
+	return r;
+}
+
+static s64 vmc_filesize(int dev, const char *raw, const char *name)
+{
+	if (!strcasecmp(name, MC_RAW_NAME)) return x_storage_filesize(dev, raw);
+	vfile vf;
+	if (x_open_file(dev, raw, &vf, &vmc_probe, 0, 0)) return -1;
+	s64 size;
+	int r = vmc_metadata(&vf, name, NULL, 0, &size);
+	if (x_close_file(&vf) || r) return -1;
+	return size;
+}
+
+static int vmc_listdir(int dev, const char *raw, dirlist *dl)
+{
+	vfile vf;
+	int r = x_open_file(dev, raw, &vf, &vmc_probe, 0, 0);
+	if (r) return r;
+	r = vmc_metadata(&vf, NULL, dl, 0, NULL);
+	if (x_close_file(&vf) && !r) r = FLIPPY_RESULT_DISK_ERR;
+	return r;
+}
+
+static int vmc_read(vfile *vf, void *buf, u32 len, u32 off)
+{
+	if ((u64)off + len > vf->size) return -1;
+	u8 *p = buf;
+	const struct vmc_save *save = vf->virtual_save;
+	if (off < sizeof(save->header)) {
+		u32 n = sizeof(save->header) - off;
+		if (n > len) n = len;
+		memcpy(p, save->header + off, n);
+		p += n;
+		off += n;
+		len -= n;
+	}
+	if (!len) return 0;
+	off -= sizeof(save->header);
+	while (len) {
+		u32 within = off % MC_BLOCK, n = MC_BLOCK - within;
+		if (n > len) n = len;
+		if (x_read_file(vf, vmc_sector, MC_BLOCK, (u32)save->blocks[off / MC_BLOCK] * MC_BLOCK)) return -1;
+		memcpy(p, vmc_sector + within, n);
+		p += n;
+		off += n;
+		len -= n;
+	}
+	return 0;
+}
+
 /* The whole card as a raw image: the card's own header (it holds the serial that some saves
  * are tied to) when it checks out, a directory and allocation table rebuilt from the saves. */
 static int mc_raw_build(int dev, vfile *vf)
@@ -424,6 +593,287 @@ static void mc_convert(vfile *vf)
 	}
 }
 
+static int vmc_open_write(int dev, const char *raw, const char *name, vfile *vf, u32 offset)
+{
+	const char *ext = strrchr(name, '.');
+	if (offset || !ext || (strcasecmp(ext, ".gci") && strcasecmp(ext, ".gcs") &&
+	                       strcasecmp(ext, ".sav") && strcasecmp(ext, ".raw"))) return FLIPPY_RESULT_DENIED;
+	*vf = (vfile){ .dev = dev, .fd = -1, .mwrite = 1 };
+	snprintf(vf->mext, sizeof(vf->mext), "%s", ext);
+	vf->virtual_upload = strdup(raw);
+	if (!vf->virtual_upload) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
+	int r = mc_open_write(dev, name, vf);
+	if (r) free(vf->virtual_upload);
+	return r;
+}
+
+static void vmc_name(const u8 *e, char out[80])
+{
+	card_dir d = {0};
+	memcpy(d.gamecode, e, 4);
+	memcpy(d.company, e + 4, 2);
+	memcpy(d.filename, e + 8, CARD_FILENAMELEN);
+	mc_name(&d, out, 80);
+}
+
+static int vmc_validate(const u8 *dir, const u8 *bat, u32 blocks)
+{
+	u8 used[2048 / 8] = {0};
+	for (int i = 0; i < MC_DIRLEN; i++) {
+		const u8 *e = dir + i * 64;
+		if (get32(e) == 0xFFFFFFFF) continue;
+		for (int j = 0; j < i; j++) {
+			const u8 *other = dir + j * 64;
+			if (!memcmp(e, other, 6) && !strncmp((const char *)e + 8, (const char *)other + 8, 32))
+				return FLIPPY_RESULT_INVALID_PARAMETER;
+		}
+		if (mc_raw_chain(e, bat, blocks, NULL)) return FLIPPY_RESULT_INVALID_PARAMETER;
+		for (u32 b = get16(e + 0x36); b != 0xFFFF; b = get16(bat + 10 + 2 * (b - 5))) {
+			if (used[b / 8] & (1u << (b % 8))) return FLIPPY_RESULT_INVALID_PARAMETER;
+			used[b / 8] |= 1u << (b % 8);
+		}
+	}
+	for (u32 b = 5; b < blocks; b++)
+		if (!!get16(bat + 10 + 2 * (b - 5)) != !!(used[b / 8] & (1u << (b % 8))))
+			return FLIPPY_RESULT_INVALID_PARAMETER;
+	return 0;
+}
+
+static int vmc_backup_entry(vfile *src, const char *sub, const u8 *e, const u8 *bat)
+{
+	if (!cfg.save_backup) return 0;
+	char name[80];
+	vmc_name(e, name);
+	if (strpbrk(name, "/\\")) return FLIPPY_RESULT_INVALID_NAME;
+	u32 n = 64 + (u32)get16(e + 0x38) * MC_BLOCK;
+	u8 *gci = big_alloc(n);
+	if (!gci) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
+	memcpy(gci, e, 64);
+	put16(gci + 0x36, 5);
+	u32 off = 64;
+	int r = 0;
+	for (u32 b = get16(e + 0x36); !r && b != 0xFFFF; b = get16(bat + 10 + 2 * (b - 5)), off += MC_BLOCK) {
+		if (x_read_file(src, vmc_sector, MC_BLOCK, b * MC_BLOCK)) r = FLIPPY_RESULT_DISK_ERR;
+		else memcpy(gci + off, vmc_sector, MC_BLOCK);
+	}
+	if (!r && backup_save(sub, name, gci, n)) r = MC_RESULT_NO_BACKUP;
+	free(gci);
+	return r;
+}
+
+struct vmc_edit {
+	vfile *src;
+	u8 *dir, *bat;
+	u32 blocks;
+	const u8 **payload;
+	const char *backup;
+	int changed;
+};
+
+static int vmc_edit_entry(struct vmc_edit *ed, const u8 *incoming, const u8 *data, const u8 *in_bat, const char *remove)
+{
+	int found = -1, empty = -1;
+	for (int i = 0; i < MC_DIRLEN; i++) {
+		u8 *e = ed->dir + 64 * i;
+		if (get32(e) == 0xFFFFFFFF) { if (empty < 0) empty = i; continue; }
+		if (remove) {
+			char name[80];
+			vmc_name(e, name);
+			if (strcasecmp(name, remove)) continue;
+		} else if (memcmp(e, incoming, 6) || strncmp((const char *)e + 8, (const char *)incoming + 8, 32)) continue;
+		if (found >= 0) return FLIPPY_RESULT_INVALID_NAME;
+		found = i;
+	}
+	if (remove && found < 0) return FLIPPY_RESULT_NO_FILE;
+	if (found < 0 && empty < 0) return FLIPPY_RESULT_DENIED;
+	u8 *e = ed->dir + 64 * (found >= 0 ? found : empty);
+	if (found >= 0) {
+		u32 old_count = get16(e + 0x38), new_count = incoming ? get16(incoming + 0x38) : 0;
+		u32 old_b = get16(e + 0x36), new_b = in_bat ? get16(incoming + 0x36) : 0;
+		int same = old_count == new_count;
+		for (u32 i = 0; same && i < old_count; i++) {
+			const u8 *bytes = in_bat ? data + new_b * MC_BLOCK : data + i * MC_BLOCK;
+			if (ed->payload[old_b]) same = !memcmp(ed->payload[old_b], bytes, MC_BLOCK);
+			else {
+				if (x_read_file(ed->src, vmc_sector, MC_BLOCK, old_b * MC_BLOCK)) return FLIPPY_RESULT_DISK_ERR;
+				same = !memcmp(vmc_sector, bytes, MC_BLOCK);
+			}
+			old_b = get16(ed->bat + 10 + 2 * (old_b - 5));
+			if (in_bat) new_b = get16(in_bat + 10 + 2 * (new_b - 5));
+		}
+		if (same) return 0;
+		int r = vmc_backup_entry(ed->src, ed->backup, e, ed->bat);
+		if (r) return r;
+		for (u32 b = get16(e + 0x36); b != 0xFFFF;) {
+			u8 *link = ed->bat + 10 + 2 * (b - 5);
+			u32 next = get16(link);
+			put16(link, 0);
+			ed->payload[b] = NULL;
+			b = next;
+		}
+	}
+	ed->changed = 1;
+	if (remove) { memset(e, 0xFF, 64); return 0; }
+	memcpy(e, incoming, 64);
+	u8 *link = e + 0x36;
+	u32 b = 5, in_b = in_bat ? get16(incoming + 0x36) : 0;
+	for (u32 i = 0; i < get16(incoming + 0x38); i++, b++) {
+		while (b < ed->blocks && get16(ed->bat + 10 + 2 * (b - 5))) b++;
+		if (b == ed->blocks) return FLIPPY_RESULT_DENIED;
+		put16(link, b);
+		link = ed->bat + 10 + 2 * (b - 5);
+		ed->payload[b] = in_bat ? data + in_b * MC_BLOCK : data + i * MC_BLOCK;
+		if (in_bat) in_b = get16(in_bat + 10 + 2 * (in_b - 5));
+	}
+	put16(link, 0xFFFF);
+	return 0;
+}
+
+static int vmc_rename_image(int dev, const char *from, const char *to)
+{
+	if (devices[dev].kind == DEV_FLIPPY) return flippy_rename_cached(from, to);
+	char a[PATH_MAX_LEN + 8], b[PATH_MAX_LEN + 8];
+	fat_path(dev, from, a, sizeof(a));
+	fat_path(dev, to, b, sizeof(b));
+	return rename(a, b) ? 100 + errno : 0;
+}
+
+static void vmc_remove_work(int dev, const char *name)
+{
+	int r;
+	if (devices[dev].kind == DEV_FLIPPY) r = flippy_unlink_cached(name);
+	else {
+		char path[PATH_MAX_LEN + 8];
+		fat_path(dev, name, path, sizeof(path));
+		r = unlink(path);
+	}
+	if (r) log_warn(devices[dev].folder, "could not remove virtual-card work file %s", name);
+}
+
+static flippyfileinfo vmc_stage_fi;
+
+/* Preserve the original until a complete replacement is on disk. A power cut during
+ * the rename pair can leave .gcremote-old behind; never overwrite that recovery copy. */
+static int vmc_commit(int dev, const char *raw, vfile *src, const u8 *meta, const struct vmc_edit *ed)
+{
+	char stage[PATH_MAX_LEN], old[PATH_MAX_LEN];
+	int r = FLIPPY_RESULT_INVALID_NAME;
+	if (snprintf(stage, sizeof(stage), "%s.gcremote-new", raw) >= (int)sizeof(stage) ||
+	    snprintf(old, sizeof(old), "%s.gcremote-old", raw) >= (int)sizeof(old)) goto done;
+	if (x_storage_isdir(dev, stage) || x_storage_filesize(dev, stage) >= 0 ||
+	    x_storage_isdir(dev, old) || x_storage_filesize(dev, old) >= 0) {
+		log_warn(devices[dev].folder, "virtual card work files already exist for %s", raw);
+		r = FLIPPY_RESULT_EXIST;
+		goto done;
+	}
+	vfile out;
+	r = x_open_file(dev, stage, &out, &vmc_stage_fi, 1, 0);
+	if (r) goto done;
+	for (u32 off = 0; !r && off < ed->blocks; off++) {
+		const u8 *p = off < 5 ? meta + off * MC_BLOCK : ed->payload[off];
+		if (!p) {
+			if (x_read_file(src, vmc_sector, MC_BLOCK, off * MC_BLOCK)) { r = FLIPPY_RESULT_DISK_ERR; break; }
+		} else memcpy(vmc_sector, p, MC_BLOCK);
+		if (x_write(&out, vmc_sector, MC_BLOCK, off * MC_BLOCK)) r = FLIPPY_RESULT_DISK_ERR;
+	}
+	if (devices[dev].kind == DEV_FAT && !r && fsync(out.fd)) r = FLIPPY_RESULT_DISK_ERR;
+	if (x_close_file(&out) && !r) r = FLIPPY_RESULT_DISK_ERR;
+	if (!r && x_storage_filesize(dev, stage) != (s64)ed->blocks * MC_BLOCK) r = FLIPPY_RESULT_DISK_ERR;
+	if (!r) {
+		r = x_open_file(dev, stage, &out, &vmc_stage_fi, 0, 0);
+		if (!r) {
+			for (u32 b = 0; b < ed->blocks && !r; b++) {
+				const u8 *p = b < 5 ? meta + b * MC_BLOCK : ed->payload[b];
+				if (p && (x_read_file(&out, vmc_sector, MC_BLOCK, b * MC_BLOCK) || memcmp(p, vmc_sector, MC_BLOCK)))
+					r = FLIPPY_RESULT_DISK_ERR;
+			}
+			if (x_close_file(&out) && !r) r = FLIPPY_RESULT_DISK_ERR;
+		}
+	}
+	if (x_close_file(src) && !r) r = FLIPPY_RESULT_DISK_ERR;
+	if (!r) r = vmc_rename_image(dev, raw, old);
+	if (!r) {
+		r = vmc_rename_image(dev, stage, raw);
+		if (!r) { vmc_remove_work(dev, old); return 0; }
+		if (vmc_rename_image(dev, old, raw)) {
+			log_err(devices[dev].folder, "could not restore %s; the original is at %s", raw, old);
+			return r;
+		}
+	}
+	vmc_remove_work(dev, stage);
+	return r;
+done:
+	x_close_file(src);
+	return r;
+}
+
+static int vmc_update_image(int dev, const char *raw, vfile *upload, const char *remove)
+{
+	vfile src;
+	int r = x_open_file(dev, raw, &src, &vmc_probe, 0, 0);
+	if (r) return r;
+	u32 blocks = mc_image_blocks(src.size);
+	u8 *meta = blocks ? memalign(32, 5 * MC_BLOCK) : NULL;
+	const u8 **payload = blocks ? calloc(blocks, sizeof(*payload)) : NULL;
+	if (!blocks) r = FLIPPY_RESULT_INVALID_PARAMETER;
+	else if (!meta || !payload) r = FLIPPY_RESULT_NOT_ENOUGH_CORE;
+	for (u32 i = 0; i < 5 && !r; i++)
+		if (x_read_file(&src, meta + i * MC_BLOCK, MC_BLOCK, i * MC_BLOCK)) r = FLIPPY_RESULT_DISK_ERR;
+	const u8 *dir, *bat;
+	if (!r && mc_raw_tables(meta, blocks, &dir, &bat)) r = FLIPPY_RESULT_INVALID_PARAMETER;
+	if (!r) r = vmc_validate(dir, bat, blocks);
+	if (!r) {
+		char sub[32];
+		u32 id = 2166136261u;
+		for (const char *p = raw; *p; p++) id = (id ^ tolower((u8)*p)) * 16777619u;
+		snprintf(sub, sizeof(sub), "virtual-%d-%08x", dev, id);
+		struct vmc_edit ed = { &src, meta + MC_BLOCK, meta + 3 * MC_BLOCK, blocks, payload, sub, 0 };
+		if (ed.dir != dir) memcpy(ed.dir, dir, MC_BLOCK);
+		if (ed.bat != bat) memcpy(ed.bat, bat, MC_BLOCK);
+		if (remove) {
+			r = !strcasecmp(remove, MC_RAW_NAME) ? FLIPPY_RESULT_WRITE_PROTECTED : vmc_edit_entry(&ed, NULL, NULL, NULL, remove);
+		} else if (!strcasecmp(upload->mext, ".raw")) {
+			u32 n = mc_image_blocks(upload->size);
+			if (!n || mc_raw_tables(upload->mem, n, &dir, &bat)) r = FLIPPY_RESULT_INVALID_PARAMETER;
+			else r = vmc_validate(dir, bat, n);
+			for (int i = 0; !r && i < MC_DIRLEN; i++)
+				if (get32(dir + i * 64) != 0xFFFFFFFF) r = vmc_edit_entry(&ed, dir + i * 64, upload->mem, bat, NULL);
+		} else {
+			mc_convert(upload);
+			if (upload->size < 64 + MC_BLOCK || (upload->size - 64) % MC_BLOCK ||
+			    get32(upload->mem) == 0xFFFFFFFF || get16(upload->mem + 0x38) != (upload->size - 64) / MC_BLOCK)
+				r = FLIPPY_RESULT_INVALID_PARAMETER;
+			else r = vmc_edit_entry(&ed, upload->mem, upload->mem + 64, NULL, NULL);
+		}
+		if (!r && ed.changed) {
+			u32 free_blocks = 0, last = 4;
+			for (u32 b = 5; b < blocks; b++)
+				if (get16(ed.bat + 10 + 2 * (b - 5))) last = b; else free_blocks++;
+			put16(ed.bat + 6, free_blocks);
+			put16(ed.bat + 8, last);
+			mc_sum(ed.dir, 0x1FFC, ed.dir + 0x1FFC);
+			mc_sum(ed.bat + 4, MC_BLOCK - 4, ed.bat);
+			memcpy(meta + 2 * MC_BLOCK, ed.dir, MC_BLOCK);
+			memcpy(meta + 4 * MC_BLOCK, ed.bat, MC_BLOCK);
+			r = vmc_commit(dev, raw, &src, meta, &ed);
+		} else x_close_file(&src);
+	} else x_close_file(&src);
+	free(payload);
+	free(meta);
+	return r;
+}
+
+static int vmc_update(int dev, const char *raw, vfile *upload, const char *remove)
+{
+	if (dev_handles[dev] > !!upload) return FLIPPY_RESULT_LOCKED;
+	int r = save_write_begin(TV_SAVE_VIRTUAL);
+	if (!r) {
+		r = vmc_update_image(dev, raw, upload, remove);
+		save_write_end(TV_SAVE_VIRTUAL);
+	}
+	return r;
+}
+
 /* puts a .gci (already checked) on the card as a new save; 0, DENIED (no room) or DISK_ERR */
 static int mc_write_gci(int chn, const u8 *h, u32 n, const char *nm)
 {
@@ -437,7 +887,15 @@ static int mc_write_gci(int chn, const u8 *h, u32 n, const char *nm)
 	memcpy(d.company, h + 4, 2);
 	d.showall = true;
 	card_file f;
+	/* libogc2 gives a new file the codes from CARD_SetGamecode / CARD_SetCompany, not the ones in the card_dir */
+	char code[5] = { 0 }, maker[3] = { 0 };
+	memcpy(code, h, 4);
+	memcpy(maker, h + 4, 2);
+	CARD_SetGamecode(code);
+	CARD_SetCompany(maker);
 	int r = CARD_CreateEntry(chn, &d, &f);
+	CARD_SetGamecode("GCRM");
+	CARD_SetCompany("00");
 	if (r == CARD_ERROR_INSSPACE || r == CARD_ERROR_NOENT) { log_info(MC_FOLDER(chn), "not enough room for %s", nm); return FLIPPY_RESULT_DENIED; }
 	if (r != CARD_ERROR_READY) return FLIPPY_RESULT_DISK_ERR;
 	for (u32 off = 0; off < d.filelen && !r; off += MC_BLOCK)
@@ -512,7 +970,6 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 		if (!r) log_info(MC_FOLDER(chn), "save %s written", nm);
 		return r;
 	}
-	if (!cfg.mc_replace) return FLIPPY_RESULT_EXIST;
 	/* replacing a save: keep a copy first, and put the old one back if the new one fails */
 	vfile old = { 0 };
 	int r = mc_open_read(dev, nm, &old);
@@ -539,22 +996,14 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 static int mc_raw_import(int dev, const u8 *img, u32 size)
 {
 	int chn = mc_chan(dev);
-	u32 blocks = size / MC_BLOCK;
-	if (size % MC_BLOCK || blocks < 64 || blocks > 2048 || (blocks & (blocks - 1)) ||
-	    get16(img + 0x22) * 16 != blocks || !mc_sum_ok(img, 0x1FC, img + 0x1FC)) {
+	u32 blocks = mc_image_blocks(size);
+	const u8 *dir, *bat;
+	int tables = blocks ? mc_raw_tables(img, blocks, &dir, &bat) : -1;
+	if (tables == -1) {
 		{ char sz[24]; log_info(MC_FOLDER(chn), "not a raw card image (%s)", fmt_size(sz, size)); }
 		return FLIPPY_RESULT_INVALID_PARAMETER;
 	}
-	/* directory: checksum over 0..0x1FFC, counter at 0x1FFA; BAT: checksum over 4..end, counter at 4 */
-	const u8 *dir = img + MC_BLOCK, *dir2 = img + 2 * MC_BLOCK;
-	int d1 = mc_sum_ok(dir, 0x1FFC, dir + 0x1FFC), d2 = mc_sum_ok(dir2, 0x1FFC, dir2 + 0x1FFC);
-	if (d1 && d2) dir = (s16)get16(dir + 0x1FFA) >= (s16)get16(dir2 + 0x1FFA) ? dir : dir2;
-	else if (!d1) dir = d2 ? dir2 : NULL;
-	const u8 *bat = img + 3 * MC_BLOCK, *bat2 = img + 4 * MC_BLOCK;
-	int b1 = mc_sum_ok(bat + 4, MC_BLOCK - 4, bat), b2 = mc_sum_ok(bat2 + 4, MC_BLOCK - 4, bat2);
-	if (b1 && b2) bat = (s16)get16(bat + 4) >= (s16)get16(bat2 + 4) ? bat : bat2;
-	else if (!b1) bat = b2 ? bat2 : NULL;
-	if (!dir || !bat) { log_info(MC_FOLDER(chn), "raw image has a broken directory or allocation table"); return FLIPPY_RESULT_INVALID_PARAMETER; }
+	if (tables) { log_info(MC_FOLDER(chn), "raw image has a broken directory or allocation table"); return FLIPPY_RESULT_INVALID_PARAMETER; }
 
 	/* check every save's block chain, and that the card has room for what is new */
 	u32 card_blocks = mc_card_blocks(dev), used = 0, count = 0, nnew = 0;
@@ -564,12 +1013,10 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 	for (int i = 0; i < MC_DIRLEN; i++) {
 		const u8 *e = dir + i * 64;
 		if (get32(e) == 0xFFFFFFFF) continue;
-		u32 nb = get16(e + 0x38), b = get16(e + 0x36);
-		if (!nb || nb > blocks - 5) return FLIPPY_RESULT_INVALID_PARAMETER;
-		for (u32 k = 0; k < nb; k++) {
-			u32 nx = b >= 5 && b < blocks ? get16(bat + 10 + 2 * (b - 5)) : 0;
-			if (!nx || (k + 1 < nb) != (nx != 0xFFFF)) { log_info(MC_FOLDER(chn), "raw image save %d has a broken block chain", i); return FLIPPY_RESULT_INVALID_PARAMETER; }
-			b = nx;
+		u32 nb = get16(e + 0x38);
+		if (mc_raw_chain(e, bat, blocks, NULL)) {
+			log_info(MC_FOLDER(chn), "raw image save %d has a broken block chain", i);
+			return FLIPPY_RESULT_INVALID_PARAMETER;
 		}
 		char nm[80];
 		memset(&cd, 0, sizeof(cd));
