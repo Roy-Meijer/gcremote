@@ -642,7 +642,8 @@ static const helpentry helptab[] = {
 	{ "update",  "update [install [-f] [force]]", "update gcremote from GitHub",   "update shows the newest release; update install downloads it, checks its checksum, starts it, and "
 	                                                                             "replaces the old file once the new one has run for a minute. The old file stays until then. The restart cuts running transfers, so it is refused while one runs (or a save is written): add force to do it anyway." },
 	{ "bench",   "bench file [MB]",             "card read speed",               "Reads the file (or its first MB megabytes) from the card only, no network, and shows the speed." },
-	{ "screenshot", "screenshot",               "save the TV picture as a PNG",  "640x480, in screenshots/ on the card gcremote was started from." },
+	{ "screenshot", "screenshot [small | tiny]", "save the TV picture as a PNG", "640x480, in screenshots/ on the card gcremote was started from. small: the same in at most 16 colours, a few KB (name ends in -small.png); tiny: also halved to 320x240 (-tiny.png)." },
+	{ "pad",     "pad key[:ms] ...",            "press controller keys by remote", "Only when [security] remote_pad = on in config.ini. Keys: A B X Y Z START UP DOWN LEFT RIGHT L R, e.g. pad UP UP A or pad START:5000; 150 ms a press and 150 ms between keys, at most 10 s a key and 20 keys. Works like controller 1 (OR-ed with the real pad)." },
 	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether a Game Boy Player is attached and what is in its slot. Only reads; switches nothing on." },
 	{ "log",     "log [lines]",                 "recent activity",               "The same as the list on the TV." },
 	{ "date",    "date [sync | set YYYY-MM-DD HH:MM | zone [+1 [eu|none]]]", "show or set the clock",
@@ -933,7 +934,8 @@ static void cmd_passwd(term *t);
 static void cmd_date(term *t, int argc, char **argv);
 static void cmd_hostname(term *t, int argc, char **argv);
 static void cmd_gbp(term *t, int argc, char **argv);
-static void cmd_screenshot(term *t);
+static void cmd_screenshot(term *t, int argc, char **argv);
+static void cmd_pad(term *t, int argc, char **argv);
 
 /* reads a file from its card only, to compare card speeds and settings */
 static void cmd_bench(cmdctx *c)
@@ -1253,7 +1255,8 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "date")) cmd_date(t, argc, argv);
 	else if (!strcmp(cmd, "hostname")) cmd_hostname(t, argc, argv);
 	else if (!strcmp(cmd, "gbp")) cmd_gbp(t, argc, argv);
-	else if (!strcmp(cmd, "screenshot")) cmd_screenshot(t);
+	else if (!strcmp(cmd, "screenshot")) cmd_screenshot(t, argc, argv);
+	else if (!strcmp(cmd, "pad")) cmd_pad(t, argc, argv);
 	else if (!strcmp(cmd, "bench")) cmd_bench(&c);
 	else if (!strcmp(cmd, "wget")) cmd_wget(&c);
 	else if (!strcmp(cmd, "update")) cmd_update(&c);

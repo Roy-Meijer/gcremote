@@ -104,10 +104,11 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int gb_player, rom_cache;             /* [gameboy] player: GBPL_OFF / GBPL_GBA / GBPL_GB; [backup] cache_roms */
 	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
+	int remote_pad;                       /* [security] remote_pad: SITE PAD and the pad command press controller keys; off by default */
 	int margin;                           /* [screen] margin: TV_MARGIN_AUTO (-1, `auto`) = per video mode, else the percent of the picture left empty on EACH side, 0..15 */
 } settings;
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 0, 20, 1, TV_MARGIN_AUTO };
+static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 0, 20, 1, 0, TV_MARGIN_AUTO };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -1898,6 +1899,7 @@ static void site_format(session *s, char *arg)
 #include "pcbackup_impl.h"
 #include "gbp_impl.h"
 #include "screenshot_impl.h"
+#include "pad_impl.h"
 
 static void cmd_site(session *s, char *arg)
 {
@@ -1933,9 +1935,11 @@ static void cmd_site(session *s, char *arg)
 		if (exit_gate(s->peer, cmd, force, 1, msg, sizeof(msg), note, sizeof(note), &ef)) reply(s, "450 %s", msg);
 		else site_run(s, rest, &ef);
 	}
+	else if (!strcmp(sub, "PAD")) site_pad(s, rest);
 	else if (!strcmp(sub, "SCREENSHOT")) {
 		char shot[PATH_MAX_LEN];
-		const char *why = screenshot(shot, sizeof(shot));
+		int mode = shot_mode(rest);
+		const char *why = mode < 0 ? "usage: SITE SCREENSHOT [SMALL | TINY]" : screenshot(shot, sizeof(shot), mode);
 		reply(s, why ? "550 %s" : "200 %s", why ? why : shot);
 	}
 	else if (!strcmp(sub, "RESTART") || !strcmp(sub, "EXIT") || !strcmp(sub, "REBOOT")) {
@@ -1958,7 +1962,7 @@ static void cmd_site(session *s, char *arg)
 			else reply(s, "450 Already stopping or restarting");
 		}
 	}
-	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> [FORCE] | RESTART [FORCE] | SCREENSHOT | EXIT [FORCE] | REBOOT [FORCE]");
+	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> [FORCE] | RESTART [FORCE] | SCREENSHOT [SMALL | TINY] | PAD <key>[:ms] ... | EXIT [FORCE] | REBOOT [FORCE]");
 	else reply(s, "502 Unknown SITE command (try SITE HELP)");
 }
 
@@ -2795,14 +2799,18 @@ int main(int argc, char **argv)
 	if (cfg.gba || cfg.gb_player) gba_start();
 	netextra_start(gateway);
 	say("Services: FTP %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
+	if (cfg.remote_pad) say("Remote pad is on\n");
 
 	for (;;) {
 		VIDEO_WaitVSync();
 		maybe_draw();
 		PAD_ScanPads();
-		u32 down = PAD_ButtonsDown(0);
+		static u32 vpad_prev;
+		u32 vheld = vpad_held(), vdown = vheld & ~vpad_prev;                       /* the remote pad (pad_impl.h) is OR-ed with controller 1: the same edges and held keys */
+		vpad_prev = vheld;
+		u32 down = PAD_ButtonsDown(0) | vdown, held = PAD_ButtonsHeld(0) | vheld;
+		(void)held;
 #ifndef GCREMOTE_HOST
-		u32 held = PAD_ButtonsHeld(0);
 		int owner = tv_key_owner(lk.open, menu_open, !!(down & PAD_BUTTON_Y));   /* decided before anything runs: the press that closes the overlay or the settings page does nothing else */
 		if (owner == TV_OWN_MENU) { menu_key(down, tv_cur.menu_rows, tv_cur.menu_total, tv_cur.menu_sel0); if (down) draw_screen(); }
 		else leave_key(down, held);
@@ -2850,7 +2858,6 @@ int main(int argc, char **argv)
 			}
 		}
 		if (owner == TV_OWN_PAGE && tv_page == TV_PAGE_LOG) {                           /* scroll back through the log: only on the log page */
-			u32 held = PAD_ButtonsHeld(0);
 			tv_input in = { !!(held & PAD_BUTTON_UP), !!(held & PAD_BUTTON_DOWN), !!(held & PAD_BUTTON_LEFT),
 			                !!(held & PAD_BUTTON_RIGHT), PAD_SubStickY(0) };
 			if (tv_scroll_keys(&tv_sc, &in, now_ms(), tv_cur.log_rows > 1 ? tv_cur.log_rows - 1 : 1)) draw_screen();

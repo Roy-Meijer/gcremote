@@ -81,7 +81,8 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 - **Clock** set from the internet, **network name** (NetBIOS), so Windows finds it as `gamecube`
 - **Internet:** `wget` (http and https, certificates checked), `zip`, `unzip` and `update`, which installs the newest gcremote release
   from GitHub: checksum checked, the new build started, and the old file replaced only after the new one has run a minute
-- **Screenshots** of the TV picture as a 640x480 PNG (`screenshot`, or `SITE SCREENSHOT` over FTP)
+- **Screenshots** of the TV picture as a 640x480 PNG (`screenshot`, or `SITE SCREENSHOT` over FTP); `screenshot small` / `SITE SCREENSHOT SMALL` is the same picture in at most 16 colours (a few KB, the file name ends in `-small.png`), `tiny` is also halved to 320x240 (`-tiny.png`): for looking at the TV over a slow connection
+- **Remote pad** for testing the TV screen: `pad UP UP A` or `SITE PAD START:5000` presses controller keys (A B X Y Z START UP DOWN LEFT RIGHT L R, 150 ms by default, `:ms` up to 10000, at most 20 keys), like controller 1; off unless `[security] remote_pad = on` in config.ini
 - **Game Boy Player** check (`gbp`)
 
 ## Play from the console in Dolphin or mGBA
@@ -112,7 +113,7 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 | Section | Keys |
 |---------|------|
 | `[network]` | `name`, `dhcp` (on/off), `address`, `netmask`, `gateway`, `dns` |
-| `[security]` | `password`: one password for FTP, SSH, SFTP and SMB (also set with `passwd`) |
+| `[security]` | `password`: one password for FTP, SSH, SFTP and SMB (also set with `passwd`); `remote_pad`: on lets `SITE PAD` and the `pad` command press controller keys (default off, not shown on the TV) |
 | `[ftp]` `[ssh]` `[netbios]` | `enabled` |
 | `[smb]` | `enabled`, `guest` |
 | `[clock]` | `timezone` (`auto`: looked up online from the internet address, or hours from UTC: `+1`, `-5`, `+5:30`; add `eu` for European summer time), `sync` |

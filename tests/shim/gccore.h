@@ -14,6 +14,17 @@ typedef struct { u32 viTVMode; u16 fbWidth; u16 efbHeight; u16 xfbHeight; } GXRM
 #define VI_NON_INTERLACE  1
 #define VI_DISPLAY_PIX_SZ 2
 #define MEM_K0_TO_K1(x)   (x)
+#define PAD_BUTTON_LEFT   0x0001
+#define PAD_BUTTON_RIGHT  0x0002
+#define PAD_BUTTON_DOWN   0x0004
+#define PAD_BUTTON_UP     0x0008
+#define PAD_TRIGGER_Z     0x0010
+#define PAD_TRIGGER_R     0x0020
+#define PAD_TRIGGER_L     0x0040
+#define PAD_BUTTON_A      0x0100
+#define PAD_BUTTON_B      0x0200
+#define PAD_BUTTON_X      0x0400
+#define PAD_BUTTON_Y      0x0800
 #define PAD_BUTTON_START  0x1000
 
 static volatile sig_atomic_t shim_quit;
