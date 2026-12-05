@@ -137,6 +137,8 @@ flippyresult flippy_pread(flippyfileinfo *info, void *buf, u32 len, u32 offset)
 {
 	int h = file_handle(info);
 	if (!h) return info->file.result = FLIPPY_RESULT_INVALID_OBJECT;
+	const char *delay = getenv("GCREMOTE_TEST_FLIPPY_READ_US");
+	if (delay && len >= 32768) usleep(atoi(delay));
 	ssize_t n = pread(H[h].fd, buf, len, offset);
 	return info->file.result = (n == (ssize_t)len ? FLIPPY_RESULT_OK : FLIPPY_RESULT_DISK_ERR);
 }
@@ -197,7 +199,14 @@ flippyresult flippy_readdir(flippydirinfo *info, flippyfilestat *entry, flippyfi
 
 	struct dirent *e;
 	do { e = readdir(H[h].dir); } while (e && (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")));
-	if (!e) return entry->result = FLIPPY_RESULT_OK;      /* end of directory: OK with empty name */
+	if (!e) {
+		if (getenv("GCREMOTE_TEST_FLIPPY_AUTOCLOSE")) {
+			closedir(H[h].dir);
+			free_handle(h);
+			info->dir.handle = 0;
+		}
+		return entry->result = FLIPPY_RESULT_OK;
+	}
 
 	struct stat st;
 	if (fstatat(dirfd(H[h].dir), e->d_name, &st, 0) != 0) memset(&st, 0, sizeof(st));
@@ -214,6 +223,7 @@ flippyresult flippy_readdir(flippydirinfo *info, flippyfilestat *entry, flippyfi
 
 flippyresult flippy_closedir(flippydirinfo *info)
 {
+	if (!info->dir.handle && getenv("GCREMOTE_TEST_FLIPPY_AUTOCLOSE")) return FLIPPY_RESULT_INVALID_OBJECT;
 	int h = dir_handle(info);
 	if (!h) return info->dir.result = FLIPPY_RESULT_INVALID_OBJECT;
 	closedir(H[h].dir);

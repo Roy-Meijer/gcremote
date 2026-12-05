@@ -17,15 +17,38 @@ def disc(game=b"GIKP70", title=b"Ikaruga", number=0, size=3 << 20):
     return bytes(d)
 
 class Server:
-    def __init__(self, drive=True, data=None):
+    def __init__(self, drive=True, data=None, tree=False, wide=False, shared_bus=False):
         self.run = tempfile.mkdtemp(prefix="dvd.", dir=PARENT)
         os.makedirs(os.path.join(self.run, "flippyroot")); os.mkdir(os.path.join(self.run, "sda:"))
         if drive: open(os.path.join(self.run, "dvddrive"), "w").close()
         if data: open(os.path.join(self.run, "disc.iso"), "wb").write(data)
+        if tree:
+            nested = os.path.join(self.run, "flippyroot", "Games", "Nested")
+            os.makedirs(nested)
+            with open(os.path.join(nested, "original.bin"), "wb") as file:
+                file.write(b"original")
+        if wide:
+            large = os.path.join(self.run, "flippyroot", "Many")
+            os.mkdir(large)
+            for i in range(2050):
+                open(os.path.join(large, "%04d" % i), "wb").close()
         self.log = open(os.path.join(self.run, "server.log"), "wb")
-        self.p = subprocess.Popen([BIN], cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT,
-                                  env=dict(os.environ, LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+        env = dict(os.environ, LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"))
+        if tree:
+            env["GCREMOTE_TEST_FLIPPY_AUTOCLOSE"] = "1"
+        if shared_bus:
+            env["GCREMOTE_TEST_DISC_BUS"] = "1"
+        self.p = subprocess.Popen([BIN], cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT, env=env)
         time.sleep(2.5)
+    def logged(self, line, timeout=0, count=1):
+        deadline = time.monotonic() + timeout
+        while True:
+            with open(os.path.join(self.run, "server.log"), encoding="utf-8", errors="replace") as events:
+                if events.read().count(line) >= count:
+                    return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
     def stop(self):
         self.p.send_signal(15)
         try: self.p.wait(8)
@@ -47,6 +70,12 @@ f.quit(); s.stop()
 
 s = Server(); f = ftp()
 check(("drive without a disc: empty /" + D.DISC), "disc" in ls(f, "/") and ls(f, ("/" + D.DISC)) == {})
+with open(os.path.join(s.run, "staged.iso"), "wb") as image:
+    image.write(disc(size=1 << 20))
+os.rename(os.path.join(s.run, "staged.iso"), os.path.join(s.run, "disc.iso"))
+check("idle drive detects lid closure", s.logged("disc: lid closed", timeout=3))
+check("automatic probe waits after closure", not s.logged("disc: checking the disc", timeout=0.4))
+check("inserted disc is checked after settling", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
 f.quit(); s.stop()
 
 # [disc] enabled = off: the drive is not looked for
@@ -60,7 +89,51 @@ check("disc drive switched off in config.ini", "disc" not in ls(f, "/"))
 f.quit(); off.stop()
 
 d = disc()
-s = Server(data=d); f = ftp()
+s = Server(data=d, shared_bus=True); f = ftp()
+check("shared-bus startup still reads the disc", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=7))
+f.storbinary("STOR /" + D.FLIPPY + "/bus-check.txt", io.BytesIO(b"check"))
+check("actual writes take the shared bus for FlippyDrive", ("disc bus " + D.FLIPPY) in ssh("info").splitlines())
+time.sleep(7)
+owner = ssh("info")
+check("the original drive does not take the idle bus back (it would spin the disc up)", ("disc bus " + D.FLIPPY) in owner.splitlines(), owner)
+check("so nothing reads the disc again while idle", not s.logged("disc: checking the disc", timeout=0.5, count=2))
+# a disc swapped while the FlippyDrive had the bus (the lid not watched) is found when /disc is listed
+os.remove(os.path.join(s.run, "disc.iso"))
+with open(os.path.join(s.run, "staged.iso"), "wb") as file:
+    file.write(disc(game=b"GZZP01", title=b"Another disc"))
+os.rename(os.path.join(s.run, "staged.iso"), os.path.join(s.run, "disc.iso"))
+names = ls(f, "/" + D.DISC)
+check("listing /disc after an unwatched swap shows the new disc", names == {"Another disc [GZZP01].iso": len(disc(game=b"GZZP01", title=b"Another disc"))}, names)
+# now the drive has the bus: the lid is watched
+os.remove(os.path.join(s.run, "disc.iso"))
+check("lid opening is detected while the drive has the bus", s.logged("disc: lid opened", timeout=3))
+with open(os.path.join(s.run, "staged.iso"), "wb") as file:
+    file.write(d)
+os.rename(os.path.join(s.run, "staged.iso"), os.path.join(s.run, "disc.iso"))
+check("closing the lid triggers a real check", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4, count=2))
+f.quit(); s.stop()
+
+s = Server(data=d, tree=True); f = ftp()
+check("disc title is discovered at startup without listing it", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=3))
+nested = "/" + D.FLIPPY + "/Games/Nested"
+with open(os.path.join(s.run, "flippyroot", "Games", "Nested", "external.bin"), "wb") as file:
+    file.write(b"external")
+check("first visit to a nested FlippyDrive folder uses the startup snapshot", ls(f, nested) == {"original.bin": 8})
+f.voidcmd("TYPE I")
+check("file sizes come from the same directory snapshot", f.size(nested + "/original.bin") == 8)
+f.storbinary("STOR " + nested + "/new.bin", io.BytesIO(b"new"))
+check("a real write refreshes its parent listing", ls(f, nested) == {"original.bin": 8, "external.bin": 8, "new.bin": 3})
+renamed = "/" + D.FLIPPY + "/Moved"
+f.rename("/" + D.FLIPPY + "/Games", renamed)
+check("a folder rename invalidates both the parent and the moved subtree",
+      "Games" not in ls(f, "/" + D.FLIPPY) and ls(f, renamed + "/Nested").get("new.bin") == 3)
+renested = renamed + "/Nested"
+with open(os.path.join(s.run, "flippyroot", "Moved", "Nested", "after.bin"), "wb") as file:
+    file.write(b"after")
+check("changes from outside gcremote stay out of an existing snapshot", "after.bin" not in ls(f, renested))
+f.sendcmd("SITE RESCAN")
+check("an explicit rescan discards old FlippyDrive snapshots", ls(f, renested).get("after.bin") == 5)
+check("explicit rescan checks the disc again without a lid event", s.logged("disc: checking the disc", timeout=3, count=2))
 names = ls(f, ("/" + D.DISC))
 check("disc listed by title and ID", names == {"Ikaruga [GIKP70].iso": len(d)}, names)
 b = io.BytesIO(); f.retrbinary(("RETR /" + D.DISC + "/Ikaruga [GIKP70].iso"), b.write)
@@ -77,16 +150,32 @@ check("rip to an SD card", open(os.path.join(s.run, "sda:", "Ikaruga [GIKP70].is
 check("rip to the FlippyDrive card (in steps)", open(os.path.join(s.run, "flippyroot", "Ikaruga [GIKP70].iso"), "rb").read() == d, out)
 # while a FlippyDrive file is open the drive cannot be reached
 g = ftp(); g.voidcmd("TYPE I"); conn = g.transfercmd(("STOR /" + D.FLIPPY + "/open.bin")); conn.sendall(b"x" * 1000); time.sleep(0.5)
+check("disc remains listed while the bus is busy", D.DISC in ls(f, "/"))
+check("shell reports a busy disc without a long explanation", "ls: /disc: busy" in ssh("ls /disc").splitlines())
 try:
     f.retrbinary(("RETR /" + D.DISC + "/Ikaruga [GIKP70].iso"), lambda x: None); check("busy while a FlippyDrive file is open", False)
 except ftplib.error_temp: check("busy while a FlippyDrive file is open", True)
 except ftplib.error_perm: check("busy while a FlippyDrive file is open", True)
-conn.close(); g.voidresp(); g.quit()
-b = io.BytesIO(); f.retrbinary(("RETR /" + D.DISC + "/Ikaruga [GIKP70].iso"), b.write)
-check("readable again once the file is closed", b.getvalue() == d)
+replacement = disc(b"GKBEAF", b"Baten Kaitos", 1, 1 << 20)
 os.remove(os.path.join(s.run, "disc.iso"))
-open(os.path.join(s.run, "disc.iso"), "wb").write(disc(b"GKBEAF", b"Baten Kaitos", 1, 1 << 20))
-check("a new disc is noticed, with its disc number", list(ls(f, ("/" + D.DISC))) == ["Baten Kaitos (Disc 2) [GKBEAF].iso"], ls(f, ("/" + D.DISC)))
+check("opening the lid is logged", s.logged("disc: lid opened", timeout=3))
+check("opening the lid clears the old disc status", any(line.startswith("disc ") and "no disc" in line for line in ssh("df").splitlines()))
+new_path = os.path.join(s.run, "new.iso")
+with open(new_path, "wb") as image:
+    image.write(replacement)
+os.replace(new_path, os.path.join(s.run, "disc.iso"))
+check("closing the lid is logged while the title check waits", s.logged("disc: lid closed", timeout=3))
+new_title = "disc: disc Baten Kaitos (Disc 2) [GKBEAF].iso"
+check("automatic title check waits while FlippyDrive is in use", not s.logged(new_title, timeout=1.25))
+conn.close(); g.voidresp(); g.quit()
+check("replacement title is discovered automatically once idle", s.logged(new_title, timeout=5))
+b = io.BytesIO(); f.retrbinary(("RETR /" + D.DISC + "/Baten Kaitos (Disc 2) [GKBEAF].iso"), b.write)
+check("new disc is readable without first listing its folder", b.getvalue() == replacement)
+f.quit(); s.stop()
+
+s = Server(drive=False, wide=True); f = ftp()
+check("a bounded startup scan reports its lazy fallback", s.logged("lazy cache for the rest: startup scan limit", timeout=3))
+check("an oversized folder still lists completely on demand", len(f.nlst("/" + D.FLIPPY + "/Many")) == 2050)
 f.quit(); s.stop()
 
 print("\ndvd: %d passed, %d failed" % (passes, len(fails)))
