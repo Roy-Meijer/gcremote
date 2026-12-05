@@ -53,6 +53,8 @@ typedef struct {
 	long long free_bytes;                      /* -1 unknown */
 	const char *note;                          /* cartridge game name or NULL */
 	int unformatted;                           /* a card that cannot be mounted: the status page only */
+	long long total_bytes;                     /* the size of the card, -1 unknown */
+	int blocks;                                /* a memory card: its size in blocks (59 .. 2043), else 0; free_bytes is then the free blocks * 8192 */
 	int start;                                 /* the card gcremote was started from (it holds config.ini, the SSH key and the backups): a `*` after its name */
 } tv_folder;
 typedef struct { const char *label, *short_label, *text; int on, changed; const char *key, *help; } tv_menu_item;    /* text NULL = an on/off item; key: `section.key` of config.ini, help: one line about it (shown at the bottom while the row is highlighted) */
@@ -140,6 +142,9 @@ void tv_menu_offer_sync(int *pos, int *ask, int had_offer, int has_offer);
 /* Whether the NetBIOS name service counts as on for the SMB row and the status page: configured, and not known to have failed to open port 137 (state: 0 not tried yet,
  * 1 running, -1 port not available). */
 int tv_netbios_on(int configured, int state);
+/* When the free space of a card is read again (a background read, never on the main thread): never while the card is busy with a transfer or a save write; the first time right
+ * after it was mounted (have = 0); when something was written, deleted or formatted since the last read (dirty); else every period_ms while idle. */
+int tv_free_refresh_due(int busy, int have, int dirty, unsigned now_ms, unsigned last_ms, unsigned period_ms);
 
 /* the screen margin setting (7.1): TV_MARGIN_AUTO (-1, written `auto` in config.ini) = per video mode (1 percent in 480p / 576p, 5 percent in the interlaced and 240p / 288p modes), else a
  * number 0..15 that overrides every mode. tv_margin_parse: the value of the config key (`auto` or a number 0..15), `cur` when it is neither (a bad value changes nothing). tv_margin_a: what
