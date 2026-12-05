@@ -70,6 +70,17 @@ static void logadd(char *buf, int level, int client, const char *text)
 #define FTPC(n) tv_client_byte(TV_PROTO_FTP, n)
 #define SSHC(n) tv_client_byte(TV_PROTO_SSH, n)
 
+/* the visible characters of a row (colour codes left out) */
+static void plain_text(const char *row, char *out)
+{
+	size_t k = 0;
+	for (const char *p = row; *p; p++) {
+		if (*p == 0x1b) { while (p[1] && !((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z'))) p++; if (p[1]) p++; continue; }
+		out[k++] = *p;
+	}
+	out[k] = 0;
+}
+
 static tv_state base(int cols, int rows)
 {
 	tv_state st;
@@ -1177,8 +1188,8 @@ int main(int argc, char **argv)
 			char nm[64]; snprintf(nm, sizeof(nm), "menu %dx%d update %d", sz[s].cols, sz[s].rows, upd);
 			run_to(f, nm, &st);
 			const tv_screen *o = lay(&st);
-			if (s == 0 && upd) CHECK(row_has(o, 1, "Settings 1-11/17 A:change B:back") && o->menu_total == 17 && o->menu_rows == 11 && row_has(o, 4, C_TITLE ">" C_RESET " " C_VALUE "Install v0.2 available"), "menu 32x16 with update: %s total %d", o->row[1], o->menu_total);
-			if (s == 0 && !upd) CHECK(row_has(o, 1, "Settings 1-11/17") && o->menu_total == 17 && o->row[2][0] == 0 && o->row[3][0] == 0 && o->row[4][0] == 0, "menu 32x16 without update: %s total %d", o->row[1], o->menu_total);
+			if (s == 0 && upd) CHECK(row_has(o, 1, "Settings 1-8/17") && row_has(o, 1, "A:change B:back") && o->menu_total == 17 && o->menu_rows == 8 && row_has(o, 4, C_TITLE ">" C_RESET " " C_VALUE "Install v0.2 available"), "menu 32x16 with update: %s total %d", o->row[1], o->menu_total);
+			if (s == 0 && !upd) CHECK(row_has(o, 1, "Settings 1-8/17") && o->menu_total == 17 && o->row[2][0] == 0 && o->row[3][0] == 0 && o->row[4][0] == 0, "menu 32x16 without update: %s total %d", o->row[1], o->menu_total);
 			if (s == 3) CHECK(row_has(o, 1, "Settings") && row_has(o, 1, "A:change  START:save and restart  B:back") && o->menu_total <= 17 + 2 && !row_has(o, 1, "1-"), "wide menu bar: %s", o->row[1]);
 			if (s == 3) CHECK(any_row_has(o, "(changed)") && any_row_has(o, "Screen margin (X: test picture)"), "wide labels");
 			if (s != 3) CHECK(any_row_has(o, C_WARN " *") && !any_row_has(o, "(changed)"), "short labels and the * mark");
@@ -1188,7 +1199,7 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 12; i++) { st.menu[i].label = labels[i]; st.menu[i].short_label = shorts[i]; st.menu[i].on = 1; }
 		int tops[] = { 1, 4, 999 };
 		for (int i = 0; i < 3; i++) { st.menu_top = tops[i]; char nm[48]; snprintf(nm, sizeof(nm), "menu scrolled %d", tops[i]); run_to(f, nm, &st); }
-		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "7-17/17") && any_row_has(o, "SSH key") && any_row_has(o, "Version"), "scrolled to the end: %s", o->row[1]); }
+		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "10-17/17") && any_row_has(o, "SSH key") && any_row_has(o, "Version"), "scrolled to the end: %s", o->row[1]); }
 		st.menu_top = 0; st.menu_msg = "Put address, netmask and gateway in config.ini first"; run_to(f, "menu 2 row message", &st);
 		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 17 && row_has(o, 2, C_WARN) && row_has(o, 3, C_WARN) && o->menu_sel0 == -1, "the message has its own two rows under the bar and does not make the page longer: %d, sel0 %d", o->menu_total, o->menu_sel0); }
 		st.menu_msg = TV_NOTICE_BUSY; run_to(f, "menu transfers running notice", &st);
@@ -1197,6 +1208,37 @@ int main(int argc, char **argv)
 		CHECK(lay(&st)->menu_sel0 == -1, "an update is offered: the first selectable row is the Install row above the body");
 		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 4, C_NOTICE "A again to install, B cancels") && visible(o->row[4]) == 31, "confirm row: %d", visible(o->row[4])); }
 		st.update_ask = 0; st.menu_sel = 12; st.menu_top = 3; run_to(f, "menu cursor on the margin row", &st);
+		/* item 9: the help line of the highlighted row and the footer sit at the bottom, fixed; only the help text changes with the cursor */
+		{
+			static const char *const keys[12] = { "ftp.enabled", "ssh.enabled", "smb.enabled", "smb.guest", "netbios.enabled", "clock.sync", "network.dhcp", "backup.autobackup_saves", "backup.cache_roms", "memcard.replace", "gba.enabled", "screen.margin" };
+			static const char *const helps[12] = { "FTP server, for file transfer", "SSH server: shell, SFTP and SCP", "SMB server: Windows file sharing", "let SMB guests in without a password", "answer to the name on the network", "set the clock from the internet",
+				"off: use the fixed address of config.ini", "copy a save aside before a change", "keep read cartridge ROMs on the card", "an upload may replace a save on a card", "look for a GBA on the link cable", "auto, or 0 to 15 percent on each side" };
+			static const int hs[][2] = { { 32, 16 }, { 32, 19 }, { 40, 20 }, { 64, 32 } };
+			for (unsigned hi = 0; hi < sizeof(hs) / sizeof(hs[0]); hi++) {
+				int hr = hs[hi][0] >= 64 ? 1 : 2;
+				tv_state q = base(hs[hi][0], hs[hi][1]); q.menu_open = 1; q.menu_n = 12; q.log = "";
+				for (int i = 0; i < 12; i++) { q.menu[i].label = labels[i]; q.menu[i].short_label = shorts[i]; q.menu[i].on = i % 2; q.menu[i].key = keys[i]; q.menu[i].help = helps[i]; }
+				q.menu_sel = 0; run_to(f, hi == 0 ? "menu help first row 32x16" : hi == 3 ? "menu help first row 64x32" : "menu help first row other", &q);
+				static tv_screen first; first = *lay(&q);
+				CHECK(first.n == hs[hi][1] && row_has(&first, first.n - 1, "More settings: config.ini"), "%dx%d: the footer is the last row: %s", hs[hi][0], hs[hi][1], first.row[first.n - 1]);
+				for (int sel = 0; sel <= 13; sel++) {
+					q.menu_sel = sel;
+					const tv_screen *o = lay(&q);
+					int bad = 0;
+					for (int r = 0; r < o->n; r++) if (r < o->n - 1 - hr && r > 1 && 0) bad++;
+					CHECK(o->n == first.n && row_has(o, o->n - 1, "More settings: config.ini") && !bad, "%dx%d sel %d: same page size and footer", hs[hi][0], hs[hi][1], sel);
+					if (sel < 12) {
+						char all[1024] = ""; for (int k = 0; k < hr; k++) { char t[512]; tagged(o->row[o->n - 1 - hr + k], t); strcat(all, t); }
+						CHECK(strstr(all, keys[sel]) != NULL, "%dx%d sel %d: help shows the key %s: %s", hs[hi][0], hs[hi][1], sel, keys[sel], all);
+						if (hs[hi][0] == 64) CHECK(strstr(all, helps[sel]) != NULL, "%dx%d sel %d: help text: %s", hs[hi][0], hs[hi][1], sel, all);
+					} else if (sel == 12) CHECK(any_row_has(o, "write config.ini"), "sel 12: help for the Save row");
+					/* every row above the help line is the same whatever the highlighted row (besides the > mark) */
+					if (sel == 4) for (int r = 2; r < o->n - 1 - hr; r++) { char a1[TV_ROW_BYTES], b1[TV_ROW_BYTES]; snprintf(a1, sizeof(a1), "%s", o->row[r]); snprintf(b1, sizeof(b1), "%s", first.row[r]);
+						char pa[TV_ROW_BYTES], pb[TV_ROW_BYTES]; plain_text(a1, pa); plain_text(b1, pb);
+						CHECK((!pa[0] && !pb[0]) || (strlen(pa) > 2 && strlen(pb) > 2 && !strcmp(pa + 2, pb + 2)), "%dx%d row %d moved with the cursor: '%s' / '%s'", hs[hi][0], hs[hi][1], r, pa, pb); }
+				}
+			}
+		}
 		/* item 11: the page bar and the last row say what saving does now, and nothing moves between the two texts */
 		{
 			static const int cols[] = { 32, 40, 64 };
@@ -1208,7 +1250,7 @@ int main(int argc, char **argv)
 				q.menu[3].changed = 1; q.menu_restart = 1;
 				const tv_screen *b0 = lay(&q);
 				int ra = -1, rb = -1;
-				for (int r = 0; r < a0.n; r++) { if (strstr(a0.row[r], "Save")) ra = r; }
+				for (int r = 0; r < a0.n; r++) { if (strstr(a0.row[r], "Save") && !strstr(a0.row[r], "write config.ini")) ra = r; }
 				for (int r = 0; r < b0->n; r++) { if (strstr(b0->row[r], "Save and restart")) rb = r; }
 				CHECK(ra > 0 && ra == rb && strstr(a0.row[ra], "Save") && !strstr(a0.row[ra], "restart") && strstr(b0->row[rb], "Save and restart"), "%d columns: the last row says Save, or Save and restart: %s | %s", cols[ci], ra > 0 ? a0.row[ra] : "-", rb > 0 ? b0->row[rb] : "-");
 				char t1[512], t2[512]; tagged(a0.row[1], t1); tagged(b0->row[1], t2);

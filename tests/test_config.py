@@ -134,6 +134,20 @@ ex = open(os.path.join(s.run, "flippyroot", ".gcremote", "config-example.ini")).
 check("config-example.ini shows the current defaults", "autobackup_saves = on" in ex and "[gameboy]" in ex, ex[:200])
 check("config-example.ini has the [screen] margin (default auto)", "[screen]" in ex and "\nmargin = auto\n" in ex, ex[-300:])
 check("upgrade: a config.ini without [screen] gets margin = auto", "[screen]" in ini and "\nmargin = auto\n" in ini and "margin = 10" not in ini, ini)
+# every row of the settings page has its key in config-example.ini (section and key), and its help line (shown at the bottom of the page) fits two rows of a 32 column screen
+import re
+src = open(os.path.join(os.path.dirname(BIN), "..", "source", "main.c")).read()
+items = re.findall(r'\{ "[^"]*", "[^"]*", "(\w+)", "(\w+)", &cfg\.\w+, MENU_\w+, "([^"]*)" \}', src)
+check("the settings page has 12 rows with a help line", len(items) == 12, items)
+exs = ex.split("\n"); cur = None; have = set()
+for line in exs:
+    m = re.match(r"\[(\w+)\]", line)
+    if m: cur = m.group(1)
+    m = re.match(r"(\w+)\s*=", line)
+    if m and cur: have.add(cur + "." + m.group(1))
+for sec, key, help_ in items:
+    check("settings row %s.%s is in config-example.ini" % (sec, key), sec + "." + key in have, sorted(have))
+    check("help of %s.%s fits two rows of 31 characters: %d" % (sec, key, len(sec + "." + key + ": " + help_)), len(sec + "." + key + ": " + help_) <= 58, help_)
 s.stop()
 s = Server(ini=ini)                                  # started again: nothing more to add
 check("upgrade: a second start changes nothing", s.ini() == ini and "new settings added" not in s.text(), s.text()[-300:])

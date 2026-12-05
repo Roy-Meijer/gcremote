@@ -54,7 +54,7 @@ typedef struct {
 	const char *note;                          /* cartridge game name or NULL */
 	int unformatted;                           /* a card that cannot be mounted: the status page only */
 } tv_folder;
-typedef struct { const char *label, *short_label, *text; int on, changed; } tv_menu_item;    /* text NULL = an on/off item */
+typedef struct { const char *label, *short_label, *text; int on, changed; const char *key, *help; } tv_menu_item;    /* text NULL = an on/off item; key: `section.key` of config.ini, help: one line about it (shown at the bottom while the row is highlighted) */
 
 typedef struct {
 	int cols, rows;                            /* the grid of tv_geometry */

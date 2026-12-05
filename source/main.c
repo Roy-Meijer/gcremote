@@ -2167,20 +2167,20 @@ static void *accept_thread(void *arg)
 #ifndef GCREMOTE_HOST
 
 enum { MENU_BOOL, MENU_MARGIN };
-typedef struct { const char *label, *short_label, *section, *key; int *val; int kind; } menu_item;
+typedef struct { const char *label, *short_label, *section, *key; int *val; int kind; const char *help; } menu_item;       /* help: one line for the bottom of the page while the row is highlighted */
 static const menu_item menu_items[] = {
-	{ "FTP", "FTP", "ftp", "enabled", &cfg.ftp, MENU_BOOL },
-	{ "SSH", "SSH", "ssh", "enabled", &cfg.ssh, MENU_BOOL },
-	{ "SMB (Windows file sharing)", "SMB (Windows sharing)", "smb", "enabled", &cfg.smb, MENU_BOOL },
-	{ "SMB guests", "SMB guests", "smb", "guest", &cfg.smb_guest, MENU_BOOL },
-	{ "Network name (NetBIOS)", "NetBIOS name", "netbios", "enabled", &cfg.netbios, MENU_BOOL },
-	{ "Clock from the internet", "Clock from the internet", "clock", "sync", &cfg.clock_sync, MENU_BOOL },
-	{ "DHCP (off: address in config.ini)", "DHCP (off: fixed IP)", "network", "dhcp", &cfg.dhcp, MENU_BOOL },
-	{ "Back up saves before a change", "Back up saves first", "backup", "autobackup_saves", &cfg.save_backup, MENU_BOOL },
-	{ "Keep cartridge ROMs on the card", "Keep cartridge ROMs", "backup", "cache_roms", &cfg.rom_cache, MENU_BOOL },
-	{ "Uploads replace saves", "Uploads replace saves", "memcard", "replace", &cfg.mc_replace, MENU_BOOL },
-	{ "GBA on the link cable", "GBA on the link cable", "gba", "enabled", &cfg.gba, MENU_BOOL },
-	{ "Screen margin (X: test picture)", "Screen margin (X: test)", "screen", "margin", &cfg.margin, MENU_MARGIN },
+	{ "FTP", "FTP", "ftp", "enabled", &cfg.ftp, MENU_BOOL, "FTP server, for file transfer" },
+	{ "SSH", "SSH", "ssh", "enabled", &cfg.ssh, MENU_BOOL, "SSH server: shell, SFTP and SCP" },
+	{ "SMB (Windows file sharing)", "SMB (Windows sharing)", "smb", "enabled", &cfg.smb, MENU_BOOL, "SMB server: Windows file sharing" },
+	{ "SMB guests", "SMB guests", "smb", "guest", &cfg.smb_guest, MENU_BOOL, "let SMB guests in without a password" },
+	{ "Network name (NetBIOS)", "NetBIOS name", "netbios", "enabled", &cfg.netbios, MENU_BOOL, "answer to the name on the network" },
+	{ "Clock from the internet", "Clock from the internet", "clock", "sync", &cfg.clock_sync, MENU_BOOL, "set the clock from the internet" },
+	{ "DHCP (off: address in config.ini)", "DHCP (off: fixed IP)", "network", "dhcp", &cfg.dhcp, MENU_BOOL, "off: use the fixed address of config.ini" },
+	{ "Back up saves before a change", "Back up saves first", "backup", "autobackup_saves", &cfg.save_backup, MENU_BOOL, "copy a save aside before a change" },
+	{ "Keep cartridge ROMs on the card", "Keep cartridge ROMs", "backup", "cache_roms", &cfg.rom_cache, MENU_BOOL, "keep read cartridge ROMs on the card" },
+	{ "Uploads replace saves", "Uploads replace saves", "memcard", "replace", &cfg.mc_replace, MENU_BOOL, "an upload may replace a save on a card" },
+	{ "GBA on the link cable", "GBA on the link cable", "gba", "enabled", &cfg.gba, MENU_BOOL, "look for a GBA on the link cable" },
+	{ "Screen margin (X: test picture)", "Screen margin (X: test)", "screen", "margin", &cfg.margin, MENU_MARGIN, "auto, or 0 to 15 percent on each side" },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
 /* menu_pos counts the rows you can stop on: the Install row first while an update is offered, then the items, then "Save and restart" */
@@ -2476,10 +2476,12 @@ static void draw_screen(void)
 	st->menu_restart = menu_open && menu_needs_restart();
 	st->menu_open = menu_open; st->menu_sel = menu_pos; st->menu_top = menu_top; st->menu_msg = menu_msg;
 	st->menu_n = MENU_N < TV_MENU_MAX ? MENU_N : TV_MENU_MAX;
-	static char margin_text[8];             /* "auto" or "10%" */
+	static char margin_text[8], menu_key_text[TV_MENU_MAX][32];             /* "auto" or "10%" */
 	for (int i = 0; i < st->menu_n; i++) {
 		st->menu[i].label = menu_items[i].label;
 		st->menu[i].short_label = menu_items[i].short_label;
+		snprintf(menu_key_text[i], sizeof(menu_key_text[i]), "%s.%s", menu_items[i].section, menu_items[i].key);       /* `ftp.enabled`: the name in config.ini */
+		st->menu[i].key = menu_key_text[i]; st->menu[i].help = menu_items[i].help;
 		st->menu[i].on = menu_val[i];
 		st->menu[i].changed = menu_val[i] != *menu_items[i].val;
 		if (menu_items[i].kind == MENU_MARGIN) { tv_margin_text(margin_text, sizeof(margin_text), menu_val[i], 1); st->menu[i].text = margin_text; }

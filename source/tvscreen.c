@@ -1012,6 +1012,7 @@ static void status_page(const tv_state *st, tv_screen *o, int rows, int w)
 /* The settings page has fixed regions so nothing moves when a message or the update offer comes or goes (item 10): below the bar the message rows (blank when there is no message;
  * 1 row from 53 columns, 2 below: the longest message is 52 characters) and the Install row slot (blank when no update is offered); then the scrolling body, the items. */
 static int settings_msg_rows(int w) { return w >= 53 ? 1 : 2; }
+static int settings_help_rows(int w) { return w >= 64 ? 1 : 2; }       /* the longest help line is 60 characters with its key name */
 
 static void settings_body(const tv_state *st, sink *s, int blanks)
 {
@@ -1048,7 +1049,8 @@ static void settings_body(const tv_state *st, sink *s, int blanks)
 static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
 	int mr = settings_msg_rows(w), fixed = mr + 1, offer = st->update_tag && st->update_tag[0];
-	int A = rows - 2 - fixed;
+	int hr = settings_help_rows(w), foot = hr + 1;                  /* the help line of the highlighted row and the footer line sit at the bottom, fixed */
+	int A = rows - 2 - fixed - foot;
 	if (A < 0) A = 0;
 	sink s = { o, rows, w, 0, 0, 0 };
 	settings_body(st, &s, 0);
@@ -1088,6 +1090,27 @@ static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 	sink out = { o, rows, w, top, A, 0 };
 	settings_body(st, &out, blanks);
 	o->menu_rows = A; o->menu_total = T;
+	while (o->n < rows - foot && o->n < TV_MAX_ROWS) put_raw(o, rows, w, "");     /* the body may be shorter than its area: the bottom lines stay at the bottom */
+	{
+		const tv_menu_item *m = NULL;
+		int n = st->menu_n > TV_MENU_MAX ? TV_MENU_MAX : st->menu_n, it = st->menu_sel - (offer ? 1 : 0);
+		const char *key = "", *help = "";
+		if (offer && st->menu_sel == 0) { key = "update"; help = "install the newer release now"; }
+		else if (it >= 0 && it < n) { m = &st->menu[it]; key = m->key ? m->key : ""; help = m->help ? m->help : ""; }
+		else if (it == n) { key = "Save"; help = st->menu_restart ? "write config.ini and restart" : "write config.ini"; }
+		char full[TEXT_BYTES];
+		int off[8], ln[8], np = 0;
+		snprintf(full, sizeof(full), "%s%s%s", key, key[0] && help[0] ? ": " : "", help);
+		if (full[0]) np = wrap_text(full, (int)strlen(full), w - 1, w - 1, off, ln, 8);
+		int kl = (int)strlen(key);
+		for (int i = 0; i < hr; i++) {
+			if (i >= np) { put_raw(o, rows, w, ""); continue; }
+			int k0 = off[i] < kl ? (kl < off[i] + ln[i] ? kl - off[i] : ln[i]) : 0;      /* the part of the row that is still the key name */
+			snprintf(t, sizeof(t), " " C_LABEL "%.*s" C_DIM "%.*s", k0, full + off[i], ln[i] - k0, full + off[i] + k0);
+			put_raw(o, rows, w, t);
+		}
+		put_raw(o, rows, w, C_DIM " More settings: config.ini");
+	}
 	o->menu_sel0 = offer ? -1 : 0;                              /* the body row of the first row the cursor can stop on (-1: the Install row above the body) */
 }
 

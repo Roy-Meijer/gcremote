@@ -49,7 +49,15 @@
 {L} SSH key|
  {D}SHA256:abcdef0123456789abcdef01|
  {D}23456789abcdef01234|
-# rows=12 log_rows=0 back=0 status=0/0 menu=15/8
+|
+|
+|
+|
+|
+|
+|
+{D} More settings: config.ini|
+# rows=20 log_rows=0 back=0 status=0/0 menu=12/8
 # legend home 36 36x20
 {T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
 {K}Home  X:status Y:settings START:exit|
@@ -101,7 +109,15 @@
 {L} SSH key|
  {D}SHA256:abcdef0123456789abcdef012345|
  {D}6789abcdef01234|
-# rows=12 log_rows=0 back=0 status=0/0 menu=15/8
+|
+|
+|
+|
+|
+|
+|
+{D} More settings: config.ini|
+# rows=20 log_rows=0 back=0 status=0/0 menu=12/8
 # legend home 40 40x20
 {T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
 {K}Home      X:status Y:settings START:exit|
@@ -153,7 +169,15 @@
 {L} SSH key|
  {D}SHA256:abcdef0123456789abcdef0123456789|
  {D}abcdef01234|
-# rows=12 log_rows=0 back=0 status=0/0 menu=15/8
+|
+|
+|
+|
+|
+|
+|
+{D} More settings: config.ini|
+# rows=20 log_rows=0 back=0 status=0/0 menu=12/8
 # legend home 64 64x20
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
 {K}Home                            X:status  Y:settings  START:exit|
@@ -200,4 +224,15 @@
 |
 {L} Version   {V}v0.1+{D}  (build a1b2c3d)|
 {L} SSH key   {D}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
-# rows=9 log_rows=0 back=0 status=0/0 menu=16/6
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+{D} More settings: config.ini|
+# rows=20 log_rows=0 back=0 status=0/0 menu=14/6
