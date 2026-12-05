@@ -2170,7 +2170,7 @@ enum { MENU_BOOL, MENU_MARGIN };
 typedef struct { const char *label, *short_label, *section, *key; int *val; int kind; } menu_item;
 static const menu_item menu_items[] = {
 	{ "FTP", "FTP", "ftp", "enabled", &cfg.ftp, MENU_BOOL },
-	{ "SSH and SFTP", "SSH and SFTP", "ssh", "enabled", &cfg.ssh, MENU_BOOL },
+	{ "SSH", "SSH", "ssh", "enabled", &cfg.ssh, MENU_BOOL },
 	{ "SMB (Windows file sharing)", "SMB (Windows sharing)", "smb", "enabled", &cfg.smb, MENU_BOOL },
 	{ "SMB guests", "SMB guests", "smb", "guest", &cfg.smb_guest, MENU_BOOL },
 	{ "Network name (NetBIOS)", "NetBIOS name", "netbios", "enabled", &cfg.netbios, MENU_BOOL },

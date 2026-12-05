@@ -9,14 +9,14 @@ idle-480p-auto 640x480 cols=78 rows=39 crc=9f6f8870
 idle-576p-auto 640x576 cols=78 rows=47 crc=bf866790
 idle-480i-auto 640x480 cols=36 rows=18 crc=ce1d5a2b
 idle-240p-auto 640x240 cols=36 rows=18 crc=b0d19629
-menu-240p-ntsc 640x240 cols=32 rows=16 crc=42ab993d
+menu-240p-ntsc 640x240 cols=32 rows=16 crc=a1c5eb8c
 logpage-480p-ntsc 640x480 cols=64 rows=32 crc=bc480c4d
 status-480i-ntsc 640x480 cols=32 rows=16 crc=80448ba2
 status-480p-ntsc 640x480 cols=64 rows=32 crc=8a4d20b1
 frame-err-480i-ntsc 640x480 cols=32 rows=16 crc=b5448bca
 frame-warn-480i-ntsc 640x480 cols=32 rows=16 crc=2dacd456
-settings-480i-ntsc 640x480 cols=32 rows=16 crc=124fbdb3
-settings-480p-ntsc 640x480 cols=64 rows=32 crc=26cc4ad1
+settings-480i-ntsc 640x480 cols=32 rows=16 crc=fc8e9478
+settings-480p-ntsc 640x480 cols=64 rows=32 crc=7389b612
 leave-both-480p-ntsc 640x480 cols=64 rows=32 crc=db3c5d22
 leave-both-480i-ntsc 640x480 cols=32 rows=16 crc=f49ea35c
 leave-xfer-480i-ntsc 640x480 cols=32 rows=16 crc=2df4745a
