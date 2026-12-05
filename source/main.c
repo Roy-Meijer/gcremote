@@ -54,7 +54,7 @@ static void di_take_back(void);
 #include "tvdraw.h"
 #include "devnames.h"
 
-#define BUILD         "2026-12-04a"
+#define BUILD         "2026-12-05a"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
