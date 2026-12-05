@@ -44,6 +44,7 @@ enum { TV_CONF_NOCARD, TV_CONF_LOADED, TV_CONF_FIRST, TV_CONF_RESTORED };      /
 /* the two prefix bytes of a log ring entry (5.1) */
 enum { TV_LV_INFO = 1, TV_LV_WARN = 2, TV_LV_ERR = 3 };
 #define TV_CL_NONE 0x04                        /* client byte: a system line; else tv_client_byte() */
+#define TV_LOG_STAMP 0x08                      /* followed by a LOG_STAMP_LEN byte timestamp before the subject */
 #define TV_PROTO_SMB 1
 #define TV_PROTO_FTP 2
 #define TV_PROTO_SSH 3
@@ -105,7 +106,7 @@ void tv_layout(const tv_state *st, tv_screen *out);
 /* ---- pure helpers (tested) ---- */
 void tv_fmt_bits(char *out, unsigned long long bps, int spaced);     /* "880Kbps", spaced "880 Kbps"; out at least 12 bytes */
 void tv_fmt_uptime(char *out, unsigned secs);                        /* "3d 03:12:09" or "1:01:01"; out at least 16 */
-void tv_fmt_size(char *out, long long bytes);                        /* "830 MB", "12.4 GB", "" when unknown; out at least 16 */
+void tv_fmt_size(char out[24], long long bytes);                     /* "830 MB", "12.4 GB", "" when unknown */
 const char *tv_adapter_name(const char *ifname);
 int tv_service(const char *line, int *tag_len);                      /* 0 system, TV_PROTO_*; tag_len = bytes of "TAG: " */
 int tv_client_byte(int proto, int num);                              /* proto 1..3, num 1..4 */

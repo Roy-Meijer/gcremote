@@ -33,6 +33,25 @@ The array `devices[]` in main.c keeps its fixed indexes (some are used by number
 `tests/golden/tv-*.txt` (run `UPDATE_GOLDEN=1 tests/check_tvscreen.sh <dir>` and read the diff). Also the internal SD mount names
 in `devices[]` ("sda", ...) and the host test directories named after them (`sda:`, `mcb.present`, ...) are not folder names and stay.
 
+## Log style
+
+`source/logfmt.h` (with `source/logfmt.c`) is the one place with the words of the log, the FTP replies and the shell texts, and the one way to
+print sizes, speeds and times, like `devnames.h` is for the device folders. `local/LOG-STYLE.md` has the audit and the style guide.
+Every log line is `<subject>: <text>`: the subject is a device folder from `devnames.h` (`gbplayer`, `gbalink-2`, `sdcard-a`, `memcard-b`),
+a service tag (`FTP`, `SSH`, `SFTP`, `SCP`, `Shell`, `SMB`) or a subject word (`gcremote`, `Network`,
+`Settings`, `Update`, `Backup`, ...). After the colon: one clause in lower case (names keep their capital), no ending period, no capitals for emphasis.
+The 16 KB RAM ring stores the console's local time at each entry. The full TV log, `SITE LOG` and shell `log` show it as `HH:MM:SS`;
+Home activity omits it. Use `GB` / `GBA` for short labels and `Game Boy` / `Game Boy Color` / `Game Boy Advance` in long text.
+The level is chosen at every call, never from the words: `log_info`, `log_warn` (something went wrong and gcremote recovered or fell back) or
+`log_err` (what the user wanted did not happen, or data is at risk) in `main.c`, `log_c`, `log_c_warn`, `log_c_err` for a client's session.
+Client actions use the same verbs on every protocol (`LV_DOWNLOAD`, `LV_UPLOAD`, `LV_DELETE`, `LV_RENAME`, `LV_COPY`, `LV_MOVE`, `LV_MKDIR`) and say why
+a request failed from the one table `reason_text()`. Sizes, speeds and times only through `fmt_size`, `fmt_speed`, `fmt_time`, `fmt_hex`;
+a cartridge is always named by `cart_name()` (also the name of its files in the folders). The Python tests read the words through
+`tests/logfmt.py` (it parses the header). `tests/check_logstyle.sh` is a static check of the sources and the docs (run by `tests/run.sh`) and
+`tests/test_logstyle.py` is the golden test (the host build prints the level in front of every line with `GCREMOTE_TEST_LOG_LEVELS=1`).
+No em-dashes or en-dashes anywhere, `Game Boy` with a space, user name and host name `gamecube`. README.md and `package/config-example.ini`
+cannot include the header: use the same words there by hand.
+
 ## Tests
 
 - `tests/run.sh <temp dir>`: the Linux build with emulated cards, a fake Game Boy Player and fake cartridges,

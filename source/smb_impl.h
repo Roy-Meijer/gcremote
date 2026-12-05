@@ -55,12 +55,19 @@ static atomic_int smb_running;
 #define SMB_MAX_CLIENTS 4
 static struct smb2_context *smb_ctx[SMB_MAX_CLIENTS];  /* accepted clients, until destroyed */
 static u32 smb_seen[SMB_MAX_CLIENTS];                  /* when each last sent something */
+static int smb_logged_in[SMB_MAX_CLIENTS];
+
+static int smb_client_slot(const struct smb2_context *ctx)
+{
+	for (int i = 0; ctx && i < SMB_MAX_CLIENTS; i++) if (smb_ctx[i] == ctx) return i;
+	return -1;
+}
 
 /* a log line of an SMB client: its number is its slot in smb_ctx[] plus one (a line before the client has a slot stays a system line) */
 static void log_smb(const struct smb2_context *ctx, const char *fmt, ...)
 {
-	int client = TV_CL_NONE;
-	for (int i = 0; i < SMB_MAX_CLIENTS && ctx; i++) if (smb_ctx[i] == ctx) client = tv_client_byte(TV_PROTO_SMB, i + 1);
+	int i = smb_client_slot(ctx);
+	int client = i < 0 ? TV_CL_NONE : tv_client_byte(TV_PROTO_SMB, i + 1);
 	va_list ap;
 	va_start(ap, fmt);
 	say_level(TV_LV_INFO, client, LS_SMB, fmt, ap);         /* user and workstation names come from the client: plain, whatever words they hold */
@@ -258,7 +265,17 @@ static int smb_authorize(struct smb2_server *srv, struct smb2_context *smb2, con
 {
 	srv->allow_anonymous = !ssh_password[0] && cfg.smb_guest;    /* guests only while no password is set */
 	smb2_set_password(smb2, smb_password());
-	log_smb(smb2, "connected as %s%s%s", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
+	return 0;
+}
+
+static int smb_established(struct smb2_server *srv, struct smb2_context *smb2)
+{
+	int i = smb_client_slot(smb2);
+	if (i >= 0 && !smb_logged_in[i]) {
+		const char *user = smb2_get_user(smb2), *ws = smb2_get_workstation(smb2);
+		log_smb(smb2, "client %d connected as %s%s%s", i + 1, user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
+		smb_logged_in[i] = 1;
+	}
 	return 0;
 }
 
@@ -271,10 +288,20 @@ static int smb_tree_connect(struct smb2_server *srv, struct smb2_context *smb2, 
 	return 0;
 }
 
+static void smb_drop_client(int i)
+{
+	if (!smb_ctx[i]) return;
+	if (smb_logged_in[i]) log_smb(smb_ctx[i], "client %d disconnected", i + 1);
+	smb_logged_in[i] = 0;
+	smb_ctx[i] = NULL;
+	smb_conns--;
+}
+
 static int smb_destroyed(struct smb2_server *srv, struct smb2_context *smb2)
 {
 	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used && smb_files[i].ctx == smb2) smb_release(&smb_files[i]);
-	for (int i = 0; i < SMB_MAX_CLIENTS; i++) if (smb_ctx[i] == smb2) { smb_ctx[i] = NULL; smb_conns--; }
+	int i = smb_client_slot(smb2);
+	if (i >= 0) smb_drop_client(i);
 	return 0;
 }
 
@@ -944,7 +971,7 @@ static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct 
 static struct smb2_server_request_handlers smb_handlers = {
 	.destruction_event = smb_destroyed,
 	.authorize_user = smb_authorize,
-	.session_established = smb_ok,
+	.session_established = smb_established,
 	.logoff_cmd = smb_ok,
 	.tree_connect_cmd = smb_tree_connect,
 	.tree_disconnect_cmd = smb_tree_disconnect,
@@ -973,8 +1000,7 @@ static void smb_new_client(struct smb2_context *smb2, void *arg)
 	}
 	if (free_slot < 0 && quiet >= 0) {        /* a client that vanished without closing: its slot goes to the new one */
 		smb2_close_context(smb_ctx[quiet]);
-		smb_ctx[quiet] = NULL;
-		smb_conns--;
+		smb_drop_client(quiet);
 		free_slot = quiet;
 	}
 	if (free_slot < 0 || quitting || sockets_in_use() + 1 > SOCKET_LIMIT) { smb2_close_context(smb2); return; }

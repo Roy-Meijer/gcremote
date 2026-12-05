@@ -21,7 +21,7 @@ def lines_of(text):
     out = []
     for ln in text.split("\n"):
         m = re.match(r"^(E |W |  )(\S.*)$", ln)
-        if m and re.match(r"^[A-Za-z][A-Za-z0-9 ()/]*: ", m.group(2)): out.append((m.group(1)[0], m.group(2)))
+        if m and re.match(r"^[A-Za-z][A-Za-z0-9 ()/-]*: ", m.group(2)): out.append((m.group(1)[0], m.group(2)))
     return out
 
 run = tempfile.mkdtemp(prefix="logstyle.", dir=PARENT)
@@ -61,12 +61,12 @@ check("log lines were found", len(ls) > 10, t[-500:])
 
 # every line: "<subject>: <text>", lower case after the colon unless it is a name
 SUBJECTS = [L.LS_GCREMOTE, L.LS_NETWORK, L.LS_NETBIOS, L.LS_SETTINGS, L.LS_UPDATE, L.LS_CLOCK, L.LS_TIMEZONE, L.LS_HOSTNAME, L.LS_BACKUP, L.LS_PCBACKUP,
-            L.LS_SCREENSHOT, L.LS_HTTPS, L.LS_FTP, L.LS_SSH, L.LS_SFTP, L.LS_SCP, L.LS_SHELL, L.LS_SMB, L.LS_REMOTE_PAD, L.LS_SERVICES, L.LW_GBA, L.LW_GB, L.LW_GBP,
-            L.LW_SDCARD, L.LW_MEMCARD, D.L_DISC, D.L_GCLOADER, D.L_FLIPPY, D.L_MEMCARD_A, D.L_MEMCARD_B, D.L_SDCARD_A, D.L_SDCARD_B, D.L_MMCE_A, D.L_MMCE_B,
-            D.L_SDCARD_SP2, D.L_MMCE_SP2, D.L_GBPLAYER]
+            L.LS_SCREENSHOT, L.LS_HTTPS, L.LS_FTP, L.LS_SSH, L.LS_SFTP, L.LS_SCP, L.LS_SHELL, L.LS_SMB, L.LS_REMOTE_PAD, L.LS_SERVICES,
+            D.DISC, D.GCLOADER, D.FLIPPY, D.MEMCARD_A, D.MEMCARD_B, D.SDCARD_A, D.SDCARD_B, D.MMCE_A, D.MMCE_B,
+            D.SDCARD_SP2, D.MMCE_SP2, D.GBPLAYER] + [D.GBALINK_FMT % port for port in range(2, 5)]
 subj = lambda line: line.split(": ", 1)[0]
-bad = [l for _, l in ls if not any(subj(l).startswith(s) for s in SUBJECTS)]
-check("every line starts with a known subject (device label or LS_ word)", not bad, bad[:5])
+bad = [l for _, l in ls if subj(l) not in SUBJECTS]
+check("every line starts with a known subject (device folder or LS_ word)", not bad, bad[:5])
 check("no line ends with a period or holds an em-dash", not [l for _, l in ls if l.rstrip().endswith(".") or "—" in l or "–" in l], [l for _, l in ls if l.rstrip().endswith(".")][:5])
 
 # levels: the words of the text (title FAIL ERROR) never decide
@@ -105,7 +105,7 @@ def finish(r, pr, lf):
     lf.flush()
     return lines_of(open(os.path.join(r, "server.log"), errors="replace").read())
 
-cable_label = D.L_GBALINK_FMT % 2
+cable_folder = D.GBALINK_FMT % 2
 r2, p2, lf2 = server({"gba.rom": rom, "gba.sav": save}, "[backup]\ncache_roms = on\n")
 g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
 names = g.nlst("/" + D.GBALINK_FMT % 2)
@@ -114,13 +114,13 @@ b = io.BytesIO(); g.retrbinary("RETR /" + D.GBALINK_FMT % 2 + "/" + stem + ".gba
 g.quit(); time.sleep(1)
 ls2 = finish(r2, p2, lf2)
 msgs = [l for _, l in ls2]
-check("the cable line: label, kind, name, sizes", ("%s: %s %s found, %s, save %s" % (cable_label, L.LW_GBA_CART, stem, L.size(len(rom)), L.size(len(save)))) in msgs, msgs[-12:])
-check("reading is called reading, with the size and the time", any(re.fullmatch(re.escape("%s: reading %s (%s, about " % (cable_label, stem, L.size(len(rom)))) + r"[0-9a-z ]+\)", m) for m in msgs), msgs[-12:])
-check("kept in the full folder path", ("%s: %s read, kept in /%s/.gcremote/gba" % (cable_label, stem, D.FLIPPY)) in msgs, msgs[-12:])
+check("the cable line: folder, kind, name, sizes", ("%s: %s %s found, %s, save %s" % (cable_folder, L.LW_GBA_CART, stem, L.size(len(rom)), L.size(len(save)))) in msgs, msgs[-12:])
+check("reading is called reading, with the size and the time", any(re.fullmatch(re.escape("%s: reading %s (%s, about " % (cable_folder, stem, L.size(len(rom)))) + r"[0-9a-z ]+\)", m) for m in msgs), msgs[-12:])
+check("kept in the full folder path", ("%s: %s read, kept in /%s/.gcremote/gba" % (cable_folder, stem, D.FLIPPY)) in msgs, msgs[-12:])
 own = [m for m in msgs if not m.startswith("FTP: ")]          # a client line carries the file name the client typed
 check("no line holds .gba, 'dump', 'GBA (', or a size in KB of a whole ROM", not [m for m in own if ".gba" in m or "dump" in m.lower() or "GBA (" in m or "16384 KB" in m or "1024 KB" in m], [m for m in msgs if "dump" in m.lower()])
 check("no line starts with the cartridge kind as subject", not [m for m in msgs if m.startswith(L.LW_GBA + ": ") or m.startswith(L.LW_GB + ": ")], msgs[:5])
-check("every line of the cartridge has the cable as subject", all(m.startswith(cable_label + ": ") for m in own if stem in m), [m for m in own if stem in m])
+check("every line of the cartridge has the cable as subject", all(m.startswith(cable_folder + ": ") for m in own if stem in m), [m for m in own if stem in m])
 
 GBH = bytearray(0x150); GBH[0x134:0x134 + 11] = b"POKEMON RED"; GBH[0x147] = 3
 r3, p3, lf3 = server({"gb.rom": bytes(GBH) + bytes(0x8000 - 0x150), "gb.sav": save}, "[gba]\nenabled = off\n")
@@ -130,14 +130,14 @@ check("the Game Boy cartridge is listed with its name", "POKEMON RED.gb" in gl a
 g.quit(); time.sleep(1)
 ls3 = finish(r3, p3, lf3)
 m3 = [l for _, l in ls3]
-check("the Player line: label, kind, name, sizes", ("%s: %s POKEMON RED found, %s, save %s" % (L.LW_GBP, L.LW_GB_CART, L.size(0x8000), L.size(len(save)))) in m3, m3[-10:])
+check("the Player line: folder, kind, name, sizes", ("%s: %s POKEMON RED found, %s, save %s" % (D.GBPLAYER, L.LW_GB_CART, L.size(0x8000), L.size(len(save)))) in m3, m3[-10:])
 check("no line holds .gb, 'Game Boy:' or 'GBA:' as subject", not [m for m in m3 if (".gb" in m and not m.startswith("FTP: ")) or m.startswith("Game Boy: ") or m.startswith("GBA: ")], m3)
 
 # ---- run 3: a GBA on the cable and a Player: the log says which is used ----
 r4, p4, lf4 = server({"gba.rom": rom, "gba.sav": save, "gb.rom": bytes(GBH) + bytes(0x8000 - 0x150), "gbp.present": b""}, "[backup]\ncache_roms = on\n")
 time.sleep(1)
 m4 = [l for _, l in finish(r4, p4, lf4)]
-check("the Player is named as ignored when a GBA is on the cable", ("%s: ignored: a GBA is on the link cable" % L.LW_GBP) in m4, m4)
+check("the Player is named as ignored when a GBA is on the cable", ("%s: ignored, using %s" % (D.GBPLAYER, cable_folder)) in m4, m4)
 
 # ---- run 4 (step 3): devices at start, a card put in and taken out, memory cards: one found / removed form, labels from devnames.h ----
 r5 = tempfile.mkdtemp(prefix="logstyle.", dir=PARENT)
@@ -154,15 +154,22 @@ os.remove(os.path.join(r5, "mcb.present")); time.sleep(4)
 g.quit(); time.sleep(1)
 l5 = finish(r5, p5, lf5)
 m5 = [l for _, l in l5]
-check("the devices found at the start are one line each", D.L_FLIPPY + ": found" in m5 and D.L_SDCARD_A + ": found" in m5, m5[:12])
+check("the devices found at the start are one line each", D.FLIPPY + ": found" in m5 and D.SDCARD_A + ": found" in m5, m5[:12])
 check("no line says 'Cards checked'", not [m for m in m5 if "ards checked" in m], m5[:12])
-check("an SD card put in and taken out: found, removed", m5.count(D.L_SDCARD_B + ": found") == 1 and m5.count(D.L_SDCARD_B + ": removed") == 1, m5)
-check("a memory card put in and taken out: the same words", m5.count(D.L_MEMCARD_B + ": found") == 1 and m5.count(D.L_MEMCARD_B + ": removed") == 1, m5)
-check("the labels say 'SD card in slot', never 'SD in Slot'", not [m for m in m5 if "Slot" in m or "SD in" in m], m5)
+check("an SD card put in and taken out: found, removed", m5.count(D.SDCARD_B + ": found") == 1 and m5.count(D.SDCARD_B + ": removed") == 1, m5)
+check("a memory card put in and taken out: the same words", m5.count(D.MEMCARD_B + ": found") == 1 and m5.count(D.MEMCARD_B + ": removed") == 1, m5)
+check("no card event uses a descriptive label", not [m for m in m5 if m.startswith((D.L_FLIPPY + ": ", D.L_SDCARD_A + ": ", D.L_SDCARD_B + ": ", D.L_MEMCARD_B + ": "))], m5)
 
 # ---- run 5 (step 4): what clients do: one canonical line per action, same verbs on every protocol ----
 r6, p6, lf6 = server({}, "")
 g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
+welcome = g.getwelcome()
+info = g.sendcmd("SITE INFO")
+cards_txt = g.sendcmd("SITE CARDS")
+try: g.retrbinary("RETR /%s/not-there.bin" % D.FLIPPY, lambda b: None); err_open = ""
+except ftplib.error_perm as e: err_open = str(e)
+try: g.mkd("/%s/up.bin/x/y" % D.FLIPPY); err_mkd = ""
+except ftplib.error_perm as e: err_mkd = str(e)
 data = bytes(range(256)) * 4096
 g.storbinary("STOR /%s/up.bin" % D.FLIPPY, io.BytesIO(data))
 bb = io.BytesIO(); g.retrbinary("RETR /%s/up.bin" % D.FLIPPY, bb.write)
@@ -197,6 +204,14 @@ check("no old subject-less or differently worded startup line", not [m for m in 
 check("services line has the Services subject", any(re.fullmatch(r"Services: FTP (on|off), SSH (on|off), SMB (on|off)", m) for m in m5), m5[:14])
 check("the host name line says Host name", any(m.startswith(L.LS_HOSTNAME + ": ") for m in m5) or True, m5[:14])
 check("Settings lines name full paths", all(("/" in m) for m in m5 if m.startswith("Settings: made ")), [m for m in m5 if m.startswith("Settings: made ")])
+
+# ---- step 6: replies and texts ----
+check("220 banner has the version form", re.fullmatch(r"220 gcremote v[0-9.]+\+? on GameCube", welcome) is not None, welcome)
+check("SITE INFO: version line, build line, no second version line", re.search(r"211-gcremote v[0-9.]+\+? \([0-9a-z]+\)", info) and re.search(r"\n build 20[0-9]{2}-[0-9]{2}-[0-9]{2}[a-z]+", info) and "\n version " not in info, info)
+check("SITE INFO: the launch path is a folder path", re.search(r"\n started from /", info) is not None, info)
+check("SITE CARDS words are lower case", "MOUNTED" not in cards_txt and "FAILED" not in cards_txt and "WORKED" not in cards_txt, cards_txt)
+check("an error reply says why, without a result number", err_open.startswith("550 Cannot open file: no such file"), err_open)
+check("no reply ends in a bare number in brackets", not re.search(r"\(-?[0-9]+\)$", err_open + err_mkd), (err_open, err_mkd))
 
 print("logstyle: %d passed, %d failed" % (passes, len(fails)))
 sys.exit(1 if fails else 0)

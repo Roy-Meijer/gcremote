@@ -197,7 +197,7 @@ static const char *web_connect(web_conn *c, const web_url *u)
 		                 : e == ASN_AFTER_DATE_E || e == ASN_BEFORE_DATE_E ? "certificate date does not fit the clock (check date)"
 		                 : e == DOMAIN_NAME_MISMATCH ? "certificate is for another name" : "secure connection failed";
 		web_close(c);
-		snprintf(why, sizeof(why), "%s (%d)", hint, e);
+		snprintf(why, sizeof(why), "%s (TLS error %d)", hint, e);
 		return why;
 	}
 	return NULL;
@@ -302,8 +302,8 @@ static int wget_sink(void *arg, const u8 *data, int n, s64 total)
 	u64 now = gettime();
 	if (!w->quiet && diff_msec(w->shown, now) > 2000) {
 		u32 ms = diff_msec(w->t0, now);
-		if (total > 0) term_printf(w->t, "\r%llu of %lld KB, %u KB/s   ", (unsigned long long)(w->done >> 10), (long long)(total >> 10), ms ? (u32)(w->done * 1000 / 1024 / ms) : 0);
-		else term_printf(w->t, "\r%llu KB, %u KB/s   ", (unsigned long long)(w->done >> 10), ms ? (u32)(w->done * 1000 / 1024 / ms) : 0);
+		{ char a[24], b[24], c[24]; if (total > 0) term_printf(w->t, "\r%s of %s, %s   ", fmt_size(a, w->done), fmt_size(b, total), fmt_speed(c, w->done, ms));
+		else term_printf(w->t, "\r%s, %s   ", fmt_size(a, w->done), fmt_speed(c, w->done, ms)); }
 		w->shown = now;
 	}
 	return term_interrupted(w->t) ? -1 : 0;
@@ -352,7 +352,7 @@ static void cmd_wget(cmdctx *c)
 	const char *err = web_download(url, path, c->t, quiet, c->s->fi, c->s->buf, &bytes);
 	if (err) { term_err(c->t, "wget: %s\n", err); return; }
 	u32 ms = diff_msec(t0, gettime());
-	term_printf(c->t, "%s: %llu bytes in %u.%u s\n", path, (unsigned long long)bytes, ms / 1000, ms % 1000 / 100);
+	{ char a[24], b[24], d[24]; term_printf(c->t, "%s: %s in %s, %s\n", path, fmt_size(a, bytes), fmt_time(b, ms), fmt_speed(d, bytes, ms)); }
 	log_c(c->s, "wget %s -> %s", url, path);
 }
 

@@ -156,7 +156,7 @@ static void conf_migrate(void)
 			fat_path(dev, r2, f2, sizeof(f2));
 			r = rename(f1, f2) == 0 ? 0 : 100 + errno;
 		}
-		if (r || !x_isdir(newdir)) { conf_dir = "gcremote"; log_warn(LS_SETTINGS, "could not rename %s (%d), using it as it is", olddir, r); }
+		if (r || !x_isdir(newdir)) { conf_dir = "gcremote"; log_warn(LS_SETTINGS, "could not rename %s: %s, using it as it is", olddir, reason_text(r)); }
 		else log_info(LS_SETTINGS, "moved %s to %s", olddir, newdir);
 	}
 	if (x_isdir(newdir)) hide_dir(newdir);

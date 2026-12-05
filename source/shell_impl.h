@@ -450,7 +450,7 @@ static void cmd_sum(cmdctx *c, int md5)
 			term_printf(c->t, "%s  %s\n", hex, c->argv[i]);
 		} else term_printf(c->t, "%08x  %s\n", crc, c->argv[i]);
 		u32 ms = diff_msec(t0, gettime());
-		if (vf.size > 8 * 1024 * 1024 && ms) term_printf(c->t, "  (%llu MB in %u s)\n", (unsigned long long)(vf.size >> 20), ms / 1000);
+		if (vf.size > 8 * 1024 * 1024 && ms) { char a[24], b[24]; term_printf(c->t, "  (%s in %s)\n", fmt_size(a, vf.size), fmt_time(b, ms)); }
 	}
 }
 
@@ -480,7 +480,7 @@ static void cmd_rm(cmdctx *c, int dirs_only)
 		char path[PATH_MAX_LEN];
 		if (resolve(c, c->argv[i], path)) continue;
 		n++;
-		if (is_card_root(path)) { term_err(c->t, "%s: a card itself cannot be removed\n", c->argv[i]); continue; }
+		if (is_card_root(path)) { term_err(c->t, "%s: a device itself cannot be removed\n", c->argv[i]); continue; }
 		int isdir = v_isdir(path);
 		if (!isdir && !v_exists(path)) { term_err(c->t, "%s: no such file or folder\n", c->argv[i]); continue; }
 		if (dirs_only && !isdir) { term_err(c->t, "%s: not a folder\n", c->argv[i]); continue; }
@@ -545,12 +545,12 @@ static void cmd_cpmv(cmdctx *c, int move)
 				continue;
 			}
 		} else strcpy(to, dst);
-		if (is_card_root(src)) { term_err(c->t, "%s: %s is a whole card\n", name, args[i]); continue; }
+		if (is_card_root(src)) { term_err(c->t, "%s: %s is a whole device\n", name, args[i]); continue; }
 		u64 t0 = gettime();
 		int r = move ? do_rename(c->s, src, to) : do_copy(c->s, src, to);
 		log_c_done(c->s, move ? LV_MOVE : LV_COPY, src, to, r);
 		if (r) term_err(c->t, "%s: %s -> %s: %s\n", name, args[i], to, errtext(r));
-		else if (diff_msec(t0, gettime()) > 3000) term_printf(c->t, "%s: %s done in %u s\n", name, base_name(src), diff_msec(t0, gettime()) / 1000);
+		else if (diff_msec(t0, gettime()) > 3000) { char tm[24]; term_printf(c->t, "%s: %s done in %s\n", name, base_name(src), fmt_time(tm, diff_msec(t0, gettime()))); }
 	}
 }
 
@@ -569,7 +569,7 @@ static void cmd_touch(cmdctx *c)
 
 static void cmd_df(cmdctx *c)
 {
-	term_printf(c->t, "%-10s %10s %10s %10s\n", "card", "size MB", "used MB", "free MB");
+	term_printf(c->t, "%-10s %10s %10s %10s\n", "device", "size MB", "used MB", "free MB");
 	for (int k = 0; k < NDEV; k++) {
 		int i = dev_order[k];
 		if (!devices[i].mounted) continue;
@@ -599,7 +599,7 @@ static const helpentry helptab[] = {
 	{ "touch",   "touch file...",               "make an empty file",            "Leaves existing files alone." },
 	{ "cp",      "cp from... to",               "copy files or folders",         "Works between cards. Never overwrites: remove the target first. If 'to' is a folder, copies into it." },
 	{ "mv",      "mv from... to",               "move or rename",                "Works between cards (copies, then deletes). Never overwrites." },
-	{ "rm",      "rm [-r] path...",             "delete files",                  "-r deletes a folder with everything in it. A card itself cannot be deleted." },
+	{ "rm",      "rm [-r] path...",             "delete files",                  "-r deletes a folder with everything in it. A device itself cannot be deleted." },
 	{ "rmdir",   "rmdir folder...",             "delete an empty folder",        NULL },
 	{ "cat",     "cat file...",                 "print a text file",             "Ctrl-C stops it." },
 	{ "head",    "head [-n N] file",            "first lines of a file",         "N lines, 10 if not given. Also after a |." },
@@ -612,11 +612,11 @@ static const helpentry helptab[] = {
 	                                                                             "Also h j k l, w b, 0 $, gg G, x dd yy p u, /search n. Files up to 1 MB." },
 	{ "md5sum",  "md5sum file...",              "MD5 checksum",                  "For checking game images against redump.org. Ctrl-C stops it." },
 	{ "crc32",   "crc32 file...",               "CRC32 checksum",                "For checking game images against redump.org." },
-	{ "df",      "df",                          "free space per card",           "The FlippyDrive card cannot report its size." },
-	{ "cards",   "cards",                       "what is in each card slot",     "Size, partitions and file system, also for cards that do not mount." },
-	{ "rescan",  "rescan",                      "look for new cards",            "Cards put in after the start show up after this (or within a few seconds)." },
+	{ "df",      "df",                          "free space per device",           "The FlippyDrive cannot report its size." },
+	{ "cards",   "cards",                       "what is in each slot",     "Size, partitions and file system, also for cards that do not mount." },
+	{ "rescan",  "rescan",                      "look for new devices",            "Cards put in after the start show up after this (or within a few seconds)." },
 	{ "format",  "format slot slot",            "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format " DEVN_SDCARD_B " " DEVN_SDCARD_B ". Cards: " DEVN_FORMAT_LIST ". "
-	                                                                             "The FlippyDrive card and the card gcremote was started from are refused." },
+	                                                                             "The FlippyDrive and the SD card gcremote was started from are refused." },
 	{ "info",    "info",                        "version, address, cards",       NULL },
 	{ "wget",    "wget [-q] [-O file] url",     "download from the internet",    "http and https (certificates checked; more authorities in .gcremote/cacert.pem). Saves in the current folder." },
 	{ "zip",     "zip [-r] archive.zip file...", "make a zip file",               "-r includes folders with everything in them. Compressed (deflate); every unzip tool reads it." },
@@ -869,7 +869,7 @@ static void cmd_man(cmdctx *c)
 		if (!strcmp(c->argv[a], "man")) name = "man";
 		const helpentry *h = NULL;
 		for (int i = 0; i < NHELP; i++) if (!strcmp(helptab[i].name, name)) h = &helptab[i];
-		if (!h) { term_err(c->t, "No manual entry for %s\n", c->argv[a]); continue; }
+		if (!h) { term_err(c->t, "no manual entry for %s\n", c->argv[a]); continue; }
 		lines_t L = {0};
 		man_build(&L, h, c->t->crlf ? (c->t->cols < 200 ? c->t->cols : 200) : 80);
 		if (c->t->crlf) {
@@ -885,7 +885,7 @@ static void cmd_man(cmdctx *c)
 static void cmd_help(cmdctx *c)
 {
 	if (c->argc > 1) {
-		if (!help_one(c->t, c->argv[1])) term_err(c->t, "No help for %s. Type help for the list.\n", c->argv[1]);
+		if (!help_one(c->t, c->argv[1])) term_err(c->t, "no help for %s, type help for the list\n", c->argv[1]);
 		return;
 	}
 	/* one command per line, so it fits a phone screen */
@@ -941,7 +941,7 @@ static void cmd_bench(cmdctx *c)
 	v_close(&vf);
 	u32 ms = diff_msec(t0, gettime());
 	if (r) term_err(c->t, "bench: read error at %llu\n", (unsigned long long)off);
-	else term_printf(c->t, "%llu KB in %u ms: %u KB/s\n", (unsigned long long)(off >> 10), ms, ms ? (u32)(off * 1000 / 1024 / ms) : 0);
+	else { char a[24], b[24], d[24]; term_printf(c->t, "%s in %s: %s\n", fmt_size(a, off), fmt_time(b, ms), fmt_speed(d, off, ms)); }
 }
 static void cmd_wget(cmdctx *c);
 static void cmd_update(cmdctx *c);
@@ -971,7 +971,7 @@ static void cmd_config(term *t, int argc, char **argv)
 	free(text);
 	char val[96] = "";
 	for (int i = 2; i < argc; i++) snprintf(val + strlen(val), sizeof(val) - strlen(val), "%s%s", i > 2 ? " " : "", argv[i]);
-	if (strpbrk(val, ";\r\n") || conf_set(sec, key, val)) { term_err(t, "%s", "Could not save the setting.\n"); return; }
+	if (strpbrk(val, ";\r\n") || conf_set(sec, key, val)) { term_err(t, "%s", "could not save the setting\n"); return; }
 	term_printf(t, "%s.%s = %s. Saved; type restart to use it.\n", sec, key, val);
 	log_info(LS_SETTINGS, "%s.%s changed", sec, key);
 }
@@ -1235,7 +1235,7 @@ static int shell_run_one(term *t, char *line)
 		else if (!strcmp(cmd, "reboot")) { if (request_action_f(ACT_REBOOT, NULL, 0, NULL, &ef)) term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Resetting the console after the save write that is running" : "Resetting the console", note); }
 		else if (request_action_f(ACT_EXIT, NULL, 0, NULL, &ef)) term_printf(t, "%s%s.\n", saves_writing && !note[0] ? "Leaving gcremote after the save write that is running" : "Leaving gcremote", note);
 	}
-	else if (!strcmp(cmd, "uptime")) term_printf(t, "up %u min %u s\n", now_ms() / 60000, now_ms() / 1000 % 60);
+	else if (!strcmp(cmd, "uptime")) { char tm[24]; term_printf(t, "up %s\n", fmt_time(tm, now_ms())); }
 	else if (!strcmp(cmd, "date")) cmd_date(t, argc, argv);
 	else if (!strcmp(cmd, "hostname")) cmd_hostname(t, argc, argv);
 	else if (!strcmp(cmd, "gbp")) cmd_gbp(t, argc, argv);

@@ -9,7 +9,7 @@
 {D}Saves    {O}unfinished: POKEMON RED.sav on memcard-a|
 |
 {D}Devices  {G}flippy      {V}ok|
-{D}         {G}sdcard-a    {V}ok 12.3 GB free|
+{D}         {G}sdcard-a    {V}ok 12.4 GB free|
 {D}         {O}sdcard-sp2* {O}busy|
 {D}         {O}sdcard-b    not formatted|
 {D}         {O}mmce-sp2    not formatted|
@@ -38,7 +38,7 @@
 |
 {D}Saves    {O}unfinished: POKEMON RED|
 {D}Devices  {G}flippy      {V}ok|
-{D}         {G}sdcard-a    {V}ok 12.3 GB|
+{D}         {G}sdcard-a    {V}ok 12.4 GB|
 {D}         {O}sdcard-sp2* {O}busy|
 {D}         {O}sdcard-b not formatted|
 {D}         {O}mmce-sp2 not formatted|
@@ -57,7 +57,7 @@
 {D}Saves    {O}unfinished: POKEMON RED|
 |
 {D}Devices  {G}flippy      {V}ok|
-{D}         {G}sdcard-a    {V}ok 12.3 GB|
+{D}         {G}sdcard-a    {V}ok 12.4 GB|
 {D}         {O}sdcard-sp2* {O}busy|
 {D}         {O}sdcard-b not formatted|
 {D}         {O}mmce-sp2 not formatted|

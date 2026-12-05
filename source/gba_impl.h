@@ -128,7 +128,7 @@ static int cache_path(const char *sub, const char *file, char *out)
 static int gba_cache_path(const char *file, char *out) { return cache_path("gba", file, out); }
 
 /* the subject of every cartridge line: the device that holds the cartridge (devnames.h label), so the Player and the cable read the same */
-static const char *gba_label(void) { return devices[GBA_DEV].label; }
+static const char *gba_log_folder(void) { return devices[GBA_DEV].folder; }
 /* what a cartridge is called in a sentence: a GBA cartridge, a Game Boy cartridge, a Game Boy Color cartridge (the header says colour only) */
 static const char *cart_kind(const u8 *hdr, int gb) { return !gb ? LW_GBA_CART : hdr[0x43] == 0xC0 ? LW_GBC_CART : LW_GB_CART; }
 /* the folder a ROM is kept in, as the log says it: /<card>/.gcremote/<sub> */
@@ -267,7 +267,7 @@ static void gb_progress(int load)
 					n++;
 				}
 				gb_st.have += n;
-				if (n) log_info(gba_label(), "%u of %u blocks of %s from the last time", (unsigned)n, (unsigned)(nrom + nsave), name);
+				if (n) log_info(DEVN_GBPLAYER, "%u of %u blocks of %s from the last time", (unsigned)n, (unsigned)(nrom + nsave), name);
 			}
 			free(all);
 		}
@@ -307,7 +307,7 @@ static int gb_save_only(const char *name, const char *key)
 	u8 hdr[0xC0] = {0};
 	memcpy(hdr, gb_st.hdr, 0x50);
 	cart_save_set(hdr, gb_st.savesize ? save : NULL, gb_st.savesize);
-	if (gb_st.savesize) { char sz[24]; log_info(gba_label(), "save of %s read (%s)", name, fmt_size(sz, gb_st.savesize)); }
+	if (gb_st.savesize) { char sz[24]; log_info(DEVN_GBPLAYER, "save of %s read (%s)", name, fmt_size(sz, gb_st.savesize)); }
 	(void)key;
 	return 0;
 }
@@ -330,8 +330,8 @@ static int gb_finish(void)
 	snprintf(f, sizeof(f), "%s.got", key);
 	if (!r && !cache_path("gb", f, path)) x_delete(path);
 	ST_UNLOCK();
-	if (r) log_err(gba_label(), "reading %s failed: could not write the card", name);
-	else { char dir[96]; log_info(gba_label(), "%s read, kept in %s", name, cache_dir_text("gb", dir, sizeof(dir))); }
+	if (r) log_err(DEVN_GBPLAYER, "reading %s failed: could not write the card", name);
+	else { char dir[96]; log_info(DEVN_GBPLAYER, "%s read, kept in %s", name, cache_dir_text("gb", dir, sizeof(dir))); }
 	return r;
 }
 
@@ -370,11 +370,11 @@ static void gb_work(void)
 		int have = gba_rom_cached(&g, path);
 		ST_UNLOCK();
 		gb_rom_known = have || !cfg.rom_cache;
-		if (!cfg.rom_cache) log_info(gba_label(), "reading the save of %s (the ROM is read when it is copied)", name);
-		else if (have) log_info(gba_label(), "%s read before, reading its save only", name);
+		if (!cfg.rom_cache) log_info(DEVN_GBPLAYER, "reading the save of %s (the ROM is read when it is copied)", name);
+		else if (have) log_info(DEVN_GBPLAYER, "%s read before, reading its save only", name);
 		else {
 			char sz[64], tm[24];
-			log_info(gba_label(), "reading %s (%s, about %s)", name, cart_sizes(sz, sizeof(sz), gb_st.romsize, gb_st.savesize), fmt_time(tm, gb_st.need * 350));   /* one block of 2 KB comes about every 0.35 s */
+			log_info(DEVN_GBPLAYER, "reading %s (%s, about %s)", name, cart_sizes(sz, sizeof(sz), gb_st.romsize, gb_st.savesize), fmt_time(tm, gb_st.need * 350));   /* one block of 2 KB comes about every 0.35 s */
 			gb_progress(1);
 		}
 		gb_loaded = 1;
@@ -386,7 +386,7 @@ static void gb_work(void)
 		return;
 	}
 	u32 pct = gb_st.have * 100 / gb_st.need;
-	if (added && pct / 10 != last_pct / 10) { log_info(gba_label(), "reading %s, %u%%", name, (unsigned)pct); last_pct = pct; }
+	if (added && pct / 10 != last_pct / 10) { log_info(DEVN_GBPLAYER, "reading %s, %u%%", name, (unsigned)pct); last_pct = pct; }
 	if (gb_st.have == gb_st.need) gb_done = !gb_finish();
 	else if (added && now_ms() - gb_saved_at > 30000) { gb_progress(0); gb_saved_at = now_ms(); }
 }
@@ -424,12 +424,12 @@ static void gba_poll(void)
 		else if (r == 0 && rom > 0) { g.cart = 1; g.romsize = rom; gba_make_names(&g); }
 	}
 	static char shown[96];
-	if (gbpl_note[0] && strcmp(shown, gbpl_note)) (gbpl_note_level >= 2 ? log_err : gbpl_note_level == 1 ? log_warn : log_info)(LW_GBP, "%s", gbpl_note);
+	if (gbpl_note[0] && strcmp(shown, gbpl_note)) (gbpl_note_level >= 2 ? log_err : gbpl_note_level == 1 ? log_warn : log_info)(DEVN_GBPLAYER, "%s", gbpl_note);
 	snprintf(shown, sizeof(shown), "%s", gbpl_note);
 	static char folder[16] = DEVN_GBPLAYER;                   /* gbplayer, or gbalink-2..4 by controller port */
-	static char label[48] = DEVL_GBPLAYER;                    /* its label in the log: Game Boy Player, or GBA link cable (controller port 2..4) */
-	char want[16], want_label[48], gone[48];
-	snprintf(gone, sizeof(gone), "%s", label);
+	static char label[48] = DEVL_GBPLAYER;                   /* descriptive label for SITE CARDS */
+	char want[16], want_label[48], gone[16];
+	snprintf(gone, sizeof(gone), "%s", folder);
 	if (gba_gbp) { snprintf(want, sizeof(want), DEVN_GBPLAYER); snprintf(want_label, sizeof(want_label), DEVL_GBPLAYER); }
 	else if (chn >= 0) { snprintf(want, sizeof(want), DEVN_GBALINK_FMT, chn + 1); snprintf(want_label, sizeof(want_label), DEVL_GBALINK_FMT, chn + 1); }
 	else { snprintf(want, sizeof(want), "%s", folder); snprintf(want_label, sizeof(want_label), "%s", label); }
@@ -456,9 +456,9 @@ static void gba_poll(void)
 	if (changed) {
 		char sz[64];
 		if (chn < 0) log_info(gone, "not found");
-		else if (g.cart) log_info(label, "%s %s found, %s", cart_kind(g.hdr, g.gb), g.name, cart_sizes(sz, sizeof(sz), g.romsize, g.savesize));
-		else if (!gb_live && !(gba_gbp && !strcmp(gbpl_note, "no cartridge"))) log_info(label, was_cart ? "cartridge removed" : "no cartridge");   /* the Player says "no cartridge" itself */
-		if (chn >= 0 && !gba_gbp && cfg.gb_player && gbpl_present()) log_info(LW_GBP, "ignored: a GBA is on the link cable");      /* two cartridge devices: say which one is used */
+		else if (g.cart) log_info(want, "%s %s found, %s", cart_kind(g.hdr, g.gb), g.name, cart_sizes(sz, sizeof(sz), g.romsize, g.savesize));
+		else if (!gb_live && !(gba_gbp && !strcmp(gbpl_note, "no cartridge"))) log_info(want, was_cart ? "cartridge removed" : "no cartridge");    /* the Player says "no cartridge" itself */
+		if (chn >= 0 && !gba_gbp && cfg.gb_player && gbpl_present()) log_info(DEVN_GBPLAYER, "ignored, using %s", want);
 	}
 }
 
@@ -476,7 +476,7 @@ static void gba_dump_ram(const gba_info_t *g)
 	}
 	LWP_MutexUnlock(gba_state);
 	int ok = ring && g->cart && gba_chn >= 0 && !link_dump_begin(gba_chn, g->hdr);
-	if (ok) { char sz[24], tm[24]; log_info(gba_label(), "reading %s for the copy (%s, about %s)", g->name, fmt_size(sz, g->romsize), fmt_time(tm, (g->romsize / (gba_gbp ? 4800000 : 700000) + 1) * 60000)); }
+	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s for the copy (%s, about %s)", g->name, fmt_size(sz, g->romsize), fmt_time(tm, (g->romsize / (gba_gbp ? 4800000 : 700000) + 1) * 60000)); }
 	for (u32 off = 0; ok && off < g->romsize; off += GBA_CHUNK) {
 		u32 n = g->romsize - off > GBA_CHUNK ? GBA_CHUNK : g->romsize - off;
 		if (link_dump_next(gba_chn, ring + off % ring_cap, n)) ok = 0;
@@ -484,7 +484,7 @@ static void gba_dump_ram(const gba_info_t *g)
 	}
 	if (!ok) {
 		gba_dump_failed = 1;
-		log_err(gba_label(), "reading %s failed: the GBA stopped answering", g->name);
+		log_err(gba_log_folder(), "reading %s failed: the " LW_GBA_FULL " stopped answering", g->name);
 		gba_chn = -1;
 	}
 }
@@ -505,7 +505,7 @@ static void gba_dump(void)
 	if (ok && (gba_cache_path(g.cache, final) || snprintf(part, sizeof(part), "%s.part", final) >= (int)sizeof(part))) ok = 0;
 	ST_UNLOCK();
 	if (ok && link_dump_begin(gba_chn, g.hdr)) ok = 0;
-	if (ok) { char sz[24], tm[24]; log_info(gba_label(), "reading %s (%s, about %s)", g.name, fmt_size(sz, g.romsize), fmt_time(tm, (g.romsize / (gba_gbp ? 4800000 : 700000) + 1) * 60000)); }
+	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s (%s, about %s)", g.name, fmt_size(sz, g.romsize), fmt_time(tm, (g.romsize / (gba_gbp ? 4800000 : 700000) + 1) * 60000)); }
 	/* once started, the GBA sends everything: keep reading even if writing the card fails */
 	int write_ok = ok;
 	for (u32 off = 0; ok && off < g.romsize; off += GBA_CHUNK) {
@@ -537,10 +537,10 @@ static void gba_dump(void)
 	}
 	if (!(ok && write_ok) && part[0]) x_delete(part);
 	ST_UNLOCK();
-	if (ok && write_ok) { char dir[96]; log_info(gba_label(), "%s read, kept in %s", g.name, cache_dir_text("gba", dir, sizeof(dir))); }
+	if (ok && write_ok) { char dir[96]; log_info(gba_log_folder(), "%s read, kept in %s", g.name, cache_dir_text("gba", dir, sizeof(dir))); }
 	else {
 		gba_dump_failed = 1;
-		log_err(gba_label(), "reading %s failed: %s", g.name, ok ? "could not write the card" : "the GBA stopped answering");
+		log_err(gba_log_folder(), "reading %s failed: %s", g.name, ok ? "could not write the card" : "the " LW_GBA_FULL " stopped answering");
 		if (!ok) gba_chn = -1;
 	}
 	free(buf);
@@ -927,7 +927,7 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 	char n[64];
 	snprintf(n, sizeof(n), "%s [%08x].sav", g->name, (unsigned)cart_fp(g));        /* the fingerprint keeps a hack apart from its original */
 	if (!r && data && save_same(g, old, data, g->savesize)) {          /* the same save: nothing to do */
-		log_info(gba_label(), "save of %s unchanged, it is already on the cartridge", g->name);
+		log_info(gba_log_folder(), "save of %s unchanged, it is already on the cartridge", g->name);
 		free(old);
 		return 0;
 	}
@@ -942,7 +942,8 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 		known = 0;
 		r = gba_change_request(data ? GREQ_SAVE_WRITE : GREQ_SAVE_CLEAR, (u8 *)data, g->savesize);
 		if (t == 0 && (r == GBA_RESULT_BUSY || r == GBA_RESULT_NOTSENT)) {   /* the first write never reached the cartridge: nothing written, nothing to put back (on try 2 the first write did reach it) */
-			log_err(gba_label(), "save of %s not written: %s", g->name, r == GBA_RESULT_BUSY ? (g->gb ? "the Game Boy was busy" : "the GBA was busy") : (g->gb ? "the Game Boy did not take the request" : "the GBA did not take the request"));
+			const char *kind = g->gb ? LW_GB_FULL : LW_GBA_FULL;
+			log_err(gba_log_folder(), "save of %s not written: the %s %s", g->name, kind, r == GBA_RESULT_BUSY ? "was busy" : "did not take the request");
 			free(back); free(zero); free(old);
 			ST_LOCK();
 			return r == GBA_RESULT_BUSY ? GBA_RESULT_BUSY : GBA_RESULT_LINK;
@@ -964,24 +965,24 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 			put_back = !r2 && save_same(g, back, old, g->savesize);
 		}
 		if (put_back) {
-			log_warn(gba_label(), "save of %s not written: %s, the old save is back and checked", g->name,
+			log_warn(gba_log_folder(), "save of %s not written: %s, the old save is back and checked", g->name,
 			    why == 1 ? "writing failed" : why == 2 ? "reading back failed after writing" : "reading back gave a wrong result");
 			r = why == 1 ? GBA_RESULT_WRITE : GBA_RESULT_VERIFY;
 		} else {
 			ST_LOCK();
 			int saved = cfg.save_backup || !backup_save(g->gb ? "gb" : "gba", n, old, g->savesize);   /* the old save must not exist only in RAM */
 			ST_UNLOCK();
-			log_err(gba_label(), "save of %s not written and the old save could not be put back, the cartridge may hold a mix of old and new, %s",
+			log_err(gba_log_folder(), "save of %s not written and the old save could not be put back, the cartridge may hold a mix of old and new, %s",
 			    g->name, saved ? "the old save is in the " LW_BACKUPS : "no backup of the old save could be made either, it is lost when gcremote ends");
 			r = saved ? GBA_RESULT_HALF : GBA_RESULT_HALF_LOST;
 		}
 	} else if (!ok && r == FLIPPY_RESULT_NO_FILE) {
-		log_err(gba_label(), "save of %s not written: the cartridge changed while it was written", g->name);
+		log_err(gba_log_folder(), "save of %s not written: the cartridge changed while it was written", g->name);
 	}
 	ST_LOCK();
 	if (!r) {
 		cart_save_set(g->hdr, back, g->savesize);                  /* what the cartridge holds now */
-		log_info(gba_label(), "save of %s %s%s", g->name, data ? "written" : "cleared", cfg.save_backup ? ", old save in the " LW_BACKUPS : "");
+		log_info(gba_log_folder(), "save of %s %s%s", g->name, data ? "written" : "cleared", cfg.save_backup ? ", old save in the " LW_BACKUPS : "");
 	} else if (known) cart_save_set(g->hdr, back, g->savesize);     /* what it holds after the old save went back */
 	else cart_save_set(NULL, NULL, 0);                              /* unknown now: looked at again on the next open */
 	free(back);

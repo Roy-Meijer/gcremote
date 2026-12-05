@@ -294,5 +294,5 @@ static void cmd_zip(cmdctx *c)
 	if (v_close(&z.out)) z.bad = 1;
 	free(z.e);
 	if (r || z.bad) { v_delete(z.self); term_err(c->t, "%s", "zip: failed (a file could not be read, or the card is full)\n"); return; }
-	term_printf(c->t, "%s: %d entries, %u bytes\n", z.self, z.n, z.pos);
+	{ char sz[24]; term_printf(c->t, "%s: %d entries, %s\n", z.self, z.n, fmt_size(sz, z.pos)); }
 }

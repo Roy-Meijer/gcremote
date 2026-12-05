@@ -33,7 +33,7 @@
 #define DEVN_FORMAT_LIST DEVN_GCLOADER ", " DEVN_SDCARD_A ", " DEVN_MMCE_A ", " DEVN_SDCARD_B ", " DEVN_MMCE_B ", " \
                          DEVN_SDCARD_SP2 ", " DEVN_MMCE_SP2
 
-/* The labels shown in log lines and card lists */
+/* Descriptive labels in card lists; log subjects and TV rows use the folder names above. */
 #define DEVL_DISC        "Disc drive"
 #define DEVL_GCLOADER    "GC Loader"
 #define DEVL_FLIPPY      "FlippyDrive"
