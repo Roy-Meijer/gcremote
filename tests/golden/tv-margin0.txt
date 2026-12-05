@@ -1,6 +1,6 @@
 # margin0-40x20 40x20
 {T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit          |
+{K}Home      X:status Y:settings START:exit|
 {N}Update v0.2 available                   |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -17,7 +17,7 @@
 # rows=15 log_rows=9 back=0 status=0/0 menu=0/0
 # margin0-80x40 80x40
 {T}gcremote v0.1+                                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                                |
+{K}Home                                            X:status  Y:settings  START:exit|
 {N}Update v0.2 available                                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|

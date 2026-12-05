@@ -5,11 +5,11 @@
 # rows=1 log_rows=0 back=0 status=0/0 menu=0/0
 # tiny0 5 columns 5x2
 {T}gcrem|
-{K}Y:set|
+{K}X:sta|
 # rows=2 log_rows=0 back=0 status=0/0 menu=0/0
 # tiny0 5 columns 5x3
 {T}gcrem|
-{K}Y:set|
+{K}X:sta|
 {V}\\gam|
 # rows=3 log_rows=0 back=0 status=0/0 menu=0/0
 # zero rows 32x0

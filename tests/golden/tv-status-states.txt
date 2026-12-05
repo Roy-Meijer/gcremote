@@ -1,6 +1,6 @@
 # update mode 0 check -1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -25,7 +25,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 0 check 0 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -50,7 +50,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 0 check 1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -75,7 +75,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 0 check 2 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -100,7 +100,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 1 check -1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -125,7 +125,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 1 check 0 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -150,7 +150,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 1 check 1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -175,7 +175,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 1 check 2 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -200,7 +200,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 2 check -1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -225,7 +225,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 2 check 0 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -250,7 +250,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 2 check 1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -275,7 +275,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update mode 2 check 2 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -300,7 +300,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update auto pending 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -325,7 +325,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # update offered, hidden 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 {D}Update   {V}v0.2 available|
@@ -350,7 +350,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # saves writing 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {O}writing now|
 |
@@ -375,7 +375,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # saves none 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
 |
@@ -400,7 +400,7 @@
 # rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # saves note wraps 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -427,7 +427,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # problems 0 12000 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {V}0 errors{V}, {O}9999+ warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -454,7 +454,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # problems 1 9999 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}9999 warnings|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -481,7 +481,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # problems 2 2 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}2 errors{V}, {O}2 warnings|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -508,7 +508,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # problems 9999 1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999 errors{V}, {O}1 warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -535,7 +535,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # problems 12000 0 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -562,7 +562,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # ssh failed 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -589,7 +589,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # long ip static, no gateway 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -616,7 +616,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # config 1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -643,7 +643,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # config 3 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -670,7 +670,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # config 2 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -697,7 +697,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # config 0 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
          {O}save name that wraps|
@@ -724,7 +724,7 @@
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # config 64 loaded 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                                 X:log  B:back  Y:settings|
+{K}Status                                 X:log  Y:settings  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warnings{V} since start|
 {D}Saves    {O}unfinished: A very long save name that wraps POKEMON|
          {O}RED.sav on memcard-a and some more text|

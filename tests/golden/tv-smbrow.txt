@@ -1,6 +1,6 @@
 # smb 0 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -11,7 +11,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 0 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -22,7 +22,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 1 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -33,7 +33,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 1 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -44,7 +44,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 2 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -55,7 +55,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 2 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -66,7 +66,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 3 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -77,7 +77,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 3 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -88,7 +88,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 4 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}abcdefghijklm{D} (DHCP)|
 {D}SMB     {V}\\abcdefghijklm\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -99,7 +99,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 4 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}abcdefghijklm{D} (DHCP)|
 {D}SMB     {V}\\abcdefghijklm\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -110,7 +110,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 5 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}abcdefghijklmn{D} (DHCP)|
 {V}\\abcdefghijklmn\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -121,7 +121,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 5 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}abcdefghijklmn{D} (DHCP)|
 {D}SMB     {V}\\abcdefghijklmn\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -132,7 +132,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 6 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}abcdefghijklmno{D} (DHCP)|
 {V}\\abcdefghijklmno\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -143,7 +143,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 6 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}abcdefghijklmno{D} (DHCP)|
 {D}SMB     {V}\\abcdefghijklmno\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -154,7 +154,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 7 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {V}\\192.168.10.123\gamecube|
 {D}FTP     {V}ftp://192.168.10.123|
@@ -165,7 +165,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 7 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.10.123\gamecube|
 {D}FTP     {V}ftp://192.168.10.123|
@@ -176,7 +176,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 8 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {V}\\192.168.255.255\gamecube|
 {D}FTP     {V}ftp://192.168.255.255|
@@ -187,7 +187,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 8 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.255.255\gamecube|
 {D}FTP     {V}ftp://192.168.255.255|
@@ -198,7 +198,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 9 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.123\gamecube|
 {D}FTP     {V}ftp://192.168.1.123|
@@ -209,7 +209,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 9 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.123\gamecube|
 {D}FTP     {V}ftp://192.168.1.123|
@@ -220,7 +220,7 @@
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # smb 10 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\10.0.0.5\gamecube|
 {D}FTP     {V}ftp://10.0.0.5|
@@ -231,7 +231,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # smb 10 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\10.0.0.5\gamecube|
 {D}FTP     {V}ftp://10.0.0.5|

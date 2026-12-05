@@ -110,7 +110,7 @@
 # rows=2 log_rows=14 back=0 status=0/0 menu=0/0
 # log with the settings page open 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings A:change B:back        |
+{K}Settings         A:change B:back|
 |
 {T}>{D} {L}FTP                      {D}off|
   {V}Save and restart|

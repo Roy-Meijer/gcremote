@@ -1,6 +1,6 @@
 # devices 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                                 X:log  B:back  Y:settings|
+{K}Status                                 X:log  Y:settings  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
 {D}Saves    {O}unfinished: POKEMON RED.sav on memcard-a|
 {D}Update   {V}v0.2 available|
@@ -42,7 +42,7 @@
 # rows=16 log_rows=0 back=0 status=14/18 menu=0/0
 # devices 32 tall 32x30
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {O}unfinished: POKEMON|
          {O}RED.sav on memcard-a|
@@ -68,7 +68,7 @@
 # rows=24 log_rows=0 back=0 status=28/22 menu=0/0
 # devices none 32x30
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {O}unfinished: POKEMON|
          {O}RED.sav on memcard-a|

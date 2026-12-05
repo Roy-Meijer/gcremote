@@ -550,8 +550,11 @@ int main(int argc, char **argv)
 		st = idle(cols, 16);
 		const tv_screen *o = lay(&st);
 		char want[256];
-		if (cols >= 64) snprintf(want, sizeof(want), C_KEY "Y:settings  X:status  START:exit%*s", cols - 32, "");     /* two spaces between the items from 64 columns */
-		else snprintf(want, sizeof(want), C_KEY "Y:settings X:status START:exit%*s", cols - 30, "");
+		/* the legend is right aligned; `Home` stands at the left when there is room (item 14) */
+		const char *leg = cols >= 64 ? "X:status  Y:settings  START:exit" : "X:status Y:settings START:exit";
+		int ll = (int)strlen(leg), room = cols - ll >= 5;                    /* "Home" + one space */
+		if (room) snprintf(want, sizeof(want), C_KEY "Home%*s%s", cols - 4 - ll, "", leg);
+		else snprintf(want, sizeof(want), C_KEY "%*s%s", cols - ll, "", leg);
 		CHECK(!strcmp(o->row[1], want), "homekey %d: '%s'", cols, o->row[1]);
 	}
 	f = open_case(dir, "frame");
@@ -568,6 +571,30 @@ int main(int argc, char **argv)
 			char t[1024]; tagged(o->row[1], t);
 			const char *box = e ? "{E}X:status" : "{W}X:status";
 			CHECK(strstr(t, box) && visible(o->row[1]) == cols, "%s: box %s missing in %s", name, box, t);
+		}
+	}
+	fclose(f);
+
+	/* ---- the key legend is right aligned on every page, in the same order (item 14) ---- */
+	f = open_case(dir, "legend");
+	{
+		static const int widths[] = { 32, 36, 40, 64 };
+		static const char *const pages[] = { "home", "status", "log", "settings" };
+		static const char *const ends[] = { "START:exit", "B:back", "B:back", "B:back" };
+		for (unsigned wi = 0; wi < sizeof(widths) / sizeof(widths[0]); wi++) for (int pg = 0; pg < 4; pg++) {
+			st = base(widths[wi], 20); st.log = "";
+			if (pg == 1) st.page = TV_PAGE_STATUS;
+			if (pg == 2) st.page = TV_PAGE_LOG;
+			if (pg == 3) { st.menu_open = 1; st.menu_n = 1; st.menu[0].label = "FTP"; st.menu[0].short_label = "FTP"; }
+			char nm[64]; snprintf(nm, sizeof(nm), "legend %s %d", pages[pg], widths[wi]); run_to(f, nm, &st);
+			const tv_screen *o = lay(&st);
+			char t[1024]; int vis = tagged(o->row[1], t);
+			size_t tl = strlen(t), el = strlen(ends[pg]);
+			CHECK(vis == widths[wi] && tl >= el && !strcmp(t + tl - el, ends[pg]), "%s: the legend ends at the last column with %s: %s", nm, ends[pg], t);
+			if (pg == 0) CHECK(strstr(t, "X:status") && strstr(t, "Y:settings") && strstr(t, "X:status") < strstr(t, "Y:settings") && strstr(t, "Y:settings") < strstr(t, "START:exit"), "%s: key order: %s", nm, t);
+			if (pg == 1 && widths[wi] >= 40) CHECK(strstr(t, "X:log") && strstr(t, "Y:settings") && strstr(t, "X:log") < strstr(t, "Y:settings") && strstr(t, "Y:settings") < strstr(t, "B:back"), "%s: key order: %s", nm, t);
+			if (pg == 0 && widths[wi] >= 36) CHECK(strstr(t, "Home") != NULL, "%s: the page name when there is room: %s", nm, t);
+			if (pg == 0 && widths[wi] == 32) CHECK(!strstr(t, "Home"), "%s: no page name at 32 columns, the legend takes the bar: %s", nm, t);
 		}
 	}
 	fclose(f);
@@ -1028,7 +1055,7 @@ int main(int argc, char **argv)
 		fclose(f);
 		f = open_case(dir, "status64x32");
 		tv_state w = m; w.cols = 64; w.rows = 32; w.top = 0; run_to(f, "status 64x32", &w); o = lay(&w);
-		CHECK(row_has(o, 1, "Status") && !row_has(o, 1, "Status 1-") && row_has(o, 1, "X:log  B:back  Y:settings"), "64 wide: no indicator: %s", o->row[1]);
+		CHECK(row_has(o, 1, "Status") && !row_has(o, 1, "Status 1-") && row_has(o, 1, "X:log  Y:settings  B:back"), "64 wide: no indicator: %s", o->row[1]);
 		CHECK(row_has(o, 3, "Saves") && any_row_has(o, "SSH/SFTP/SCP on 1/2") && any_row_has(o, "since start"), "64 wide status rows");
 		fclose(f);
 		f = open_case(dir, "status-pal");
@@ -1119,7 +1146,7 @@ int main(int argc, char **argv)
 			const tv_screen *o = lay(&st);
 			if (s == 0 && upd) CHECK(row_has(o, 1, "Settings 1-14/18 A:change B:back") && o->menu_total == 18 && o->menu_rows == 14 && row_has(o, 2, C_TITLE ">" C_RESET " " C_VALUE "Install v0.2 available"), "menu 32x16 with update: %s total %d", o->row[1], o->menu_total);
 			if (s == 0 && !upd) CHECK(row_has(o, 1, "Settings 1-14/17") && o->menu_total == 17, "menu 32x16 without update: %s total %d", o->row[1], o->menu_total);
-			if (s == 3) CHECK(row_has(o, 1, "Settings   D-pad, A:change, START:save and restart, B:back") && o->menu_total <= 18 + 2 && !row_has(o, 1, "1-"), "wide menu bar: %s", o->row[1]);
+			if (s == 3) CHECK(row_has(o, 1, "Settings") && row_has(o, 1, "A:change  START:save and restart  B:back") && o->menu_total <= 18 + 2 && !row_has(o, 1, "1-"), "wide menu bar: %s", o->row[1]);
 			if (s == 3) CHECK(any_row_has(o, "(changed)") && any_row_has(o, "Screen margin (X: test picture)"), "wide labels");
 			if (s != 3) CHECK(any_row_has(o, C_WARN " *") && !any_row_has(o, "(changed)"), "short labels and the * mark");
 		}
