@@ -154,6 +154,13 @@ int tv_page_key(int page, int key)
 	return page;
 }
 
+int tv_free_refresh_due(int busy, int have, int dirty, unsigned now_ms, unsigned last_ms, unsigned period_ms)
+{
+	if (busy) return 0;
+	if (!have || dirty) return 1;
+	return (int)(now_ms - last_ms) >= (int)period_ms;                  /* wrap safe */
+}
+
 int tv_clear_key(int page, int key) { return page == TV_PAGE_STATUS && key == TV_KEY_Z; }
 
 int tv_update_key(int *ask, int *hidden, int offer, int where, int key)
@@ -900,15 +907,29 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 			} else if (f->busy) {
 				sputf(s, "%s" C_WARN "%-*s " C_WARN "busy", label, pad, nm);
 			} else {
-				char det[96], size[24];
+				char det[96], size[24], tot[24];
 				det[0] = 0;
 				if (f->note && f->note[0]) snprintf(det, sizeof(det), "ok %s", f->note);
-				else if (f->free_bytes >= 0) {
+				else if (f->blocks > 0) {                                     /* a memory card: `ok 2043 blocks, 1.9 MB free`, shorter while it does not fit */
+					char l1[64], l2[64], l3[64], l2b[64];
+					unsigned long long tenths = f->free_bytes >= 0 ? (unsigned long long)f->free_bytes * 10 / 1048576ULL : 0;
+					snprintf(l1, sizeof(l1), "ok %d blocks, %u.%u MB free", f->blocks, (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+					snprintf(l2, sizeof(l2), "ok %u.%u MB free", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+					snprintf(l3, sizeof(l3), "ok %d blocks", f->blocks);
+					snprintf(l2b, sizeof(l2b), "ok %u.%u MB", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+					if (f->free_bytes < 0) snprintf(det, sizeof(det), "%s", (int)strlen(l3) <= room ? l3 : "ok");
+					else snprintf(det, sizeof(det), "%s", (int)strlen(l1) <= room ? l1 : (int)strlen(l2) <= room ? l2 : (int)strlen(l2b) <= room ? l2b : "ok");
+				}
+				else if (f->free_bytes >= 0 || f->total_bytes > 0) {          /* an SD card: `ok 29.8 GB, 12.4 GB free`, then `ok 12.4 GB free`, `ok 12.4 GB`, `ok` */
+					char l1[64], l2[64], l3[64];
 					tv_fmt_size(size, f->free_bytes);
-					char full[64], brief[64];
-					snprintf(full, sizeof(full), "ok %s free", size);
-					snprintf(brief, sizeof(brief), "ok %s", size);
-					snprintf(det, sizeof(det), "%s", (int)strlen(full) <= room ? full : (int)strlen(brief) <= room ? brief : "ok");
+					tv_fmt_size(tot, f->total_bytes);
+					snprintf(l1, sizeof(l1), "ok %s, %s free", tot, size);
+					snprintf(l2, sizeof(l2), "ok %s free", size);
+					snprintf(l3, sizeof(l3), "ok %s", f->free_bytes >= 0 ? size : tot);
+					if (f->free_bytes < 0) snprintf(det, sizeof(det), "%s", (int)strlen(l3) <= room ? l3 : "ok");           /* the size is known before the first free space read has finished */
+					else if (f->total_bytes > 0 && (int)strlen(l1) <= room) snprintf(det, sizeof(det), "%s", l1);
+					else snprintf(det, sizeof(det), "%s", (int)strlen(l2) <= room ? l2 : (int)strlen(l3) <= room ? l3 : "ok");
 				} else snprintf(det, sizeof(det), "ok");
 				if ((int)strlen(det) > room && room > 0) det[room] = 0;
 				sputf(s, "%s" C_GOOD "%-*s " C_VALUE "%s", label, pad, nm, det);

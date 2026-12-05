@@ -333,6 +333,14 @@ static void test_pure(void)
 	}
 	/* the name service in the SMB row (finding 12): configured and not known to have failed */
 	CHECK(tv_netbios_on(1, 0) == 1 && tv_netbios_on(1, 1) == 1 && tv_netbios_on(1, -1) == 0 && tv_netbios_on(0, 0) == 0 && tv_netbios_on(0, 1) == 0 && tv_netbios_on(0, -1) == 0, "tv_netbios_on");
+	/* when the free space of a card is read (item 12) */
+	{
+		CHECK(tv_free_refresh_due(0, 0, 0, 5000, 0, 60000) == 1, "first read right after the mount");
+		CHECK(tv_free_refresh_due(1, 0, 0, 5000, 0, 60000) == 0, "never while a transfer or a save write runs, not even the first read");
+		CHECK(tv_free_refresh_due(0, 1, 0, 30000, 5000, 60000) == 0 && tv_free_refresh_due(0, 1, 0, 65000, 5000, 60000) == 1 && tv_free_refresh_due(0, 1, 0, 64999, 5000, 60000) == 0, "idle: every 60 seconds");
+		CHECK(tv_free_refresh_due(0, 1, 1, 6000, 5000, 60000) == 1 && tv_free_refresh_due(1, 1, 1, 6000, 5000, 60000) == 0, "right after a write, delete or format, unless busy");
+		CHECK(tv_free_refresh_due(0, 1, 0, 100, 4294967000u, 60000) == 0 && tv_free_refresh_due(0, 1, 0, 60000, 4294967000u, 60000) == 1, "wrap safe");
+	}
 	/* the margin setting: auto or 0..15 in config.ini, A cycles auto, 0, 1, 5, 10, 15, Left and Right step by one through auto, 0 .. 15 */
 	CHECK(tv_margin_parse("auto", 7) == TV_MARGIN_AUTO && tv_margin_parse("AUTO", 7) == TV_MARGIN_AUTO && tv_margin_parse("Auto ; x", 7) == TV_MARGIN_AUTO && tv_margin_parse(" auto", 7) == TV_MARGIN_AUTO, "margin parse: auto");
 	CHECK(tv_margin_parse("10", 7) == 10 && tv_margin_parse("0", 7) == 0 && tv_margin_parse("15", 7) == 15 && tv_margin_parse("5 ; mine", 7) == 5, "margin parse: numbers (an old margin = 10 stays 10)");
@@ -799,6 +807,34 @@ int main(int argc, char **argv)
 		}
 		st = base(32, 16); st.ftp = 0; st.nfolders = 0; { const tv_screen *o = lay(&st); char t[1024]; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Clients")) { tagged(o->row[r], t); CHECK(!strstr(t, "FTP"), "ftp off: %s", t); } }
 		st = base(32, 16); st.ftp = st.ssh = st.smb = 0; st.nfolders = 0; CHECK(!any_row_has(lay(&st), "Clients"), "all off: no Clients row");
+	}
+	fclose(f);
+
+	/* ---- size and free space of the cards on the status page, known before the page is opened (items 12 and 13) ---- */
+	f = open_case(dir, "status-sizes");
+	{
+		static const int sw[][2] = { { 32, 40 }, { 64, 40 } };
+		for (int si = 0; si < 2; si++) {
+			tv_state q = base(sw[si][0], sw[si][1]); q.page = TV_PAGE_STATUS; q.log = ""; q.top = 0;
+			static const char *const names[] = { DEVN_FLIPPY, DEVN_SDCARD_A, DEVN_MEMCARD_A, DEVN_MEMCARD_B, DEVN_SDCARD_SP2 };
+			folders(&q, 5, names);
+			q.folders[0].free_bytes = -1; q.folders[0].total_bytes = -1;
+			q.folders[1].total_bytes = 31914983424LL; q.folders[1].free_bytes = 12400000000LL;       /* 29.7 GB, 11.5 GB */
+			q.folders[2].blocks = 2043; q.folders[2].free_bytes = 247LL * 8192; q.folders[2].total_bytes = 2043LL * 8192;     /* 1.9 MB free */
+			q.folders[3].blocks = 59; q.folders[3].free_bytes = -1;                                   /* the first read has not finished */
+			q.folders[4].total_bytes = 3957325824LL; q.folders[4].free_bytes = -1;                    /* size known, free space not yet */
+			char nm[48]; snprintf(nm, sizeof(nm), "status sizes %d", sw[si][0]); run_to(f, nm, &q);
+			const tv_screen *o = lay(&q);
+			if (si == 1) {
+				CHECK(any_row_has(o, DEVN_SDCARD_A) && any_row_has(o, "ok 29.7 GB, 11.5 GB free"), "64 columns: size and free space of an SD card");
+				CHECK(any_row_has(o, "ok 2043 blocks, 1.9 MB free") && any_row_has(o, "ok 59 blocks"), "64 columns: memory cards in blocks and MB free, `ok N blocks` until the free blocks are known");
+				CHECK(any_row_has(o, "ok 3.6 GB"), "64 columns: the size alone before the first free space read has finished");
+			} else {
+				CHECK(any_row_has(o, "ok 11.5 GB free") || any_row_has(o, "ok 11.5 GB"), "32 columns: the short form of the SD card row");
+				CHECK(any_row_has(o, "ok 1.9 MB") && any_row_has(o, "ok 59 blocks"), "32 columns: the short form of the memory card row");
+			}
+			for (int r = 0; r < o->n; r++) CHECK(visible(o->row[r]) <= sw[si][0], "%d columns: row %d fits", sw[si][0], r);
+		}
 	}
 	fclose(f);
 

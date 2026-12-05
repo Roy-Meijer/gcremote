@@ -88,6 +88,8 @@ static GXRModeObj *rmode;
 static void *xfb;
 static char localip[16];
 static u64 boot_time;
+static atomic_uint free_gen;               /* counts the writes, deletes and formats that finished: the free space of the cards is read again (status_refresh, item 12) */
+static void free_dirty(void) { atomic_fetch_add(&free_gen, 1); }
 static int launch_dev = -1;               /* card gcremote was started from, if known */
 static char ssh_password[64];             /* one password for every service; "" = none (config.ini) */
 
@@ -849,7 +851,7 @@ static int v_isdir(const char *path) { ST_LOCK(); int r = x_isdir(path); ST_UNLO
 static int v_exists(const char *path) { ST_LOCK(); int r = x_exists(path); ST_UNLOCK(); return r; }
 static s64 v_filesize(const char *path) { ST_LOCK(); s64 r = x_filesize(path); ST_UNLOCK(); return r; }
 static int v_mkdir(const char *path) { ST_LOCK(); int r = x_mkdir(path); ST_UNLOCK(); return r; }
-static int v_delete(const char *path) { ST_LOCK(); int r = x_delete(path); ST_UNLOCK(); return r; }
+static int v_delete(const char *path) { ST_LOCK(); int r = x_delete(path); ST_UNLOCK(); free_dirty(); return r; }
 static int v_listdir(const char *path, dirlist *dl) { ST_LOCK(); int r = x_listdir(path, dl); ST_UNLOCK(); return r; }
 static int dvd_dead;                         /* the disc drive stopped answering (dvd_impl.h) */
 static void v_rescan(void) { ST_LOCK(); dvd_dead = 0; x_rescan(1); ST_UNLOCK(); }
@@ -992,6 +994,7 @@ static void xfer_end(int id)
 	if (id < 0) { atomic_fetch_sub(&xfer_overflow, 1); return; }
 	atomic_store(&xfer_last[id], 0);
 	atomic_store(&xfer_used[id], 0);
+	free_dirty();                                      /* a transfer ended: it may have written (the free space of the cards is read again in the background) */
 }
 static int xfers_active(void)
 {
@@ -2327,7 +2330,9 @@ static int tv_page;                             /* TV_PAGE_MAIN, TV_PAGE_STATUS 
 static int status_top;                          /* rows of the status page scrolled off the top */
 static unsigned err_seen, warn_seen;            /* the error and warning counts when the status page was last looked at (the blinking box, 5.8) */
 static atomic_int dev_free_mb1[NDEV];           /* free megabytes + 1 of each FAT device, 0 = unknown: written by the background thread (status_refresh), read by the drawing */
-static atomic_uint status_seen_ms;              /* when the status page was last visible (0 never): the background thread only reads free space while it is open */
+static atomic_uint status_seen_ms;              /* when the status page was last visible (0 never) */
+static atomic_int dev_mc_free[NDEV];            /* a memory card: free blocks + 1, 0 = unknown (status_refresh) */
+static atomic_int dev_mc_blocks[NDEV];          /* a memory card: its size in blocks, 0 = unknown */
 
 static void draw_screen(void);
 
@@ -2367,30 +2372,53 @@ static void leave_key(u32 down, u32 held)
 	}
 }
 
-/* Free space of the FAT cards for the status page. statvfs can scan the whole FAT (FAT32 without FSINFO, an exFAT bitmap, a slow card) and holds the card lock while it does,
- * so it never runs on the main thread (the TV and the pad would freeze): it runs in the background thread, one device per call, only while the status page is open, never while a
- * transfer or a save write runs, and each card is read again only every 15 seconds. The last value stays in dev_free_mb1; until a first one is there the page shows no size. */
+/* Size and free space of the cards for the status page, known BEFORE the page is opened (item 12). The size comes from the disc interface (numberOfSectors) when the draw asks for it;
+ * the free space is read in this background thread, never on the main thread (statvfs can scan the whole FAT and holds the card lock while it does): once right after a card was
+ * mounted, again every 60 seconds while idle, and right after a transfer, a delete or a format finished (free_gen). Never while a transfer or a save write runs, one device per
+ * call, one call a second. The last value stays in dev_free_mb1 until the next read. A memory card's directory is in RAM once it is mounted: its free blocks are counted from it.
+ * The decision is tv_free_refresh_due (tested). */
 static void status_refresh(void)
 {
 	static int next;
 	static u32 done_at[NDEV], last;
-	u32 now = now_ms(), seen = atomic_load(&status_seen_ms);
-	if (!seen || now - seen > 3000 || now - last < 1000) return;
+	static unsigned gen_done[NDEV];
+	static int have[NDEV];
+	u32 now = now_ms();
+	if (now - last < 1000) return;
 	for (int n = 0; n < NDEV; n++) {
 		int i = (next + n) % NDEV;
-		if (devices[i].kind != DEV_FAT || !devices[i].mounted || !strcmp(devices[i].folder, DEVN_GCLOADER)) { atomic_store(&dev_free_mb1[i], 0); done_at[i] = 0; continue; }
-		if (done_at[i] && now - done_at[i] < 15000) continue;
-		if (xfers_active() > 0 || saves_writing > 0) return;                   /* the card has better things to do */
+		int fat = devices[i].kind == DEV_FAT && strcmp(devices[i].folder, DEVN_GCLOADER) != 0, mc = devices[i].kind == DEV_MEMCARD;
+		if (!devices[i].mounted || (!fat && !mc)) {
+			atomic_store(&dev_free_mb1[i], 0); atomic_store(&dev_mc_free[i], 0); atomic_store(&dev_mc_blocks[i], 0);
+			have[i] = 0; done_at[i] = 0;
+			continue;
+		}
+		int busy = xfers_active() > 0 || saves_writing > 0;
+		if (!tv_free_refresh_due(busy, have[i], gen_done[i] != atomic_load(&free_gen), now, done_at[i], 60000)) continue;
 		next = (i + 1) % NDEV;
 		last = now;
 		if (LWP_MutexTryLock(st_lock) != 0) return;
-		struct statvfs sv;
-		char root[16];
-		snprintf(root, sizeof(root), "%s:/", devices[i].name);
-		int r = statvfs(root, &sv);
-		ST_UNLOCK();
+		unsigned gen = atomic_load(&free_gen);
+		if (mc) {
+			u32 blocks = mc_card_blocks(i);
+			int used = 0;
+			card_dir d;
+			int r = CARD_FindFirst(mc_chan(i), &d, true);
+			while (r == CARD_ERROR_READY) { used += (int)((d.filelen + MC_BLOCK - 1) / MC_BLOCK); r = CARD_FindNext(&d); }
+			ST_UNLOCK();
+			atomic_store(&dev_mc_blocks[i], (int)blocks);
+			if (blocks > 5) atomic_store(&dev_mc_free[i], (int)(blocks - 5 > (u32)used ? blocks - 5 - used : 0) + 1);         /* the first 5 blocks are the card's own */
+		} else {
+			struct statvfs sv;
+			char root[16];
+			snprintf(root, sizeof(root), "%s:/", devices[i].name);
+			int r = statvfs(root, &sv);
+			ST_UNLOCK();
+			if (!r) atomic_store(&dev_free_mb1[i], (int)(((long long)sv.f_bfree * (long long)sv.f_frsize) >> 20) + 1);
+		}
+		gen_done[i] = gen;
+		have[i] = 1;
 		done_at[i] = now_ms() ? now_ms() : 1;
-		if (!r) atomic_store(&dev_free_mb1[i], (int)(((long long)sv.f_bfree * (long long)sv.f_frsize) >> 20) + 1);
 		return;
 	}
 }
@@ -2454,6 +2482,16 @@ static void draw_screen(void)
 		f->start = launch_dev >= 0 && i == launch_dev && !strcmp(devices[i].folder, conf_card);          /* the card gcremote was started from and keeps its settings on */
 		int fmb = atomic_load(&dev_free_mb1[i]);
 		f->free_bytes = (devices[i].kind == DEV_FAT && !un && fmb > 0) ? ((long long)(fmb - 1) << 20) : -1;
+		f->total_bytes = -1;
+		if (devices[i].kind == DEV_FAT && !un && devices[i].mounted && strcmp(devices[i].folder, DEVN_GCLOADER)) {      /* the size from the disc interface, no card access */
+			DISC_INTERFACE *io = devices[i].iface();
+			if (io && io->numberOfSectors && io->numberOfSectors != ~0u) f->total_bytes = (long long)io->numberOfSectors * (io->bytesPerSector ? io->bytesPerSector : 512);
+		}
+		if (devices[i].kind == DEV_MEMCARD && devices[i].mounted) {
+			f->blocks = atomic_load(&dev_mc_blocks[i]);
+			int mf = atomic_load(&dev_mc_free[i]);
+			f->free_bytes = mf > 0 ? (long long)(mf - 1) * MC_BLOCK : -1;
+		}
 		if (devices[i].kind == DEV_GBA && gba_now.cart && gba_now.name[0]) f->note = gba_now.name;
 	}
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
