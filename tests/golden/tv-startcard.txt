@@ -38,8 +38,12 @@
 # rows=10 log_rows=22 back=0 status=0/0 menu=0/0
 # status start card 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log Y:settings B:back|
+{K}Status      X:log Z:clear B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {V}none pending|
 |
 {D}Devices  {G}disc       {V}ok|
@@ -61,11 +65,16 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}0:00:00|
 {D}Config   {O}defaults, no card|
-# rows=24 log_rows=0 back=0 status=38/22 menu=0/0
+{D}Started  {V}unknown|
+# rows=29 log_rows=0 back=0 status=38/27 menu=0/0
 # status start card 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                                 X:log  Y:settings  B:back|
+{K}Status                        X:log  Z:clear  Y:settings  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {V}none pending|
 |
 {D}Devices  {G}disc       {V}ok|
@@ -86,4 +95,5 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}0:00:00|
 {D}Config   {O}defaults, no card|
-# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+{D}Started  {V}unknown|
+# rows=28 log_rows=0 back=0 status=38/26 menu=0/0

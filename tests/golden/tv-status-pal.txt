@@ -1,7 +1,11 @@
 # status pal 4 devices 32x19
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 1-17/18      X:log B:back|
+{K}Status 1-17/23    Z:clear B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {V}none pending|
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -14,8 +18,4 @@
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
 {D}Network  {V}Broadband Adapter|
-{D}Address  {V}192.168.1.23{D} (DHCP)|
-{D}Gateway  {V}192.168.1.1|
-{D}Version  {V}v0.1+ (a1b2c3d)|
-{D}Uptime   {V}3d 03:12:09|
-# rows=19 log_rows=0 back=0 status=17/18 menu=0/0
+# rows=19 log_rows=0 back=0 status=17/23 menu=0/0

@@ -38,7 +38,7 @@
 #define TV_MENU_MAX     16
 
 enum { TV_PAGE_MAIN, TV_PAGE_STATUS, TV_PAGE_LOG };
-enum { TV_KEY_OTHER, TV_KEY_X, TV_KEY_B, TV_KEY_A };
+enum { TV_KEY_OTHER, TV_KEY_X, TV_KEY_B, TV_KEY_A, TV_KEY_Z };
 enum { TV_CONF_NOCARD, TV_CONF_LOADED, TV_CONF_FIRST, TV_CONF_RESTORED };      /* where the settings came from */
 
 /* the two prefix bytes of a log ring entry (5.1) */
@@ -76,6 +76,9 @@ typedef struct {
 	/* status page */
 	unsigned uptime_s; const char *net_adapter, *gateway;
 	const char *save_note; int saves_writing; unsigned err_count, warn_count;
+	const char *last_err, *last_warn;          /* the text of the last error / warning (NULL = none since start or since Z cleared them) and the uptime in seconds when it was said */
+	unsigned last_err_s, last_warn_s;
+	const char *launch_path;                   /* what gcremote was started with, e.g. flippy:/Apps/gcremote-next.dol */
 	int conf_src; const char *conf_card;
 	int top;                                   /* status page: rows scrolled */
 	/* settings page */
@@ -108,7 +111,8 @@ int tv_line_level(int level, int client, const char *line);          /* the leve
 int tv_service(const char *line, int *tag_len);                      /* 0 system, TV_PROTO_*; tag_len = bytes of "TAG: " */
 int tv_client_byte(int proto, int num);                              /* proto 1..3, num 1..4 */
 int tv_client_decode(int byte, int *proto, int *num);                /* 1 when it names a client */
-int tv_page_key(int page, int key);                                  /* the new page for TV_KEY_X / TV_KEY_B */
+int tv_page_key(int page, int key);
+int tv_clear_key(int page, int key);                                 /* 1 when this key clears the last error and warning (Z on the status page) */                                  /* the new page for TV_KEY_X / TV_KEY_B */
 void tv_title_row(char *out, size_t n, const tv_state *st, int w);
 
 /* the blinking box (5.8): one phase per half second, and a redraw exactly when the phase changes (or something is dirty), so the box blinks at 1 Hz and not at the 500 ms timer's

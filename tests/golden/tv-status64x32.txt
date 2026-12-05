@@ -1,7 +1,11 @@
 # status 64x32 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                                 X:log  Y:settings  B:back|
+{K}Status                        X:log  Z:clear  Y:settings  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {O}unfinished: POKEMON RED.sav on memcard-a|
 |
 {D}Devices  {G}disc       {V}ok|
@@ -22,4 +26,5 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}config.ini on sdcard-sp2|
-# rows=23 log_rows=0 back=0 status=30/21 menu=0/0
+{D}Started  {V}unknown|
+# rows=28 log_rows=0 back=0 status=30/26 menu=0/0
