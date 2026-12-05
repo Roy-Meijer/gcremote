@@ -732,16 +732,19 @@ static int net_block(const tv_state *st, int w, char out[][TV_ROW_BYTES], int ca
 static void main_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
 	char net[6][TV_ROW_BYTES], dev[4][TV_ROW_BYTES], cl[TV_ROW_BYTES], t[TEXT_BYTES];
-	int nn = net_block(st, w, net, 6), nd = devices_block(st, w, 4, dev, 4);
+	/* nothing moves (item 10): the notice row is always there (blank without an update) and the Devices block always has the same number of rows (2, 1 from 64 columns, where six
+	 * names fit one row; blank rows when there are fewer), so a card coming or going or an update coming never shifts the rows below */
+	int dev_rows = w >= 64 ? 1 : 2;
+	int nn = net_block(st, w, net, 6), nd = devices_block(st, w, dev_rows, dev, 4);
+	while (nd < dev_rows) dev[nd++][0] = 0;
 	int have_notice = st->update_tag && st->update_tag[0] && !st->update_hidden;
 	int have_cl = clients_block(st, w, cl, sizeof(cl)), host_row = st->net_ready;
-	/* fitting rule: while fewer than LOG_MIN log rows are left, D1 devices to 2 rows, D2 no Clients row, D3 no Host row */
+	/* fitting rule: while fewer than LOG_MIN log rows are left, D2 no Clients row, D3 no Host row (the notice row and the devices rows are fixed) */
 	for (int step = 0; step < 4; step++) {
-		int used = 2 + (have_notice ? 1 : 0) + nn + nd + (have_cl ? 1 : 0) + 1;
+		int used = 2 + 1 + nn + nd + (have_cl ? 1 : 0) + 1;
 		if (rows - used >= LOG_MIN || step == 3) break;
-		if (step == 0) nd = devices_block(st, w, 2, dev, 4);
-		else if (step == 1) have_cl = 0;
-		else if (host_row && nn > 0) { memmove(net[0], net[1], (size_t)(nn - 1) * TV_ROW_BYTES); nn--; host_row = 0; }
+		if (step == 1) have_cl = 0;
+		else if (step == 2 && host_row && nn > 0) { memmove(net[0], net[1], (size_t)(nn - 1) * TV_ROW_BYTES); nn--; host_row = 0; }
 	}
 	key_line(st, w, t, sizeof(t));
 	char tt[TEXT_BYTES];
@@ -749,6 +752,7 @@ static void main_page(const tv_state *st, tv_screen *o, int rows, int w)
 	put_raw(o, rows, w, tt);
 	put_raw(o, rows, w, t);
 	if (have_notice) { notice_row(st, w, t, sizeof(t)); put_raw(o, rows, w, t); }
+	else put_raw(o, rows, w, "");
 	for (int i = 0; i < nn; i++) put_raw(o, rows, w, net[i]);
 	for (int i = 0; i < nd; i++) put_raw(o, rows, w, dev[i]);
 	if (have_cl) put_raw(o, rows, w, cl);
@@ -841,6 +845,8 @@ static void svc_add(svc_item *it, int *n, const char *colour, const char *fmt, .
 	x->len = (int)strlen(plain);
 }
 
+#define STATUS_DEV_ROWS 6
+
 static void status_body(const tv_state *st, sink *s, int blanks)
 {
 	int w = s->w;
@@ -853,18 +859,15 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 		snprintf(t, sizeof(t), C_DIM "Problems %s%s" C_VALUE ", %s%s", e ? C_ERRBAR : C_VALUE, a, wn ? C_WARN : C_VALUE, b);
 		if (LABEL_WS + (int)strlen(a) + 2 + (int)strlen(b) + 12 <= w) addf(t, sizeof(t), C_VALUE " since start");
 		sput(s, t);
-		if (st->save_note && st->save_note[0]) {
-			char note[TEXT_BYTES];
-			snprintf(note, sizeof(note), "unfinished: %s", st->save_note);
-			wrapped(s, "Saves    ", LABEL_WS, C_WARN, note, 3);
-		} else if (st->saves_writing > 0) sputf(s, C_DIM "Saves    " C_WARN "writing now");
+		/* one row, always: the unfinished save is cut to the row (nothing moves when it comes or goes, item 10) */
+		if (st->save_note && st->save_note[0]) sputf(s, C_DIM "Saves    " C_WARN "unfinished: %.*s", w - LABEL_WS - 12 > 0 ? w - LABEL_WS - 12 : 0, st->save_note);
+		else if (st->saves_writing > 0) sputf(s, C_DIM "Saves    " C_WARN "writing now");
 		else sputf(s, C_DIM "Saves    " C_VALUE "none pending");
-		if (st->update_tag && st->update_tag[0]) sputf(s, C_DIM "Update   " C_VALUE "%s available", st->update_tag);
 	}
 	blank_row(s, blanks);
 	/* devices */
 	{
-		int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, pad = 0;
+		int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, pad = 0, first_idx = s->idx;
 		for (int i = 0; i < nf; i++) { int l = (int)strlen(st->folders[i].name); if (l > 10) l = 10; if (st->folders[i].busy) l++; if (l > pad) pad = l; }
 		if (pad > 10) pad = 10;
 		if (nf == 0) sputf(s, C_DIM "Devices  " C_DIM "none");
@@ -896,6 +899,9 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 				sputf(s, "%s" C_GOOD "%-*s " C_VALUE "%s", label, pad, nm, det);
 			}
 		}
+		/* the block always takes the rows of the most devices that can be there at once (one per slot: flippy or gcloader, slot A, slot B, serial port 2, disc, the GBA), so a
+		 * card coming or going does not move the rows below (item 10) */
+		for (int k = s->idx - first_idx; k < STATUS_DEV_ROWS; k++) sput(s, "");
 	}
 	blank_row(s, blanks);
 	/* services */
@@ -931,11 +937,12 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 			(void)first;
 		}
 		sput(s, row);
-		if (!(st->update_tag && st->update_tag[0])) {
+		{
 			const char *tag = st->update_latest && st->update_latest[0] ? st->update_latest : NULL;
 			char u[96], tagbuf[48];
 			if (!tag) { snprintf(tagbuf, sizeof(tagbuf), "v%s", st->version ? st->version : ""); tag = tagbuf; }
-			if (st->update_mode == 0) snprintf(u, sizeof(u), "off");
+			if (st->update_tag && st->update_tag[0]) snprintf(u, sizeof(u), "%s available", st->update_tag);
+			else if (st->update_mode == 0) snprintf(u, sizeof(u), "off");
 			else {
 				const char *mode = st->update_mode == 2 ? "auto" : "prompt";
 				if (st->update_check == 0 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, not checked yet", mode);
@@ -1002,19 +1009,15 @@ static void status_page(const tv_state *st, tv_screen *o, int rows, int w)
 
 /* ---------- the settings page (7.2) ---------- */
 
+/* The settings page has fixed regions so nothing moves when a message or the update offer comes or goes (item 10): below the bar the message rows (blank when there is no message;
+ * 1 row from 53 columns, 2 below: the longest message is 52 characters) and the Install row slot (blank when no update is offered); then the scrolling body, the items. */
+static int settings_msg_rows(int w) { return w >= 53 ? 1 : 2; }
+
 static void settings_body(const tv_state *st, sink *s, int blanks)
 {
-	int w = s->w, sel = st->menu_sel, row = 0, wide = w >= 53;
-	int n = st->menu_n > TV_MENU_MAX ? TV_MENU_MAX : st->menu_n, offer = st->update_tag && st->update_tag[0];
+	int w = s->w, sel = st->menu_sel, row = st->update_tag && st->update_tag[0] ? 1 : 0, wide = w >= 53;
+	int n = st->menu_n > TV_MENU_MAX ? TV_MENU_MAX : st->menu_n;
 	char t[TEXT_BYTES];
-	if (st->menu_msg && st->menu_msg[0]) wrapped(s, " ", 1, C_WARN, st->menu_msg, 2);
-	if (offer) {
-		const char *mark = sel == row ? C_TITLE ">" C_RESET : " ";
-		if (st->update_ask) sputf(s, "%s " C_NOTICE "A again to install, B cancels", mark);
-		else sputf(s, "%s " C_VALUE "Install %s available", mark, st->update_tag);
-		row++;
-	}
-	blank_row(s, blanks);
 	for (int i = 0; i < n; i++, row++) {
 		const tv_menu_item *m = &st->menu[i];
 		const char *mark = sel == row ? C_TITLE ">" C_RESET : " ";
@@ -1044,7 +1047,8 @@ static void settings_body(const tv_state *st, sink *s, int blanks)
 
 static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
-	int A = rows - 2;
+	int mr = settings_msg_rows(w), fixed = mr + 1, offer = st->update_tag && st->update_tag[0];
+	int A = rows - 2 - fixed;
 	if (A < 0) A = 0;
 	sink s = { o, rows, w, 0, 0, 0 };
 	settings_body(st, &s, 0);
@@ -1060,14 +1064,27 @@ static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 	tv_title_row(t, sizeof(t), st, w);
 	put_raw(o, rows, w, t);
 	put_raw(o, rows, w, bar);
+	{                                                           /* the message rows: always there, blank without a message */
+		int off[8], ln[8], n = 0;
+		if (st->menu_msg && st->menu_msg[0]) n = wrap_text(st->menu_msg, (int)strlen(st->menu_msg), w - 1, w - 1, off, ln, 8);
+		for (int i = 0; i < mr; i++) {
+			if (i < n) { snprintf(t, sizeof(t), " " C_WARN "%.*s", ln[i], st->menu_msg + off[i]); put_raw(o, rows, w, t); }
+			else put_raw(o, rows, w, "");
+		}
+	}
+	{                                                           /* the Install row slot */
+		if (!offer) put_raw(o, rows, w, "");
+		else {
+			const char *mark = st->menu_sel == 0 ? C_TITLE ">" C_RESET : " ";
+			if (st->update_ask) snprintf(t, sizeof(t), "%s " C_NOTICE "A again to install, B cancels", mark);
+			else snprintf(t, sizeof(t), "%s " C_VALUE "Install %s available", mark, st->update_tag);
+			put_raw(o, rows, w, t);
+		}
+	}
 	sink out = { o, rows, w, top, A, 0 };
 	settings_body(st, &out, blanks);
 	o->menu_rows = A; o->menu_total = T;
-	{
-		int off[8], ln[8], n = 0;                               /* the message rows come first in the body: they sit above the first selectable row */
-		if (st->menu_msg && st->menu_msg[0]) { n = wrap_text(st->menu_msg, (int)strlen(st->menu_msg), w - 1, w - 1, off, ln, 8); if (n > 2) n = 2; }
-		o->menu_sel0 = n;
-	}
+	o->menu_sel0 = offer ? -1 : 0;                              /* the body row of the first row the cursor can stop on (-1: the Install row above the body) */
 }
 
 /* ---------- the Leave? overlay (5.9) ---------- */

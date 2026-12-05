@@ -6,10 +6,10 @@
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {G}disc  {G}gcloader  {G}flippy  {G}memcard-a  {G}fake-sdcar|
-        {G}fake-sdcar  {G}memcard-b  {G}sdcard-sp2|
+{D}Devices {G}disc  {G}gcloader  {G}flippy  {G}memcard-a  {G}fake-sdcar  {D}+3 more|
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
+ {Q:f}2{D} {V}line 179 abcdefghijklmnopqrstuvwxyz|
  {D}>{V} FTP: line 180 abcdefghijklmnopqrstuvwxyz|
  {Q:f}1{D} {V}line 181 abcdefghijklmnopqrstuvwxyz|
  {D}>{V} FTP: line 182 abcdefghijklmnopqrstuvwxyz|
@@ -31,4 +31,4 @@
  {D}>{V} FTP: line 198 abcdefghijklmnopqrstuvwxyz|
  {Q:f}1{D} {V}line 199 abcdefghijklmnopqrstuvwxyz|
  {D}>{V} FTP: line 200 abcdefghijklmnopqrstuvwxyz|
-# rows=32 log_rows=21 back=0 status=0/0 menu=0/0
+# rows=32 log_rows=22 back=0 status=0/0 menu=0/0

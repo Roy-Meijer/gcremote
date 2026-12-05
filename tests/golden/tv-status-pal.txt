@@ -3,17 +3,19 @@
 {K}Status   X:log Y:settings B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Saves    {V}none pending|
-{D}Update   {V}v0.2 available|
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
 {D}         {G}memcard-a  {V}ok|
 {D}         {G}sdcard-sp2 {V}ok|
+|
+|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}v0.2 available|
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}192.168.1.1|
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=17 log_rows=0 back=0 status=17/15 menu=0/0
+# rows=19 log_rows=0 back=0 status=17/17 menu=0/0

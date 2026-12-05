@@ -328,7 +328,6 @@
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {V}none pending|
-{D}Update   {V}v0.2 available|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -339,6 +338,7 @@
 |
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}v0.2 available|
 |
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
@@ -403,8 +403,6 @@
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -424,14 +422,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # problems 0 12000 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {V}0 errors{V}, {O}9999+ warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -451,14 +447,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # problems 1 9999 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}9999 warnings|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -478,14 +472,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # problems 2 2 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}2 errors{V}, {O}2 warnings|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -505,14 +497,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # problems 9999 1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999 errors{V}, {O}1 warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -532,14 +522,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # problems 12000 0 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -559,14 +547,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # ssh failed 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -586,14 +572,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # long ip static, no gateway 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -613,14 +597,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # config 1 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -640,14 +622,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # config 3 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -667,14 +647,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}restored, on sdcard-sp2|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # config 2 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -694,14 +672,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}defaults, first start|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # config 0 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Saves    {O}unfinished: A very long|
-         {O}save name that wraps|
-         {O}POKEMON RED.sav on|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -721,13 +697,12 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {O}defaults, no card|
-# rows=25 log_rows=0 back=0 status=38/23 menu=0/0
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
 # config 64 loaded 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
 {K}Status                                 X:log  Y:settings  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warnings{V} since start|
-{D}Saves    {O}unfinished: A very long save name that wraps POKEMON|
-         {O}RED.sav on memcard-a and some more text|
+{D}Saves    {O}unfinished: A very long save name that wraps POKEMON RE|
 |
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
@@ -746,4 +721,4 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}config.ini on sdcard-sp2|
-# rows=23 log_rows=0 back=0 status=38/21 menu=0/0
+# rows=22 log_rows=0 back=0 status=38/20 menu=0/0

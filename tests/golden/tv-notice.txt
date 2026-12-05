@@ -7,9 +7,10 @@
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
+|
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
-# rows=10 log_rows=6 back=0 status=0/0 menu=0/0
+# rows=11 log_rows=5 back=0 status=0/0 menu=0/0
 # notice 32 1 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}  X:status Y:settings START:exit|
@@ -19,9 +20,10 @@
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
+|
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
-# rows=10 log_rows=6 back=0 status=0/0 menu=0/0
+# rows=11 log_rows=5 back=0 status=0/0 menu=0/0
 # notice 32 2 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}  X:status Y:settings START:exit|
@@ -31,9 +33,10 @@
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
+|
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
-# rows=10 log_rows=6 back=0 status=0/0 menu=0/0
+# rows=11 log_rows=5 back=0 status=0/0 menu=0/0
 # notice 64 0 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
 {K}Home                            X:status  Y:settings  START:exit|

@@ -2234,10 +2234,10 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		return;
 	}
 	{                                                                           /* the offer came or went while the page is open: the cursor stays on its item, the ask is reset */
-		int has = update_offer[0] != 0, was_row = menu_had_offer ? 1 : 0;
+		int has = update_offer[0] != 0;
 		if (has != menu_had_offer) {
 			tv_menu_offer_sync(&menu_pos, &tv_update_ask, menu_had_offer, has);
-			menu_top = tv_menu_top(sel0 + menu_pos, menu_top, shown, total + (has ? 1 : 0) - was_row);
+			menu_top = tv_menu_top((has ? -1 : 0) + menu_pos, menu_top, shown, total);       /* the Install row has its own place above the body: the body does not change */
 			menu_had_offer = has;
 		}
 	}

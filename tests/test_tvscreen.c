@@ -599,6 +599,38 @@ int main(int argc, char **argv)
 	}
 	fclose(f);
 
+	/* ---- nothing moves when something appears or disappears (item 10): the home and the status page ---- */
+	{
+		static const int sizes[][2] = { { 32, 16 }, { 36, 18 }, { 64, 32 }, { 32, 19 } };
+		static const char *const six[] = { DEVN_GCLOADER, DEVN_MEMCARD_A, DEVN_SDCARD_B, DEVN_MMCE_SP2, DEVN_DISC, DEVN_GBPLAYER };
+		for (unsigned si = 0; si < sizeof(sizes) / sizeof(sizes[0]); si++) {
+			int idx0[3] = { -1, -1, -1 };                                            /* Host, Clients, Activity rows of the first state */
+			for (int variant = 0; variant < 8; variant++) {
+				st = base(sizes[si][0], sizes[si][1]); st.log = "";
+				folders(&st, variant % 7, six);                                      /* 0 to 6 devices */
+				st.update_tag = variant >= 4 ? "v0.2" : NULL;
+				st.ftp_n = variant % 3;
+				const tv_screen *o = lay(&st);
+				int host = -1, cl = -1, act = -1;
+				for (int r = 0; r < o->n; r++) { if (strstr(o->row[r], "Host    ")) host = r; if (strstr(o->row[r], "Clients ")) cl = r; if (strstr(o->row[r], "Activity")) act = r; }
+				if (variant == 0) { idx0[0] = host; idx0[1] = cl; idx0[2] = act; }
+				CHECK(host == idx0[0] && cl == idx0[1] && act == idx0[2] && host > 0 && act > 0, "home %dx%d variant %d: Host %d Clients %d Activity %d (want %d %d %d)", sizes[si][0], sizes[si][1], variant, host, cl, act, idx0[0], idx0[1], idx0[2]);
+			}
+			int idx1[3] = { -1, -1, -1 }, total1 = -1;                                /* Services, Network, Config rows of the status page */
+			for (int variant = 0; variant < 8; variant++) {
+				st = base(sizes[si][0], sizes[si][1] + 24); st.page = TV_PAGE_STATUS; st.log = ""; st.top = 0;
+				folders(&st, 1 + variant % 6, six);
+				st.update_tag = variant >= 4 ? "v0.2" : NULL; st.save_note = variant & 1 ? "POKEMON RED.sav on memcard-a" : NULL; st.saves_writing = variant == 2;
+				st.err_count = variant; st.warn_count = variant / 2; st.conf_src = TV_CONF_LOADED; st.conf_card = DEVN_FLIPPY; st.net_adapter = "Broadband Adapter"; st.gateway = "192.168.1.1";
+				const tv_screen *o = lay(&st);
+				int sv = -1, nw = -1, cf = -1;
+				for (int r = 0; r < o->n; r++) { if (strstr(o->row[r], "Services ")) sv = r; if (strstr(o->row[r], "Network ")) nw = r; if (strstr(o->row[r], "Config ")) cf = r; }
+				if (variant == 0) { idx1[0] = sv; idx1[1] = nw; idx1[2] = cf; total1 = o->status_total; }
+				CHECK(sv == idx1[0] && nw == idx1[1] && cf == idx1[2] && sv > 0 && o->status_total == total1, "status %dx%d variant %d: Services %d Network %d Config %d total %d (want %d %d %d, %d)", sizes[si][0], sizes[si][1] + 24, variant, sv, nw, cf, o->status_total, idx1[0], idx1[1], idx1[2], total1);
+			}
+		}
+	}
+
 	/* ---- title (5) ---- */
 	f = open_case(dir, "title");
 	{
@@ -663,7 +695,7 @@ int main(int argc, char **argv)
 	st = base(30, 16); st.dhcp = 0; st.host = "abcdefghijklmno"; run_to(f, "host 15 chars static at 30 columns (no mode word)", &st);
 	{ const tv_screen *o = lay(&st); CHECK(!strstr(o->row[3], "(static)"), "30 columns: mode word left out"); }
 	st = base(32, 16); st.dhcp = 0; st.host = "abcdefghijklmno";
-	{ const tv_screen *o = lay(&st); CHECK(strstr(o->row[2], "(static)") && visible(o->row[2]) == 32, "15 char name with (static) is exactly 32: %d", visible(o->row[2])); }
+	{ const tv_screen *o = lay(&st); CHECK(strstr(o->row[3], "(static)") && visible(o->row[3]) == 32, "15 char name with (static) is exactly 32: %d", visible(o->row[3])); }
 	fclose(f);
 
 	f = open_case(dir, "smbrow");
@@ -690,7 +722,7 @@ int main(int argc, char **argv)
 			snprintf(want, sizeof(want), "%s%s", (c[i].label || wide) ? C_DIM "SMB     " C_VALUE : C_VALUE, c[i].share);
 			CHECK(row_has(o, 3, want) || row_has(o, 4, want), "smbrow %u %s: want %s, rows: %s | %s", i, wide ? "64" : "32", want, o->row[3], o->row[4]);
 			CHECK(!any_row_has(o, "\\gc\x1b") && !strstr(o->row[4], "\\gc|"), "share name");
-			CHECK(row_has(o, 2, c[i].host), "the Host row shows the name");
+			CHECK(row_has(o, 3, c[i].host), "the Host row shows the name");
 			for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "ftp://")) CHECK(strstr(o->row[r], c[i].ip) != NULL, "FTP keeps the IP");
 			for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "gamecube@")) CHECK(strstr(o->row[r], c[i].ip) != NULL, "SSH keeps the IP");
 		}
@@ -811,13 +843,13 @@ int main(int argc, char **argv)
 			if (c[i].fake) st.update_tag = "v0.2";
 			run_to(f, c[i].name, &st);
 			const tv_screen *o = lay(&st);
-			if (!strcmp(c[i].name, "five at 32")) CHECK(row_has(o, 6, "Devices ") && row_has(o, 7, "        ") && o->n >= 8, "five names on 2 rows");
+			if (!strcmp(c[i].name, "five at 32")) CHECK(row_has(o, 7, "Devices ") && row_has(o, 8, "        ") && o->n >= 9, "five names on 2 rows");
 			if (!strcmp(c[i].name, "five at 64")) { int d = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) d = r; CHECK(d > 0 && !strstr(o->row[d + 1], "gbplayer"), "all five names on one row at 64"); }
 			if (!strcmp(c[i].name, "exact 24")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2 + 1], "cc") , "exact 24 fits on one row: %s", o->row[r2]); }
 			if (!strcmp(c[i].name, "one too long")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2 + 1], "ccc") != NULL, "one too long wraps"); }
 			if (!strcmp(c[i].name, "fake9 at 32")) CHECK(any_row_has(o, "+") && any_row_has(o, " more"), "fake9: +N more");
 			if (!strcmp(c[i].name, "exact 56 at 64")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2], "dddddddddd" "  " C_GOOD "eeeeeeee") || strstr(o->row[r2], "eeeeeeee"), "exact 56 fits on one row: %s", o->row[r2]); CHECK(strstr(o->row[r2], C_GOOD "aaaaaaaaaa  " C_GOOD "bbbbbbbbbb"), "two spaces between the names at 64: %s", o->row[r2]); }
-			if (!strcmp(c[i].name, "one too many at 64")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2 + 1], "eeeeeeeee") != NULL, "57 wraps at 64 (two space gaps)"); }
+			if (!strcmp(c[i].name, "one too many at 64")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2], "eeeeeeeee") == NULL && strstr(o->row[r2], "more") != NULL, "57 does not fit the one Devices row at 64 (two space gaps): +N more"); }
 			if (c[i].cols < 64 && c[i].cnt > 1 && strcmp(c[i].name, "none")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2], "  " C_GOOD) && !strstr(o->row[r2], "  " C_WARN), "tight 32 column form keeps single spaces: %s", o->row[r2]); }
 			if (!strcmp(c[i].name, "busy")) CHECK(any_row_has(o, C_WARN DEVN_FLIPPY "*"), "busy mark");
 		}
@@ -913,7 +945,7 @@ int main(int argc, char **argv)
 		const tv_screen *o = lay(&st);
 		CHECK(o->n == 16 && o->log_rows == 5 && row_has(o, 7, "Devices ") && any_row_has(o, "more"), "worst: D1 shrinks devices to 2 rows (log rows %d)", o->log_rows);
 		st.ssh_state = -1; run_to(f, "worst-ssh", &st); o = lay(&st);
-		CHECK(o->log_rows == 4 || o->log_rows == 5, "worst-ssh log rows %d", o->log_rows);
+		CHECK(o->log_rows >= 4 && o->log_rows <= 6, "worst-ssh log rows %d", o->log_rows);
 		fclose(f);
 		f = open_case(dir, "worst64x32");
 		st = base(64, 32); folders(&st, 8, nine); st.update_tag = "v0.9.1"; st.log = l200; run_to(f, "worst64x32", &st);
@@ -1044,14 +1076,14 @@ int main(int argc, char **argv)
 		f = open_case(dir, "status");
 		run_to(f, "status top 0", &m);
 		const tv_screen *o = lay(&m);
-		CHECK(o->status_rows == 14 && o->status_total == 18 && row_has(o, 1, "Status 1-14/18") && row_has(o, 1, "X:log B:back"), "status 32x16: %d/%d %s", o->status_rows, o->status_total, o->row[1]);
-		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/18"), "top 4: %s", o->row[1]);
-		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/18") && row_has(o, 15, "Config"), "top 999 clamps to 4: %s", o->row[1]);
+		CHECK(o->status_rows == 14 && o->status_total == 17 && row_has(o, 1, "Status 1-14/17") && row_has(o, 1, "X:log B:back"), "status 32x16: %d/%d %s", o->status_rows, o->status_total, o->row[1]);
+		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "4-17/17"), "top 4: %s", o->row[1]);
+		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 1, "4-17/17") && row_has(o, 15, "Config"), "top 999 clamps to 3: %s", o->row[1]);
 		m.top = 0;
 		/* the 4 device state */
 		tv_state q = m; static const char *const four[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_SP2 };
 		folders(&q, 4, four); q.save_note = NULL; q.err_count = q.warn_count = 0;
-		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total == 15 || o->status_total == 14 || o->status_total == 16, "4 device state T %d", o->status_total);
+		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total == 17, "4 device state: same total as with 6 devices (nothing moves): T %d", o->status_total);
 		fclose(f);
 		f = open_case(dir, "status64x32");
 		tv_state w = m; w.cols = 64; w.rows = 32; w.top = 0; run_to(f, "status 64x32", &w); o = lay(&w);
@@ -1144,9 +1176,9 @@ int main(int argc, char **argv)
 			char nm[64]; snprintf(nm, sizeof(nm), "menu %dx%d update %d", sz[s].cols, sz[s].rows, upd);
 			run_to(f, nm, &st);
 			const tv_screen *o = lay(&st);
-			if (s == 0 && upd) CHECK(row_has(o, 1, "Settings 1-14/18 A:change B:back") && o->menu_total == 18 && o->menu_rows == 14 && row_has(o, 2, C_TITLE ">" C_RESET " " C_VALUE "Install v0.2 available"), "menu 32x16 with update: %s total %d", o->row[1], o->menu_total);
-			if (s == 0 && !upd) CHECK(row_has(o, 1, "Settings 1-14/17") && o->menu_total == 17, "menu 32x16 without update: %s total %d", o->row[1], o->menu_total);
-			if (s == 3) CHECK(row_has(o, 1, "Settings") && row_has(o, 1, "A:change  START:save and restart  B:back") && o->menu_total <= 18 + 2 && !row_has(o, 1, "1-"), "wide menu bar: %s", o->row[1]);
+			if (s == 0 && upd) CHECK(row_has(o, 1, "Settings 1-11/17 A:change B:back") && o->menu_total == 17 && o->menu_rows == 11 && row_has(o, 4, C_TITLE ">" C_RESET " " C_VALUE "Install v0.2 available"), "menu 32x16 with update: %s total %d", o->row[1], o->menu_total);
+			if (s == 0 && !upd) CHECK(row_has(o, 1, "Settings 1-11/17") && o->menu_total == 17 && o->row[2][0] == 0 && o->row[3][0] == 0 && o->row[4][0] == 0, "menu 32x16 without update: %s total %d", o->row[1], o->menu_total);
+			if (s == 3) CHECK(row_has(o, 1, "Settings") && row_has(o, 1, "A:change  START:save and restart  B:back") && o->menu_total <= 17 + 2 && !row_has(o, 1, "1-"), "wide menu bar: %s", o->row[1]);
 			if (s == 3) CHECK(any_row_has(o, "(changed)") && any_row_has(o, "Screen margin (X: test picture)"), "wide labels");
 			if (s != 3) CHECK(any_row_has(o, C_WARN " *") && !any_row_has(o, "(changed)"), "short labels and the * mark");
 		}
@@ -1155,15 +1187,35 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 12; i++) { st.menu[i].label = labels[i]; st.menu[i].short_label = shorts[i]; st.menu[i].on = 1; }
 		int tops[] = { 1, 4, 999 };
 		for (int i = 0; i < 3; i++) { st.menu_top = tops[i]; char nm[48]; snprintf(nm, sizeof(nm), "menu scrolled %d", tops[i]); run_to(f, nm, &st); }
-		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "5-18/18") && any_row_has(o, "SSH key") && any_row_has(o, "Version"), "scrolled to the end: %s", o->row[1]); }
+		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "7-17/17") && any_row_has(o, "SSH key") && any_row_has(o, "Version"), "scrolled to the end: %s", o->row[1]); }
 		st.menu_top = 0; st.menu_msg = "Put address, netmask and gateway in config.ini first"; run_to(f, "menu 2 row message", &st);
-		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 20 && row_has(o, 2, C_WARN) && o->menu_sel0 == 2, "message rows come first and make the page longer: %d, sel0 %d", o->menu_total, o->menu_sel0); }
+		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 17 && row_has(o, 2, C_WARN) && row_has(o, 3, C_WARN) && o->menu_sel0 == -1, "the message has its own two rows under the bar and does not make the page longer: %d, sel0 %d", o->menu_total, o->menu_sel0); }
 		st.menu_msg = TV_NOTICE_BUSY; run_to(f, "menu transfers running notice", &st);
-		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, "Transfers running, try again") && row_has(o, 3, "when they are done") && o->menu_sel0 == 2, "the busy notice fits two rows at 32 columns: %s / %s", o->row[2], o->row[3]); }
+		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, "Transfers running, try again") && row_has(o, 3, "when they are done") && o->menu_sel0 == -1, "the busy notice fits two rows at 32 columns: %s / %s", o->row[2], o->row[3]); }
 		st.menu_msg = NULL; st.update_ask = 1; st.menu_sel = 0; run_to(f, "menu confirm", &st);
-		CHECK(lay(&st)->menu_sel0 == 0, "no message: the first selectable row is body row 0");
-		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, C_NOTICE "A again to install, B cancels") && visible(o->row[2]) == 31, "confirm row: %d", visible(o->row[2])); }
+		CHECK(lay(&st)->menu_sel0 == -1, "an update is offered: the first selectable row is the Install row above the body");
+		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 4, C_NOTICE "A again to install, B cancels") && visible(o->row[4]) == 31, "confirm row: %d", visible(o->row[4])); }
 		st.update_ask = 0; st.menu_sel = 12; st.menu_top = 3; run_to(f, "menu cursor on the margin row", &st);
+		/* nothing moves (item 10): the same page with and without the message, the update offer and the ask differs only in the message rows and the Install slot */
+		for (unsigned si = 0; si < sizeof(sz) / sizeof(sz[0]); si++) {
+			tv_state q = base(sz[si].cols, sz[si].rows); q.menu_open = 1; q.menu_n = 12; q.log = "";
+			for (int i = 0; i < 12; i++) { q.menu[i].label = labels[i]; q.menu[i].short_label = shorts[i]; q.menu[i].on = i % 2; }
+			q.menu_sel = 2;
+			static tv_screen plain; plain = *lay(&q);
+			int mr = sz[si].cols >= 53 ? 1 : 2;
+			struct { const char *name; const char *msg; const char *tag; int ask; } v[] = { { "message", "Put address, netmask and gateway in config.ini first", NULL, 0 }, { "busy", TV_NOTICE_BUSY, NULL, 0 },
+				{ "offer", NULL, "v0.2", 0 }, { "offer and ask", NULL, "v0.2", 1 }, { "offer, message", TV_NOTICE_BUSY, "v0.2", 0 } };
+			for (unsigned k = 0; k < sizeof(v) / sizeof(v[0]); k++) {
+				tv_state m = q; m.menu_msg = v[k].msg; m.update_tag = v[k].tag; m.update_ask = v[k].ask; m.menu_sel = q.menu_sel + (v[k].tag ? 1 : 0);
+				const tv_screen *o = lay(&m);
+				CHECK(o->n == plain.n && o->menu_total == plain.menu_total && o->menu_rows == plain.menu_rows, "%dx%d %s: same row count and page size", sz[si].cols, sz[si].rows, v[k].name);
+				int rows_moved = 0;
+				for (int r = 2 + mr + 1; r < plain.n; r++) { char a1[TV_ROW_BYTES], b1[TV_ROW_BYTES]; snprintf(a1, sizeof(a1), "%s", o->row[r]); snprintf(b1, sizeof(b1), "%s", plain.row[r]);
+					/* only the cursor mark may differ (it moved with the Install row) */
+					if (strlen(a1) > 14 && strlen(b1) > 14 && strcmp(a1 + 14, b1 + 14)) rows_moved++; }
+				CHECK(rows_moved == 0, "%dx%d %s: no row of the body moved (%d differ)", sz[si].cols, sz[si].rows, v[k].name, rows_moved);
+			}
+		}
 		fclose(f);
 		st = base(32, 8); st.menu_open = 1; st.menu_n = 3; for (int i = 0; i < 3; i++) { st.menu[i].label = "x"; st.menu[i].short_label = "x"; }
 		run(dir, "tiny-menu", &st);
