@@ -4,7 +4,9 @@
 #define GBPLINK_H
 #include <gctypes.h>
 
-extern char gbpl_note[96];                                         /* why the last try failed */
+extern char gbpl_note[96];                                         /* why the last try failed, or what the Player is doing */
+extern int gbpl_note_level;                                        /* 0 plain, 1 warning, 2 error: the level of the log line of that note */
+int gbpl_present(void);                                            /* the Game Boy Player hardware answers (a cheap look; also when a GBA on the link cable is used instead) */
 void gbp_dma(int write, u32 reg, u8 *buf);                         /* one 32-byte register block */
 enum { GBPL_OFF, GBPL_GBA, GBPL_GB };
 void gbpl_mode(int mode);                                          /* [gameboy] player */

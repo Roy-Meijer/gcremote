@@ -79,5 +79,7 @@ char *fmt_hex(char out[12], unsigned v, int digits);                      /* 0x0
 /* names of things: the ONE display name of a cartridge, "<title> [<code>]" (it is also the name of the file in the folders, without its
  * extension). hdr is the GBA header (title at 0xA0, code at 0xAC, maker at 0xB0) or, with gb, the Game Boy header from $0100. */
 char *cart_name(char out[48], const unsigned char *hdr, int gb);
+/* the two parts of it (title may be empty, code is empty for a Game Boy game without one): the cache key of a Game Boy cartridge is made from them */
+void cart_parts(const unsigned char *hdr, int gb, char title[24], char code[8]);
 
 #endif

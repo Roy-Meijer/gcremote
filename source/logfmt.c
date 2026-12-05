@@ -59,10 +59,11 @@ static char safe(unsigned char c, int in_title)
 	return (char)c;
 }
 
-char *cart_name(char out[48], const unsigned char *hdr, int gb)
+/* title (trimmed, no characters a file name may not hold) and game code of a cartridge: GBA code plus maker (6 characters), Game Boy colour game code (4), else none */
+void cart_parts(const unsigned char *hdr, int gb, char title[24], char code[8])
 {
-	char t[17], code[8] = "";
 	int n = 0;
+	code[0] = 0;
 	if (gb) {
 		/* hdr starts at $0100: title $0134, a later colour game has a 4 character game code at $013F and a shorter title */
 		int cgb = hdr[0x43] & 0x80, tlen = 0x44;
@@ -71,19 +72,25 @@ char *cart_name(char out[48], const unsigned char *hdr, int gb)
 			code[4] = 0;
 			tlen = 0x3F;
 		}
-		for (int i = 0x34; i < tlen && hdr[i] >= 0x20 && hdr[i] < 0x7F; i++) t[n++] = safe(hdr[i], 1);
-		while (n && t[n - 1] == ' ') n--;
-		t[n] = 0;
-		if (code[0]) snprintf(out, 48, "%s [%s]", n ? t : "Game Boy", code);
-		else snprintf(out, 48, "%s", n ? t : "Game Boy");
+		for (int i = 0x34; i < tlen && hdr[i] >= 0x20 && hdr[i] < 0x7F; i++) title[n++] = safe(hdr[i], 1);
+		while (n && title[n - 1] == ' ') n--;
+		title[n] = 0;
 	} else {
-		memcpy(t, hdr + 0xA0, 12);
-		t[12] = 0;
-		n = (int)strlen(t);
-		while (n && t[n - 1] == ' ') t[--n] = 0;
-		for (char *p = t; *p; p++) *p = safe((unsigned char)*p, 1);
-		snprintf(out, 48, "%s [%.4s%.2s]", n ? t : "GBA", (const char *)hdr + 0xAC, (const char *)hdr + 0xB0);
-		for (char *p = out; *p; p++) *p = safe((unsigned char)*p, 0);
+		memcpy(title, hdr + 0xA0, 12);
+		title[12] = 0;
+		n = (int)strlen(title);
+		while (n && title[n - 1] == ' ') title[--n] = 0;
+		for (char *p = title; *p; p++) *p = safe((unsigned char)*p, 1);
+		snprintf(code, 8, "%.4s%.2s", (const char *)hdr + 0xAC, (const char *)hdr + 0xB0);
+		for (char *p = code; *p; p++) *p = safe((unsigned char)*p, 0);
 	}
+}
+
+char *cart_name(char out[48], const unsigned char *hdr, int gb)
+{
+	char title[24], code[8];
+	cart_parts(hdr, gb, title, code);
+	if (code[0]) snprintf(out, 48, "%s [%s]", title[0] ? title : gb ? "Game Boy" : "GBA", code);
+	else snprintf(out, 48, "%s", title[0] ? title : "Game Boy");
 	return out;
 }
