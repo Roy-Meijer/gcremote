@@ -57,13 +57,13 @@ static struct smb2_context *smb_ctx[SMB_MAX_CLIENTS];  /* accepted clients, unti
 static u32 smb_seen[SMB_MAX_CLIENTS];                  /* when each last sent something */
 
 /* a log line of an SMB client: its number is its slot in smb_ctx[] plus one (a line before the client has a slot stays a system line) */
-static void say_smb(const struct smb2_context *ctx, const char *fmt, ...)
+static void log_smb(const struct smb2_context *ctx, const char *fmt, ...)
 {
 	int client = TV_CL_NONE;
 	for (int i = 0; i < SMB_MAX_CLIENTS && ctx; i++) if (smb_ctx[i] == ctx) client = tv_client_byte(TV_PROTO_SMB, i + 1);
 	va_list ap;
 	va_start(ap, fmt);
-	say_level(TV_LV_INFO, client, fmt, ap);         /* user and workstation names come from the client: plain, whatever words they hold */
+	say_level(TV_LV_INFO, client, LS_SMB, fmt, ap);         /* user and workstation names come from the client: plain, whatever words they hold */
 	va_end(ap);
 }
 
@@ -193,11 +193,11 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 static void smb_release(smb_open *h)
 {
 	int r = smb_io_close(h);
-	if (r > 0 && devices[h->vf.dev].kind == DEV_MEMCARD) say("SMB: %s not imported: %s\n", h->path, refusal_text(r));
+	if (r > 0 && devices[h->vf.dev].kind == DEV_MEMCARD) log_info(LS_SMB, "%s not imported: %s", h->path, refusal_text(r));
 	if (h->delete_on_close) {
 		smb_dc_forget();
 		int d = v_delete(h->path);
-		say_plain("SMB: delete %s -> %d\n", h->path, d);
+		log_info(LS_SMB, "delete %s -> %d", h->path, d);
 	}
 	free(h->fi);
 	free(h->dl.e);
@@ -257,7 +257,7 @@ static int smb_authorize(struct smb2_server *srv, struct smb2_context *smb2, con
 {
 	srv->allow_anonymous = !ssh_password[0] && cfg.smb_guest;    /* guests only while no password is set */
 	smb2_set_password(smb2, smb_password());
-	say_smb(smb2, "SMB: login %s%s%s\n", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
+	log_smb(smb2, "login %s%s%s", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
 	return 0;
 }
 
@@ -488,7 +488,7 @@ static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, st
 		} else r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
 		action = SMB_CREATED;
-		say_plain("SMB: create %s\n", path);
+		log_info(LS_SMB, "create %s", path);
 	} else if (!isdir && (disp == SMB2_FILE_SUPERSEDE || disp == SMB2_FILE_OVERWRITE || disp == SMB2_FILE_OVERWRITE_IF)) {
 		int r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
@@ -887,7 +887,7 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		}
 		smb_dc_forget();
 		int r = do_rename(&smb_sess, h->path, to);
-		say_plain("SMB: rename %s -> %s: %d\n", h->path, to, r);
+		log_info(LS_SMB, "rename %s -> %s: %d", h->path, to, r);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
 		snprintf(h->path, sizeof(h->path), "%s", to);
 		return 0;
@@ -992,7 +992,7 @@ static void *smb_thread(void *arg)
 {
 	smb_running = 1;
 	int r = smb2_serve_port(&smb_srv, 2, smb_new_client, NULL);
-	if (r) say("SMB: server stopped: %s\n", smb_srv.error[0] ? smb_srv.error : strerror(-r));
+	if (r) log_err(LS_SMB, "server stopped: %s", smb_srv.error[0] ? smb_srv.error : strerror(-r));
 	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used) smb_release(&smb_files[i]);
 	smb_running = 0;
 	return NULL;
@@ -1005,7 +1005,7 @@ static void smb_start(void)
 	smb_sess.buf = memalign(32, IO_SIZE);
 	smb_sess.fi = memalign(32, sizeof(flippyfileinfo));
 	smb_sess.fi2 = memalign(32, sizeof(flippyfileinfo));
-	if (!smb_sess.buf || !smb_sess.fi || !smb_sess.fi2) { say("SMB: out of memory\n"); return; }
+	if (!smb_sess.buf || !smb_sess.fi || !smb_sess.fi2) { log_err(LS_SMB, "out of memory"); return; }
 	memset(&smb_srv, 0, sizeof(smb_srv));
 	smb_srv.handlers = &smb_handlers;
 	smb_srv.extra_service = smb_activity;

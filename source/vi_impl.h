@@ -290,7 +290,7 @@ static int vi_save(vi *v)
 	r = do_rename(s, tmp, v->path);
 	if (r) { snprintf(v->msg, sizeof(v->msg), "Rename failed (%s); your text is in %s", errtext(r), base_name(tmp)); return -1; }
 	v->dirty = 0;
-	say_c(s, "%s: vi saved %s (%u bytes)\n", svc(s), v->path, off);
+	log_c(s, "vi saved %s (%u bytes)", v->path, off);
 	snprintf(v->msg, sizeof(v->msg), "\"%s\" %d lines, %u bytes written", base_name(v->path), v->n, off);
 	return 0;
 }

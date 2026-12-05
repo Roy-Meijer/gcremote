@@ -96,30 +96,6 @@ const char *tv_adapter_name(const char *n)
 	return "Network adapter";
 }
 
-static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-static int has_word(const char *low, const char *w) { return strstr(low, w) != NULL; }
-
-int tv_log_level(const char *line)
-{
-	static const char *const err[] = { "fail", "error", "could not", "cannot", "can't", "not work", "aborted", "refused", "half written", "taken out during" };
-	static const char *const warn[] = { "warning", "password rejected", "wrong password", "retried", "recovered from backup", "restored from backup", "nearly full", "unfinished" };
-	char low[TEXT_BYTES];
-	size_t i = 0;
-	if (line && !strncmp(line, "Update", 6)) return TV_LV_INFO;       /* update lines are never counted, whatever words they hold (5.1) */
-	for (; line && line[i] && i < sizeof(low) - 1; i++) low[i] = (char)lower((unsigned char)line[i]);
-	low[i] = 0;
-	for (unsigned k = 0; k < sizeof(err) / sizeof(err[0]); k++) if (has_word(low, err[k])) return TV_LV_ERR;
-	for (unsigned k = 0; k < sizeof(warn) / sizeof(warn[0]); k++) if (has_word(low, warn[k])) return TV_LV_WARN;
-	return TV_LV_INFO;
-}
-
-int tv_line_level(int level, int client, const char *line)
-{
-	if (level) return level;
-	if (client != TV_CL_NONE) return TV_LV_INFO;
-	return tv_log_level(line);
-}
-
 int tv_service(const char *line, int *tag_len)
 {
 	static const struct { const char *tag; int proto; } tags[] = {

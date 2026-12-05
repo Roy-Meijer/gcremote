@@ -85,7 +85,7 @@ static int di_run(u32 cr, u32 timeout_ms)
 			int stuck = di_reg[DI_CR] & 1;
 			if (stuck) drive_reset();                  /* a reset ends any command */
 			stuck = di_reg[DI_CR] & 1;
-			say("Disc drive: command %08X gave no answer in %u s (%u bytes not sent)%s\n", (unsigned)cmd, timeout_ms / 1000, (unsigned)left,
+			log_err(DEVL_DISC, "command %08X gave no answer in %u s (%u bytes not sent)%s", (unsigned)cmd, timeout_ms / 1000, (unsigned)left,
 			    stuck ? ", still busy after a reset: the console needs a reset" : ", given up");
 			if (stuck) {
 				dvd_dead = 1;
@@ -152,7 +152,7 @@ static void dvd_complain(const char *what, u32 e)
 {
 	static u32 last;
 	snprintf(dvd_state, sizeof(dvd_state), "%s (%08X)", dvd_error_text(e), (unsigned)e);
-	if (e != last) say("Disc drive: %s failed: %s\n", what, dvd_state);
+	if (e != last) log_err(DEVL_DISC, "%s failed: %s", what, dvd_state);
 	last = e;
 }
 
@@ -179,7 +179,7 @@ static int dvd_enter(void)
 		di_reg[DI_CVR] = 0;
 		if (di_imm(0xDC000000, 0, 0, NULL, 2000)) {    /* FlippyDrive: let the real drive answer from now on */
 			snprintf(dvd_state, sizeof(dvd_state), "the FlippyDrive did not switch to the drive");
-			say("Disc drive: %s\n", dvd_state);
+			log_err(DEVL_DISC, "%s", dvd_state);
 			di_release();
 			dvd_dead = 1;
 			return -1;
@@ -241,7 +241,7 @@ static int dvd_start(void)
 		drive_reset();                         /* behind a FlippyDrive the drive sleeps in reset */
 		drive_woken = 1;
 		head_ok = 0;
-		say("Disc drive: woken up\n");
+		log_info(DEVL_DISC, "woken up");
 	}
 	for (int tries = 0; !dvd_ready && tries < 3; tries++) {
 		u64 t0 = gettime();
@@ -249,7 +249,7 @@ static int dvd_start(void)
 		if (r < 0) break;
 		if (!r) {
 			dvd_ready = 1;
-			if (diff_msec(t0, gettime()) > 1000) say("Disc drive: spun up in %u ms\n", diff_msec(t0, gettime()));
+			if (diff_msec(t0, gettime()) > 1000) log_info(DEVL_DISC, "spun up in %u ms", diff_msec(t0, gettime()));
 			snprintf(dvd_state, sizeof(dvd_state), "disc %.6s", (const char *)id);
 			if (head_ok && memcmp(id, dvd_head, sizeof(id))) {   /* another disc: woken again for a clean start, nothing read under the old name */
 				dvd_name[0] = 0;
@@ -320,7 +320,7 @@ static int dvd_hw_read(void *buf, u32 len, u64 off)
 		u32 e = di_error(), code = e & 0xFFFFFF;
 		if ((e >> 24) == 2 || (e >> 24) == 5 || code == 0x062800 || code == 0x020401) { dvd_ready = 0; continue; }   /* the ID is asked for again */
 		if (code != 0x031100 || tries == 2) { dvd_complain("a read", e); break; }
-		say("Disc drive: read at %u MB: %s (%08X), trying again\n", (unsigned)(off >> 20), dvd_error_text(e), (unsigned)e);
+		log_warn(DEVL_DISC, "read at %u MB: %s (%08X), trying again", (unsigned)(off >> 20), dvd_error_text(e), (unsigned)e);
 	}
 	return -1;
 }
@@ -345,7 +345,7 @@ static void dvd_refresh(void)
 	if (h[6]) snprintf(disc, sizeof(disc), " (Disc %d)", h[6] + 1);
 	snprintf(dvd_name, sizeof(dvd_name), "%s%s [%.6s].iso", k ? title : "Disc", disc, (const char *)h);
 	static char shown[sizeof(dvd_name)];
-	if (strcmp(shown, dvd_name)) say("Disc: %s\n", dvd_name);
+	if (strcmp(shown, dvd_name)) log_info(DEVL_DISC, "disc %s", dvd_name);
 	snprintf(shown, sizeof(shown), "%s", dvd_name);
 }
 

@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-ACTIVE_STEP = 0
+ACTIVE_STEP = 1
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 SKIP = ("flippy.c", "flippy.h", "sidestep.c", "cacerts.h")          # vendored or not ours
@@ -53,6 +53,56 @@ def strip_comments(text):
     return "".join(out)
 
 
+CALL = re.compile(r"\blog_(info|warn|err|c|c_warn|c_err|smb)\s*\(")
+CAPS_OK = ("GBA", "Game", "FTP", "SSH", "SFTP", "SCP", "SMB", "SD", "MMCE", "DHCP", "HTTPS", "GitHub", "NetBIOS", "Windows", "PC", "UTC", "DNS", "RETR", "STOR", "MKD",
+           "DELE", "FORCE", "START", "NTP", "SITE")
+
+
+def split_args(text, i):
+    """The first two top-level arguments of the call whose "(" is just before index i, as source text."""
+    depth, args, cur, j, n = 0, [], "", i, len(text)
+    while j < n:
+        c = text[j]
+        if c == '"':
+            m = LITERAL.match(text, j)
+            cur += m.group(0); j = m.end(); continue
+        if c == "'":
+            m = re.compile(r"'(?:[^'\\\n]|\\.)*'").match(text, j)
+            cur += m.group(0); j = m.end(); continue
+        if c in "([{": depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                args.append(cur.strip()); return args
+            depth -= 1
+        elif c == "," and depth == 0:
+            args.append(cur.strip()); cur = ""; j += 1
+            if len(args) == 2: return args
+            continue
+        cur += c; j += 1
+    return args
+
+
+def check_calls(f, text, fail):
+    for m in re.finditer(r"\bsay(_\w+)?\s*\(", text):                  # step 1: the word guessing say() is gone
+        if m.group(0).startswith("say_level"): continue
+        fail("source/" + f, text.count("\n", 0, m.start()) + 1, "say() is gone: log_info / log_warn / log_err (explicit level)", m.group(0))
+    for m in CALL.finditer(text):
+        kind = m.group(1)
+        args = split_args(text, m.end())
+        line = text.count("\n", 0, m.start()) + 1
+        if len(args) < 2: continue
+        subject, fmt = (args[0], args[1]) if not kind.startswith("c") else (None, args[1] if len(args) > 1 else "")
+        if subject is not None and subject.startswith('"'):
+            fail("source/" + f, line, "the subject is an LS_/LW_/DEVL_ word or a variable, not a literal", subject)
+        lit = "".join(x for x in LITERAL.findall(fmt))
+        if not fmt.startswith('"'): continue
+        if lit.endswith("\\n"): fail("source/" + f, line, "no newline at the end of a log line", fmt)
+        if lit.endswith("."): fail("source/" + f, line, "no ending period", fmt)
+        if "..." in lit: fail("source/" + f, line, "no '...' in a log line", fmt)
+        if re.match(r"[A-Z]", lit) and not lit.startswith(CAPS_OK): fail("source/" + f, line, "lower case after the colon (names keep their capital)", fmt)
+        if re.search(r"\b(NOT|WARNING|FAILED|WORKED|MOUNTED)\b", lit): fail("source/" + f, line, "no capitals for emphasis: the level colours the line", fmt)
+
+
 def main():
     bad = 0
 
@@ -64,6 +114,7 @@ def main():
     for f in CODE:
         raw = open(os.path.join(ROOT, "source", f), encoding="utf-8", errors="replace").read()
         text = strip_comments(raw)
+        if f != "logfmt.h" and f != "tvscreen.c": check_calls(f, text, fail)
         for step, rx, msg in LITERAL_RULES:
             if step > ACTIVE_STEP:
                 continue

@@ -219,7 +219,7 @@ static const char *screenshot(char *out, int max, int mode)
 	if (v_close(&vf)) r = 1;
 	free(png);
 	if (r) return "could not write the file";
-	say("Screenshot: %s\n", out);
+	log_info(LS_SCREENSHOT, "%s", out);
 	return NULL;
 }
 

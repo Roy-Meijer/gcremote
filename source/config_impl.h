@@ -156,8 +156,8 @@ static void conf_migrate(void)
 			fat_path(dev, r2, f2, sizeof(f2));
 			r = rename(f1, f2) == 0 ? 0 : 100 + errno;
 		}
-		if (r || !x_isdir(newdir)) { conf_dir = "gcremote"; say("Settings: could not rename %s (%d), using it as it is\n", olddir, r); }
-		else say("Settings: moved %s to %s\n", olddir, newdir);
+		if (r || !x_isdir(newdir)) { conf_dir = "gcremote"; log_warn(LS_SETTINGS, "could not rename %s (%d), using it as it is", olddir, r); }
+		else log_info(LS_SETTINGS, "moved %s to %s", olddir, newdir);
 	}
 	if (x_isdir(newdir)) hide_dir(newdir);
 	ST_UNLOCK();
@@ -189,7 +189,7 @@ static void conf_adopt(void)
 				if ((n && x_write(&vf, conf_buf, n, 0)) | x_close(&vf)) x_delete(to);
 			}
 			free(dl.e);
-			say("Settings: copied from %s to %s\n", src, mine);
+			log_info(LS_SETTINGS, "copied from %s to %s", src, mine);
 			break;
 		}
 	}
@@ -349,7 +349,7 @@ static void conf_refresh(char *text)
 	if (!old || !out) { free(old); free(out); return; }
 	int dl = (int)strlen(conf_default), tl = (int)strlen(text), on;
 	if (tl >= CONF_MAX - 1) {                                          /* what was read may be cut short: do not write it back */
-		say("Settings: config.ini is too big to look at for new settings\n");
+		log_warn(LS_SETTINGS, "config.ini is too big to look at for new settings");
 		goto example;
 	}
 	on = conf_read("config.default", (u8 *)old, CONF_MAX - 1);
@@ -357,15 +357,15 @@ static void conf_refresh(char *text)
 	if (on > 0 && on == tl && !memcmp(old, text, on)) {                  /* never changed: the new default */
 		if (!conf_write("config.ini", (const u8 *)conf_default, dl)) {
 			snprintf(text, CONF_MAX, "%s", conf_default);
-			say("Settings: config.ini was not changed by anyone, now the new defaults\n");
+			log_info(LS_SETTINGS, "config.ini was not changed by anyone, now the new defaults");
 		}
 	} else {
 		old[on > 0 ? on : 0] = 0;
 		int n = conf_upgrade(text, on > 0 ? old : NULL, out, CONF_MAX);
 		if (n > 0 && !conf_write("config.ini", (const u8 *)out, (int)strlen(out))) {
 			snprintf(text, CONF_MAX, "%s", out);
-			say("Settings: %d new setting%s added to config.ini, with an explanation\n", n, n == 1 ? "" : "s");
-		} else if (n < 0) say("Settings: could not add new settings to config.ini (too big)\n");
+			log_info(LS_SETTINGS, "%d new setting%s added to config.ini, with an explanation", n, n == 1 ? "" : "s");
+		} else if (n < 0) log_err(LS_SETTINGS, "could not add new settings to config.ini (too big)");
 	}
 	conf_write("config.default", (const u8 *)conf_default, dl);
 example:
@@ -389,7 +389,7 @@ static void conf_recover(void)
 	if (conf_path("config.ini", path, sizeof(path))) return;
 	s64 sz = v_filesize(path);
 	if (sz > 0) {
-		if (conf_exists("config.ini.new")) { conf_remove("config.ini.new"); say("Settings: removed a leftover config.ini.new (a change that did not finish)\n"); }
+		if (conf_exists("config.ini.new")) { conf_remove("config.ini.new"); log_info(LS_SETTINGS, "removed a leftover config.ini.new (a change that did not finish)"); }
 		return;
 	}
 	const char *what = sz < 0 ? "missing" : "empty";
@@ -398,13 +398,13 @@ static void conf_recover(void)
 	const char *use = "config.ini.new";
 	int n = conf_read(use, (u8 *)buf, CONF_MAX - 1);
 	int cut = n > 0 && buf[n - 1] != '\n';                        /* a half written .new */
-	if (cut) say("Settings: config.ini.new is cut off, not used\n");
+	if (cut) log_warn(LS_SETTINGS, "config.ini.new is cut off, not used");
 	if ((n <= 0 || cut) && sz == 0 && (cut || !conf_exists(use))) { use = "config.ini.bak"; n = conf_read(use, (u8 *)buf, CONF_MAX - 1); }
 	else if (cut) n = 0;
 	if (n > 0) {
-		if (conf_write_ini((const u8 *)buf, n)) say("Settings: config.ini is %s and %s could not be put back\n", what, use);
-		else { say_warn("Settings: config.ini was %s, restored from %s\n", what, use); conf_src = TV_CONF_RESTORED; }
-	} else say("Settings: config.ini is %s and there is nothing to restore it from (config.ini.new): the defaults are used\n", what);
+		if (conf_write_ini((const u8 *)buf, n)) log_err(LS_SETTINGS, "config.ini is %s and %s could not be put back", what, use);
+		else { log_warn(LS_SETTINGS, "config.ini was %s, restored from %s", what, use); conf_src = TV_CONF_RESTORED; }
+	} else log_warn(LS_SETTINGS, "config.ini is %s and there is nothing to restore it from (config.ini.new): the defaults are used", what);
 	free(buf);
 }
 
@@ -483,7 +483,7 @@ static void conf_load(const char *text)
 	if (!ini_get(text, "gameboy", "player", v, sizeof(v))) cfg.gb_player = !strcasecmp(v, "off") ? 0 : !strcasecmp(v, "gba") ? 1 : 2;
 #undef B
 #undef IP
-	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; say("Settings: dhcp is off but there is no address, using DHCP\n"); }
+	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; log_warn(LS_SETTINGS, "dhcp is off but there is no address, using DHCP"); }
 	if (!ini_get(text, "network", "name", v, sizeof(v)) && v[0]) conf_apply_name(v);
 	if (!ini_get(text, "clock", "timezone", v, sizeof(v)) && v[0]) conf_apply_timezone(v);
 	if (!ini_get(text, "security", "password", v, sizeof(v))) snprintf(ssh_password, sizeof(ssh_password), "%s", strlen(v) >= 4 ? v : "");
@@ -493,12 +493,12 @@ static void conf_load(const char *text)
 static void conf_init(void)
 {
 	int home = home_dev();
-	if (home < 0) { say("Settings: no card, using the defaults\n"); return; }
+	if (home < 0) { log_info(LS_SETTINGS, "no card, using the defaults"); return; }
 	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].folder);
 	/* the settings card is the card gcremote was started from (the one the `*` marks on the TV); the first card only when that is not known or cannot be used: the log says which */
-	if (launch_dev >= 0 && home == launch_dev) say("Settings: on %s, the card gcremote was started from\n", conf_card);
-	else if (launch_dev < 0) say("Settings: gcremote was started without a card name (network, or a loader that gives none), using %s\n", conf_card);
-	else say("Settings: the card gcremote was started from (%s) cannot be used, using %s\n", devices[launch_dev].folder, conf_card);
+	if (launch_dev >= 0 && home == launch_dev) log_info(LS_SETTINGS, "on %s, the card gcremote was started from", conf_card);
+	else if (launch_dev < 0) log_info(LS_SETTINGS, "gcremote was started without a card name (network, or a loader that gives none), using %s", conf_card);
+	else log_info(LS_SETTINGS, "the card gcremote was started from (%s) cannot be used, using %s", devices[launch_dev].folder, conf_card);
 	conf_migrate();
 	conf_adopt();
 	{                                                            /* settings of another card are never used behind the user's back: the log names them */
@@ -507,7 +507,7 @@ static void conf_init(void)
 		for (int i = 0; i < NDEV; i++) {
 			if (!devices[i].mounted || devices[i].kind > DEV_FAT || !strcmp(devices[i].folder, conf_card)) continue;
 			snprintf(other, sizeof(other), "/%s/%s", devices[i].folder, conf_dir);
-			if (x_isdir(other)) say("Settings: %s has settings of its own, they are not used\n", devices[i].folder);
+			if (x_isdir(other)) log_info(LS_SETTINGS, "%s has settings of its own, they are not used", devices[i].folder);
 		}
 		ST_UNLOCK();
 	}
@@ -542,7 +542,7 @@ static void conf_init(void)
 			conf_write("config-example.ini", (const u8 *)conf_default, strlen(conf_default));
 			conf_remove("config.txt");
 			conf_remove("ssh_password");
-			say("Settings: made %s/config.ini\n", conf_dir);
+			log_info(LS_SETTINGS, "made %s/config.ini", conf_dir);
 		}
 		if (conf_src != TV_CONF_RESTORED) conf_src = TV_CONF_FIRST;
 	}

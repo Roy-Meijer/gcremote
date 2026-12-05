@@ -85,7 +85,7 @@ static int web_init(void)
 	u8 *pem;
 	if (!conf_path("cacert.pem", extra, sizeof(extra)) && (pem = web_slurp(extra, 1 << 20, &n))) {
 		int r = wolfSSL_CTX_load_verify_buffer(web_ctx, pem, n, WOLFSSL_FILETYPE_PEM);
-		say("HTTPS: extra certificates from %s %s\n", extra, r == WOLFSSL_SUCCESS ? "loaded" : "NOT loaded");
+		(r == WOLFSSL_SUCCESS ? log_info : log_warn)(LS_HTTPS, "extra certificates from %s %s", extra, r == WOLFSSL_SUCCESS ? "loaded" : "not loaded");
 		free(pem);
 	}
 	wolfSSL_CTX_set_verify(web_ctx, WOLFSSL_VERIFY_PEER, NULL);
@@ -353,7 +353,7 @@ static void cmd_wget(cmdctx *c)
 	if (err) { term_err(c->t, "wget: %s\n", err); return; }
 	u32 ms = diff_msec(t0, gettime());
 	term_printf(c->t, "%s: %llu bytes in %u.%u s\n", path, (unsigned long long)bytes, ms / 1000, ms % 1000 / 100);
-	say("wget %s -> %s\n", url, path);
+	log_c(c->s, "wget %s -> %s", url, path);
 }
 
 /* ---------- update from GitHub releases ---------- */
@@ -397,7 +397,7 @@ static int tz_lookup(void)
 	url = getenv("GCREMOTE_TEST_TZ");
 	if (!url) return -1;
 #endif
-	if (http_get(url, "application/json", mem_sink_fn, &m)) { say("Timezone: online lookup failed, using UTC%+d\n", tz_minutes / 60); return -1; }
+	if (http_get(url, "application/json", mem_sink_fn, &m)) { log_warn(LS_TIMEZONE, "online lookup failed, using UTC%+d", tz_minutes / 60); return -1; }
 	buf[m.len] = 0;
 	const char *end = (const char *)buf + m.len, *off = strstr((const char *)buf, "\"offset\"");
 	char status[16], zone[40];
@@ -410,7 +410,7 @@ static int tz_lookup(void)
 	if (mins != tz_minutes || tz_eu || strcmp(zone, tz_name)) {
 		char v[16];
 		tz_text(mins, 0, v, sizeof(v));
-		say("Timezone: %s, UTC%s (looked up online)\n", zone[0] ? zone : "?", v);
+		log_info(LS_TIMEZONE, "%s, UTC%s (looked up online)", zone[0] ? zone : "?", v);
 	}
 	tz_minutes = mins;
 	tz_eu = 0;                                   /* the offset already includes summer time */
@@ -453,15 +453,19 @@ static const char *update_check(release_info *ri)
 }
 
 /* a line to a shell (t), or to the log */
-static void update_note(term *t, const char *fmt, ...)
+/* the shell gets the text as it is; the log gets it as one line without its newline and ending period, at the level the caller says */
+static void update_note(term *t, int warn, const char *fmt, ...)
 {
 	char buf[200];
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, ap);
 	va_end(ap);
-	if (t) term_puts(t, buf);
-	else say("Update: %s", buf);
+	if (t) { term_puts(t, buf); return; }
+	size_t n = strlen(buf);
+	while (n && (buf[n - 1] == '\n' || buf[n - 1] == '.')) buf[--n] = 0;
+	const char *text = !strncmp(buf, "Warning: ", 9) ? buf + 9 : buf;
+	(warn ? log_warn : log_info)(LS_UPDATE, "%s", text);
 }
 
 /* Downloads the release, checks it, saves it next to the running file, notes it and starts it. NULL when the
@@ -481,8 +485,8 @@ static const char *update_install(const release_info *ri, flippyfileinfo *fi, te
 	if (own_path(target)) return "gcremote does not know which file it was started from";
 	if (atomic_exchange(&busy, 1)) return "an update is already being installed";
 	snprintf(next, sizeof(next), "%.*s-next.dol", (int)(strlen(target) > 4 ? strlen(target) - 4 : strlen(target)), target);
-	if (!has_sum) update_note(t, "Warning: GitHub gave no sha256 checksum for this file, so the download cannot be checked.\n");
-	update_note(t, "Downloading %s ...\n", ri->url);
+	if (!has_sum) update_note(t, 1, "Warning: GitHub gave no sha256 checksum for this file, so the download cannot be checked.\n");
+	update_note(t, 0, "Downloading %s ...\n", ri->url);
 	const char *err = NULL;
 	mem_sink m = { memalign(32, MAX_DOL_SIZE), 0, MAX_DOL_SIZE };
 	if (!m.buf) err = "out of memory";
@@ -523,8 +527,8 @@ static const char *update_install(const release_info *ri, flippyfileinfo *fi, te
 		err = auto_mode ? update_busy_again : update_busy_manual;
 	}
 	if (!err) {
-		say("Update %s saved as %s\n", ri->tag, next);
-		update_note(t, "Starting %s. It replaces %s once it has run for a minute.\n", ri->tag, target);
+		log_info(LS_UPDATE, "%s saved as %s", ri->tag, next);
+		update_note(t, 0, "Starting %s. It replaces %s once it has run for a minute.\n", ri->tag, target);
 		u32 len;
 		err = start_dol(next, fi, &len, ef);
 	}
@@ -632,10 +636,10 @@ static void update_poll(void)
 	if (update_go && update_offer[0]) {                           /* A on the TV */
 		if (saves_writing) return;                                /* waits for the write; the answer stays */
 		update_go = 0;
-		if (xfers_active() > 0) { say("Update: not started, a transfer is running\n"); return; }       /* the TV refuses the key itself; this is a transfer that began since */
+		if (xfers_active() > 0) { log_info(LS_UPDATE, "not started, a transfer is running"); return; }       /* the TV refuses the key itself; this is a transfer that began since */
 		release_info ri = update_ri_get();
 		const char *err = update_install(&ri, &fi, NULL, 0, NULL);
-		if (err) say("Update: %s\n", err);
+		if (err) log_warn(LS_UPDATE, "%s", err);
 		else update_offer[0] = 0;
 		return;
 	}
@@ -645,7 +649,7 @@ static void update_poll(void)
 	if (err) {
 		int norel = !strcmp(err, "no release found");
 		update_checked = norel ? 2 : -1;                          /* 2: GitHub answered, there is no release (yet) */
-		say("Update: %s\n", update_check_line[0] ? update_check_line : "could not check (no connection)");
+		log_info(LS_UPDATE, "%s", update_check_line[0] ? update_check_line : "could not check (no connection)");
 		next = now_ms() + 3600000;
 		return;
 	}
@@ -656,7 +660,7 @@ static void update_poll(void)
 	if (cfg.update_mode == UPD_AUTO) {
 		if (update_busy()) {                                      /* not while someone is connected or a save is written */
 			static char told[48];
-			if (strcmp(told, ri.tag)) say("Update: %s is available, installing it when no save is being written and nobody is busy with a transfer or command\n", ri.tag);
+			if (strcmp(told, ri.tag)) log_info(LS_UPDATE, "%s is available, installing it when no save is being written and nobody is busy with a transfer or command", ri.tag);
 			snprintf(told, sizeof(told), "%s", ri.tag);
 			next = now_ms() + update_retry_ms();
 			return;
@@ -664,7 +668,7 @@ static void update_poll(void)
 		char tried[48] = "";
 		int terr, tn = conf_read_ex("update-tried", (u8 *)tried, sizeof(tried) - 1, &terr);
 		if (tn < 0 && terr != CONF_MISSING) {                    /* an I/O error or a locked bus is not "never tried" */
-			say("Update: could not read update-tried, not installing %s by itself (trying again later)\n", ri.tag);
+			log_warn(LS_UPDATE, "could not read update-tried, not installing %s by itself (trying again later)", ri.tag);
 			next = now_ms() + 3600000;
 			return;
 		}
@@ -672,17 +676,17 @@ static void update_poll(void)
 		else tried[0] = 0;
 		if (!strcmp(tried, ri.tag)) {                             /* a build that crashes must not be installed again and again */
 			static char told[48];
-			if (strcmp(told, ri.tag)) say("Update: %s was installed before, not again by itself (the update command does it by hand)\n", ri.tag);
+			if (strcmp(told, ri.tag)) log_info(LS_UPDATE, "%s was installed before, not again by itself (the update command does it by hand)", ri.tag);
 			snprintf(told, sizeof(told), "%s", ri.tag);
 			return;
 		}
 		if (strncmp(ri.digest, "sha256:", 7) || strlen(ri.digest + 7) != 64) {
-			say("Update: %s has no sha256 checksum on GitHub, not installed by itself (the update command does it by hand)\n", ri.tag);
+			log_warn(LS_UPDATE, "%s has no sha256 checksum on GitHub, not installed by itself (the update command does it by hand)", ri.tag);
 			return;
 		}
-		say("Update: %s is available (this is %s), installing it\n", ri.tag, VERSION);
+		log_info(LS_UPDATE, "%s is available (this is %s), installing it", ri.tag, VERSION);
 		if ((err = update_install(&ri, &fi, NULL, 1, NULL))) {
-			say("Update: %s\n", err);
+			(err == update_busy_again ? log_info : log_warn)(LS_UPDATE, "%s", err);
 			if (err == update_busy_again) next = now_ms() + update_retry_ms();
 		}
 		return;
@@ -690,7 +694,7 @@ static void update_poll(void)
 	LWP_MutexLock(sess_lock);
 	update_ri = ri;
 	LWP_MutexUnlock(sess_lock);
-	if (strcmp(update_offer, ri.tag)) say("Update: %s is available (this is %s)\n", ri.tag, VERSION);
+	if (strcmp(update_offer, ri.tag)) log_info(LS_UPDATE, "%s is available (this is %s)", ri.tag, VERSION);
 	snprintf(update_offer, sizeof(update_offer), "%s", ri.tag);
 }
 
@@ -709,7 +713,7 @@ static void update_startup(void)
 	char *target = nl + 1;
 	target[strcspn(target, "\n")] = 0;
 	if (!own_path(me) && !strcmp(me, text) && target[0]) snprintf(update_target, sizeof(update_target), "%s", target);
-	else { conf_remove("update"); say("Update: the new build was not started, the old one stays\n"); }
+	else { conf_remove("update"); log_warn(LS_UPDATE, "the new build was not started, the old one stays"); }
 }
 
 static void update_tick(void)
@@ -728,7 +732,7 @@ static void update_tick(void)
 	for (u32 off = 0; !r && off < len; off += IO_SIZE) r = v_write(&vf, img + off, len - off > IO_SIZE ? IO_SIZE : len - off, off);
 	if (img && !r && v_close(&vf)) r = 1;
 	free(img);
-	if (!r && v_filesize(update_target) == (s64)len) { conf_remove("update"); say("Update installed: %s\n", update_target); }
-	else say("Update: could not replace %s, try again later\n", update_target);
+	if (!r && v_filesize(update_target) == (s64)len) { conf_remove("update"); log_info(LS_UPDATE, "installed %s", update_target); }
+	else log_err(LS_UPDATE, "could not replace %s, try again later", update_target);
 	update_target[0] = 0;
 }
