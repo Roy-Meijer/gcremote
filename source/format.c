@@ -154,3 +154,178 @@ int fat32_format(const fmt_disk *d, u32 total, const char *label, u32 volume_id,
 	*why = NULL;
 	return 0;
 }
+
+/* ---------- exFAT (Microsoft's exFAT specification) ---------- */
+
+#define EX_FAT_OFFSET 2048        /* sectors from the volume start to the FAT: 1 MB, a flash erase boundary */
+
+/* Cluster size as Windows picks it: 4 KB up to 256 MB, 32 KB up to 32 GB, 128 KB above. */
+const char *exfat_plan(u32 total, fmt_plan *p)
+{
+	memset(p, 0, sizeof(*p));
+	if (total < 32768) return "card is too small for exFAT (under 16 MB)";
+	p->part_start = total >= 4u * 1024 * 1024 ? 8192 : 2048;
+	p->part_size = total - p->part_start;
+	u32 spc = p->part_size <= 524288 ? 8 : p->part_size <= 67108864 ? 64 : 256;
+	u32 heap = EX_FAT_OFFSET, fat = 0, clusters = 0;
+	for (int pass = 0; pass < 4; pass++) {
+		clusters = (p->part_size - heap) / spc;
+		fat = ((clusters + 2) * 4 + SECTOR - 1) / SECTOR;
+		fat = (fat + spc - 1) / spc * spc;                         /* the cluster heap starts on a cluster boundary */
+		heap = EX_FAT_OFFSET + fat;
+	}
+	clusters = (p->part_size - heap) / spc;
+	if (clusters < 16) return "no exFAT layout fits this card size";
+	p->sec_per_clus = spc;
+	p->reserved = EX_FAT_OFFSET;                                   /* FatOffset */
+	p->fat_size = fat;                                             /* FatLength */
+	p->clusters = clusters;
+	p->data_start = p->part_start + heap;                          /* ClusterHeapOffset, from the start of the card */
+	return NULL;
+}
+
+static u32 ex_sum(u32 sum, const u8 *p, u32 n, int boot)
+{
+	for (u32 i = 0; i < n; i++) {
+		if (boot && (i == 106 || i == 107 || i == 112)) continue;  /* VolumeFlags and PercentInUse do not count */
+		sum = ((sum & 1) ? 0x80000000u : 0) + (sum >> 1) + p[i];
+	}
+	return sum;
+}
+
+/* Upper case of the letters a file name is likely to have: ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic,
+ * full width. Everything else is its own upper case. Any table is valid; this one decides which names count as the same. */
+static unsigned ex_upper(unsigned c)
+{
+	if ((c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7)) return c - 32;
+	if (c == 0xFF) return 0x178;
+	if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return c & ~1u;
+	if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return c & 1 ? c : c - 1;
+	if ((c >= 0x3B1 && c <= 0x3C1) || (c >= 0x3C3 && c <= 0x3C9)) return c - 32;
+	if (c == 0x3C2) return 0x3A3;
+	if (c >= 0x430 && c <= 0x44F) return c - 32;
+	if (c >= 0x450 && c <= 0x45F) return c - 80;
+	if (c >= 0xFF41 && c <= 0xFF5A) return c - 32;
+	return c;
+}
+
+/* The up-case table, compressed: a run of characters that are their own upper case is 0xFFFF and the run length. */
+static u32 ex_upcase(u8 *out)
+{
+	u32 n = 0;
+	for (u32 c = 0; c <= 0xFFFF; ) {
+		u32 up = ex_upper(c);
+		if (up == c) {
+			u32 run = 0;
+			while (c + run <= 0xFFFF && run < 0xFFFF && ex_upper(c + run) == c + run) run++;
+			put16(out + n, 0xFFFF); put16(out + n + 2, run); n += 4;
+			c += run;
+		} else {
+			put16(out + n, up); n += 2;
+			c++;
+		}
+	}
+	return n;
+}
+
+int exfat_format(const fmt_disk *d, u32 total, const char *label, u32 volume_id, u8 *buf, const char **why)
+{
+	fmt_plan p;
+	const char *reason = exfat_plan(total, &p);
+	if (reason) { *why = reason; return -1; }
+	*why = "write error";
+	u32 spc = p.sec_per_clus, cbytes = spc * SECTOR;
+	u32 bm_bytes = (p.clusters + 7) / 8;
+	u32 bm_clus = (bm_bytes + cbytes - 1) / cbytes;
+	static u8 up[4096];
+	u32 up_bytes = ex_upcase(up);
+	u32 up_sum = ex_sum(0, up, up_bytes, 0);
+	u32 up_clus = (up_bytes + cbytes - 1) / cbytes;
+	u32 up_first = 2 + bm_clus, root = up_first + up_clus, used = bm_clus + up_clus + 1;
+	u32 vol = p.part_start, heap = p.data_start;
+#define CLUSTER(c) (heap + ((c) - 2) * spc)
+
+	/* 1. MBR: one partition of type 07 (exFAT and NTFS share it) */
+	memset(buf, 0, SECTOR);
+	u8 *e = buf + 446;
+	e[1] = 0xFE; e[2] = 0xFF; e[3] = 0xFF;
+	e[4] = 0x07;
+	e[5] = 0xFE; e[6] = 0xFF; e[7] = 0xFF;
+	put32(e + 8, p.part_start);
+	put32(e + 12, p.part_size);
+	buf[510] = 0x55; buf[511] = 0xAA;
+	if (!d->write(d->ctx, 0, 1, buf)) return -1;
+
+	/* 2. the gap, the boot regions and the FAT: zero, so nothing of the old layout is left */
+	if (write_zeros(d, 1, heap - 1, buf)) return -1;
+
+	/* 3. main and backup boot region: boot sector, 8 extended boot sectors, OEM, reserved, checksum */
+	memset(buf, 0, 12 * SECTOR);
+	buf[0] = 0xEB; buf[1] = 0x76; buf[2] = 0x90;
+	memcpy(buf + 3, "EXFAT   ", 8);
+	put32(buf + 64, p.part_start); put32(buf + 68, 0);            /* PartitionOffset */
+	put32(buf + 72, p.part_size); put32(buf + 76, 0);             /* VolumeLength */
+	put32(buf + 80, p.reserved);                                  /* FatOffset */
+	put32(buf + 84, p.fat_size);                                  /* FatLength */
+	put32(buf + 88, heap - vol);                                  /* ClusterHeapOffset */
+	put32(buf + 92, p.clusters);                                  /* ClusterCount */
+	put32(buf + 96, root);                                        /* FirstClusterOfRootDirectory */
+	put32(buf + 100, volume_id);
+	put16(buf + 104, 0x0100);                                     /* revision 1.00 */
+	buf[108] = 9;                                                 /* 512-byte sectors */
+	for (u32 s = spc; s > 1; s >>= 1) buf[109]++;                 /* SectorsPerClusterShift */
+	buf[110] = 1;                                                 /* one FAT */
+	buf[111] = 0x80;
+	buf[112] = (u8)((u64)used * 100 / p.clusters);
+	memset(buf + 120, 0xF4, 390);                                 /* boot code: halt */
+	buf[510] = 0x55; buf[511] = 0xAA;
+	for (int s = 1; s <= 8; s++) put32(buf + s * SECTOR + 508, 0xAA550000);
+	u32 sum = ex_sum(0, buf, SECTOR, 1);
+	sum = ex_sum(sum, buf + SECTOR, 10 * SECTOR, 0);
+	for (int i = 0; i < SECTOR; i += 4) put32(buf + 11 * SECTOR + i, sum);
+	if (!d->write(d->ctx, vol, 12, buf) || !d->write(d->ctx, vol + 12, 12, buf)) return -1;
+
+	/* 4. FAT: media and end entries, then the chains of the bitmap, the up-case table and the root directory */
+	memset(buf, 0, 64 * SECTOR);
+	u32 fat_entries = 2 + used, fat_secs = (fat_entries * 4 + SECTOR - 1) / SECTOR;
+	if (fat_secs > 64) { *why = "card too big for this formatter"; return -1; }
+	put32(buf, 0xFFFFFFF8);
+	put32(buf + 4, 0xFFFFFFFF);
+	u32 starts[3] = { 2, up_first, root }, lens[3] = { bm_clus, up_clus, 1 };
+	for (int k = 0; k < 3; k++)
+		for (u32 i = 0; i < lens[k]; i++) put32(buf + 4 * (starts[k] + i), i + 1 < lens[k] ? starts[k] + i + 1 : 0xFFFFFFFF);
+	if (!d->write(d->ctx, vol + p.reserved, fat_secs, buf)) return -1;
+
+	/* 5. allocation bitmap: the clusters used above, everything else free */
+	if (write_zeros(d, CLUSTER(2), bm_clus * spc, buf)) return -1;
+	memset(buf, 0, SECTOR);
+	for (u32 i = 0; i < used; i++) buf[i / 8] |= 1 << (i % 8);
+	if (!d->write(d->ctx, CLUSTER(2), 1, buf)) return -1;
+
+	/* 6. up-case table */
+	if (write_zeros(d, CLUSTER(up_first), up_clus * spc, buf)) return -1;
+	memset(buf, 0, (up_bytes + SECTOR - 1) / SECTOR * SECTOR);
+	memcpy(buf, up, up_bytes);
+	if (!d->write(d->ctx, CLUSTER(up_first), (up_bytes + SECTOR - 1) / SECTOR, buf)) return -1;
+
+	/* 7. root directory: volume label, bitmap and up-case table entries */
+	if (write_zeros(d, CLUSTER(root), spc, buf)) return -1;
+	memset(buf, 0, SECTOR);
+	buf[0] = 0x83;
+	int len = 0;
+	for (; len < 11 && label && label[len]; len++) put16(buf + 2 + 2 * len, (u8)label[len]);
+	buf[1] = len;
+	buf[32] = 0x81;
+	put32(buf + 32 + 20, 2);
+	put32(buf + 32 + 24, bm_bytes);
+	buf[64] = 0x82;
+	put32(buf + 64 + 4, up_sum);
+	put32(buf + 64 + 20, up_first);
+	put32(buf + 64 + 24, up_bytes);
+	if (!d->write(d->ctx, CLUSTER(root), 1, buf)) return -1;
+#undef CLUSTER
+
+	if (d->flush && !d->flush(d->ctx)) return -1;
+	*why = NULL;
+	return 0;
+}

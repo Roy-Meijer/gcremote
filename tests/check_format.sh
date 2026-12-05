@@ -28,4 +28,31 @@ PY
 	rm -f $img $part
 done
 echo "== too small:"; "$HERE/test_format" $S/fmt.img 100000; rm -f $S/fmt.img
+
+# exFAT: the same sizes and a 128 GB card, checked with exfatprogs' fsck.exfat
+if command -v fsck.exfat >/dev/null; then
+for sz in 3842048 40000 2097152 4194304 15523840 62333952 124735488 250000000; do
+	img=$S/fmt.img; part=$S/fmt.part; rm -f $img $part
+	out=$("$HERE/test_format" $img $sz exfat) || { echo "exfat $sz: $out"; rc=1; continue; }
+	python3 - "$img" "$part" <<'PY'
+import struct, sys
+img, part = sys.argv[1], sys.argv[2]
+f = open(img, "rb"); mbr = f.read(512)
+start, size = struct.unpack("<II", mbr[454:462])
+assert mbr[450] == 0x07, "partition type"
+f.seek(start * 512); boot = f.read(512)
+heap, count, root = struct.unpack("<III", boot[88:100])
+spc = 1 << boot[109]
+used = heap + (root - 1) * spc
+f.seek(start * 512); data = f.read(used * 512)
+o = open(part, "wb"); o.write(data); o.truncate(size * 512); o.close()
+PY
+	res=$(fsck.exfat -n -v $part 2>&1); frc=$?
+	echo "exfat $sz sectors ($((sz/2048)) MB): $(echo "$out" | sed 's/plan: //')"
+	echo "$res" | grep -E "cluster size|clean|directories|files" | sed 's/^/    /'
+	if [ $frc != 0 ] || ! echo "$res" | grep -q "clean"; then echo "    FSCK PROBLEM:"; echo "$res" | tail -12; rc=1; fi
+	rm -f $img $part
+done
+echo "== exfat too small:"; "$HERE/test_format" $S/fmt.img 20000 exfat; rm -f $S/fmt.img
+else echo "fsck.exfat missing (exfatprogs): exFAT not checked"; fi
 exit $rc
