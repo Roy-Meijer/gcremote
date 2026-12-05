@@ -56,4 +56,7 @@ static void cmd_gbp(term *t, int argc, char **argv)
 	u8 ctl = 0;
 	if (!gbp_detect(&ctl)) { term_err(t, "No Game Boy Player found.\n"); return; }
 	{ char hx[12]; term_printf(t, LW_GBP " found (control register %s)\n", fmt_hex(hx, ctl, 2)); }
+	char read[24];
+	gb_read_text(read, sizeof(read));
+	if (read[0]) term_printf(t, DEVN_GBPLAYER ": %s\n", read);
 }

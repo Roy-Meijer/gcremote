@@ -6,11 +6,12 @@
 
 extern char gbpl_note[96];                                         /* why the last try failed, or what the Player is doing */
 extern int gbpl_note_level;                                        /* 0 plain, 1 warning, 2 error: the level of the log line of that note */
-int gbpl_present(void);                                            /* the Game Boy Player hardware answers (a cheap look; also when a GBA on the link cable is used instead) */
+int gbpl_present(int *inserted);                                   /* cheap look at the Player and its cartridge switch */
 void gbp_dma(int write, u32 reg, u8 *buf);                         /* one 32-byte register block */
-enum { GBPL_OFF, GBPL_GBA, GBPL_GB };
-void gbpl_mode(int mode);                                          /* [gameboy] player */
-int gbpl_find(void);                                               /* 0: our GBA program runs, 1: the Game Boy program, -1: neither */
+int gbpl_find(int attached);                                       /* 0: our GBA program runs, 1: the Game Boy program, -1: neither */
+int gbpl_cart_inserted(void);                                      /* switch state from the last gbpl_find */
+int gbpl_gb_preparing(void);
+void gbpl_gb_rearm_after_removal(int stalled);
 int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize);
 int gbpl_dump_begin(const u8 *hdr);
 int gbpl_dump_next(u8 *buf, u32 n);
@@ -27,8 +28,25 @@ typedef struct {
 	u32 have, need;                  /* blocks of 2 KB */
 	int state, pass;
 	u32 bad;                         /* pictures thrown away for a wrong CRC */
+	u32 frames;                      /* valid data frames, including repeated blocks */
 	int wblk;                        /* the Game Boy's last write: the block (with state 8) */
 } gbpl_gb_t;
+
+typedef struct { u32 frames, last_ms; int active; } gbpl_read_watch;
+
+static inline int gbpl_read_stalled(gbpl_read_watch *watch, u32 now, u32 frames)
+{
+	if (!watch->active || watch->frames != frames) {
+		*watch = (gbpl_read_watch){ frames, now, 1 };
+	}
+	return now - watch->last_ms >= 10000u;
+}
+
+static inline int gbpl_reader_needs_restart(int inserted, int stalled, int confirmed, u32 since_switch_ms)
+{
+	return !inserted && (stalled || (!confirmed && since_switch_ms >= 5000u));
+}
+
 int gbpl_gb_collect(u32 ms, gbpl_gb_t *st);                        /* -> new blocks */
 int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got);                  /* the buffers, one got flag per block (ROM, then save) */
 void gbpl_gb_forget(void);
@@ -45,4 +63,5 @@ static inline u32 gbpl_fresh_timeout_ms(u32 nrom, u32 nsave)
 int gbpl_gb_save_fresh(u8 *save, u32 size);                       /* the save as the pictures show it now (after a write) */
 void gbpl_gb_want_rom(int on);                                    /* collect ROM blocks (fresh) or drop them */
 int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len);                   /* 0 in and copied, 1 not yet, -1 none */
+u32 gbpl_gb_rom_got(u32 *of);                                     /* ROM blocks of 2 KB collected so far, *of: all of them */
 #endif

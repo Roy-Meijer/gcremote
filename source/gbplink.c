@@ -13,12 +13,13 @@
  * multiboot (GBATEK); then gba/sio.c answers. Results like gbalink.c.
  * The GBA is powered only for work and switched off after IDLE_MS; the cartridge slot bits can be
  * read while it is off, and what the last look found is kept until the cartridge goes out.
- * Game Boy cartridges (mode GBPL_GB): with the slot empty the GBA gets gb/gbdump.asm and switches to
+ * Game Boy cartridges: with the slot empty the GBA gets gb/gbdump.asm and switches to
  * Game Boy Color mode; a Game Boy cartridge put in then shows its save and ROM block by block in the
  * picture (register 0x11, 40 pieces of 4 lines per picture), which gbdecode.c reads.
  */
 #include <gccore.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
@@ -29,6 +30,7 @@
 #include "gbpsio.h"
 #include "gbdecode.h"
 #include "gbkeys.h"
+#include "../gba/watch.h"
 
 extern const u8 gba_mb_sio_gba[];
 extern const u32 gba_mb_sio_gba_size;
@@ -61,7 +63,10 @@ static int handshake, lost;                /* our program runs: it holds its lin
 static u32 dump_left, dump_sum;
 static u64 last_use;
 static struct { int known; u8 hdr[0xC0]; s32 rom; u32 save; } kept;   /* the last look at the cartridge */
-static int mode = GBPL_GB, gb_running, gb_tries;
+static int gb_running, gb_tries, cart_inserted;
+static atomic_int gb_preparing;
+static int gb_frame_seen, gb_rearm;
+static u64 gb_prepare_started, gb_switch_sent;
 static u8 av[4096] ATTRIBUTE_ALIGN(32);
 char gbpl_note[96];
 int gbpl_note_level;                                               /* how bad it is: 0 plain, 1 warning, 2 error (set with the note, the log line takes it) */
@@ -132,13 +137,21 @@ static int present(void)
 	}
 	return 0;
 }
-int gbpl_present(void) { return present(); }
+int gbpl_present(int *inserted)
+{
+	if (stopping || !present()) return 0;
+	*inserted = !!(reg_get(REG_CONTROL) & CTL_CART);
+	return 1;
+}
 
 /* waits until the GBA offers SIO_READY */
 static int gba_sync(u32 ms)
 {
 	u64 t0 = gettime();
-	do if (xchg(0) == SIO_READY) { lost = 0; return 0; } while (ms_since(t0) < ms);
+	do {
+		if (xchg(0) == SIO_READY) { lost = 0; return 0; }
+		usleep(1000);
+	} while (ms_since(t0) < ms);
 	return -1;
 }
 
@@ -221,6 +234,8 @@ static void zone_off(void)
 {
 	reg_set(REG_CONTROL, (reg_get(REG_CONTROL) & ~(CTL_POWER | CTL_RUN)) | CTL_NOIRQ);
 	powered = booted = gb_running = 0;
+	gb_frame_seen = gb_rearm = 0;
+	atomic_store(&gb_preparing, 0);
 }
 
 /* powers the GBA up with START+SELECT held (the two steps as in the Player's own software) and
@@ -278,51 +293,66 @@ static int wake(void)
 	return 0;
 }
 
-void gbpl_mode(int m) { mode = m; }
-
 static int gb_begin(void);
 
-/* 0: our GBA program runs, 1: the Game Boy program runs (mode GBPL_GB), -1: neither */
-int gbpl_find(void)
+/* 0: our GBA program runs, 1: the Game Boy program runs, -1: neither */
+int gbpl_find(int attached)
 {
+	cart_inserted = 0;
 	if (stopping) return -1;
-	if (!present()) { booted = boot_failed = gb_cart = gb_running = 0; kept.known = 0; return -1; }
-	u8 ctl = reg_get(REG_CONTROL);
-	if (mode == GBPL_OFF) {
-		if (powered || (ctl & (CTL_POWER | CTL_RUN))) zone_off();
-		gb_running = 0;
-		NOTE(0, "off ([gameboy] player = off)");
+	if (!attached) {
+		booted = boot_failed = gb_cart = gb_running = gb_frame_seen = gb_rearm = gb_tries = 0;
+		atomic_store(&gb_preparing, 0);
+		kept.known = 0;
 		return -1;
 	}
+	u8 ctl = reg_get(REG_CONTROL);
+	cart_inserted = !!(ctl & CTL_CART);
 	if (!powered && (ctl & (CTL_POWER | CTL_RUN))) zone_off();      /* left on by the program before us */
 	if (gb_running) {
 		if ((ctl & (CTL_CART | CTL_GB)) == CTL_CART) {             /* a GBA cartridge: back to GBA mode */
 			zone_off();
-			gb_running = 0;
 			kept.known = 0;
+		} else if (gbpl_reader_needs_restart(cart_inserted, gb_rearm, gb_frame_seen, ms_since(gb_switch_sent))) {
+			int timed_out = !gb_frame_seen;
+			zone_off();
+			if (timed_out) {
+				NOTE(1, "the Game Boy reader did not answer");
+				return -1;
+			}
 		} else {
-			NOTE(0, ctl & CTL_CART ? "reading the " LW_GB_CART : "waiting for a " LW_GB_CART);
+			if (gb_frame_seen) NOTE(0, cart_inserted ? "reading the " LW_GB_CART : "waiting for a " LW_GB_CART);
 			return 1;
 		}
 	}
 	if (!(ctl & CTL_CART)) {
-		if (powered) zone_off();
 		boot_failed = gb_cart = 0;
 		kept.known = 0;
-		if (mode == GBPL_GB && gb_tries < 3) {
+		if (gb_tries < 3) {
 			gb_tries++;
-			if (!gb_begin()) { gb_tries = 0; return 1; }
+			/* If the GBA helper is still running, gb_begin can use it without another power cycle. */
+			atomic_store(&gb_preparing, 1);
+			gb_prepare_started = gettime();
+			if (!gb_begin()) return 1;
+			atomic_store(&gb_preparing, 0);
+			if (powered) zone_off();
+			if (gbpl_note_level > 1) gbpl_note_level = 1;
+			return -1;
 		}
-		NOTE(0, "no cartridge");
+		if (powered) zone_off();
+		NOTE(1, "the Game Boy reader did not answer");
 		return -1;
 	}
 	gb_tries = 0;
 	if (powered && ms_since(last_use) > IDLE_MS) zone_off();
 	int r = gb_cart ? -1 : kept.known ? 0 : wake();
-	if (gb_cart) NOTE(0, mode == GBPL_GB ? "a " LW_GB_CART ": take it out and put it in again, then it is read"
-	                                      : "a " LW_GB_CART ": read only with [gameboy] player = gb");
+	if (gb_cart) NOTE(0, "a " LW_GB_CART ": take it out and put it in again, then it is read");
 	return r;
 }
+
+int gbpl_cart_inserted(void) { return cart_inserted; }
+int gbpl_gb_preparing(void) { return atomic_load(&gb_preparing); }
+void gbpl_gb_rearm_after_removal(int stalled) { gb_rearm = stalled; }
 
 static int command(int cmd, u32 ms)
 {
@@ -342,11 +372,17 @@ static int live_info(u8 *hdr, s32 *romsize, u32 *savesize)
 		hdr[i] = w; hdr[i + 1] = w >> 8; hdr[i + 2] = w >> 16; hdr[i + 3] = w >> 24;
 	}
 	if (lost) return -1;
+	/* Do not cache a partial identity or offer writes to a cartridge that did not read cleanly. */
+	u32 rom = *romsize;
+	u32 save = *savesize;
+	kept.known = rom >= (1u << 20) && rom <= (32u << 20) && !(rom & (rom - 1)) &&
+	             (save == 0 || save == 0x200 || save == 0x2000 || save == 0x8000 || save == 0x10000 || save == 0x20000) &&
+	             watch_header_ok(hdr);
+	if (!kept.known) return 1;
 	memcpy(kept.hdr, hdr, 0xC0);
 	kept.rom = *romsize;
 	kept.save = *savesize;
-	kept.known = 1;
-	return *romsize < 0 ? 1 : 0;
+	return 0;
 }
 
 /* what the last look found, while the cartridge stayed in */
@@ -445,11 +481,13 @@ static struct {
 	u32 nrom, nsave;
 	int want_rom;                   /* ROM blocks are kept only while wanted (rom is NULL otherwise) */
 } gb;
+static volatile u32 gb_rom_got_n, gb_rom_of;   /* ROM blocks in, of all: for the status page, read without the lock */
 
 /* drops the ROM blocks collected so far; with want, a fresh set is collected from now on */
 static void gb_rom_reset(int want)
 {
 	for (u32 i = 0; gb.got && i < gb.nrom; i++) if (gb.got[i]) { gb.got[i] = 0; gb.st.have--; }
+	gb_rom_got_n = 0;
 	free(gb.rom);
 	gb.rom = want && gb.got ? malloc(gb.nrom * 2048) : NULL;
 }
@@ -482,7 +520,11 @@ static u8 gb_byte(u32 i) { return i < gbdump_bin_size ? gbdump_bin[i] : 0; }
 /* our GBA program (slot empty) takes the Game Boy program and switches to Game Boy Color mode */
 static int gb_begin(void)
 {
-	if (wake() || command(SIO_GBC, 2000)) { zone_off(); return -1; }
+	if (wake()) {
+		if (!gbpl_note[0]) NOTE(2, "could not start the reader");
+		return -1;
+	}
+	if (command(SIO_GBC, 2000)) { NOTE(2, "the reader did not accept the program"); return -1; }
 	u32 n = (gbdump_bin_size + 3) & ~3, sum = 0;
 	xchg(n);
 	for (u32 i = 0; i < n; i += 4) {
@@ -490,13 +532,24 @@ static int gb_begin(void)
 		sum += w;
 		xchg(w);
 	}
-	if (xchg(0) != sum || lost) { zone_off(); return -1; }
+	u32 received_sum = xchg(0);
+	cart_inserted = !!(reg_get(REG_CONTROL) & CTL_CART);
+	if (cart_inserted) {
+		xchg(0);
+		NOTE(0, "cartridge put in while the Game Boy reader was loading (a Game Boy cartridge must go in again)");
+		return -1;
+	}
+	if (received_sum != sum || lost) { NOTE(2, "could not load the reader"); return -1; }
 	xchg(SIO_CMD | SIO_GBC);
+	if (lost) { NOTE(2, "could not switch the reader to " LW_GB_FULL " mode"); return -1; }
 	booted = handshake = 0;
 	kept.known = 0;
 	gb_running = 1;
+	gb_frame_seen = gb_rearm = 0;
+	gb_switch_sent = gettime();
+	gbpl_gb_forget();
 	gbd_reset(&gb.dec);
-	NOTE(0, "waiting for a " LW_GB_CART);
+	NOTE(0, "preparing the Game Boy reader");
 	return 0;
 }
 
@@ -506,7 +559,10 @@ void gbpl_gb_forget(void)
 	gb.rom = gb.save = gb.got = NULL;
 	memset(&gb.st, 0, sizeof(gb.st));
 	gb.nrom = gb.nsave = 0;
+	gb_rom_got_n = gb_rom_of = 0;
 }
+
+u32 gbpl_gb_rom_got(u32 *of) { *of = gb_rom_of; return gb_rom_got_n; }
 
 /* how many of the save blocks came in since this cartridge went in (*of: all of them) */
 u32 gbpl_gb_save_got(u32 *of)
@@ -651,11 +707,13 @@ static int gb_picture(void)
 	st->pass = info[3];
 	st->wblk = info[15];
 	if (gb.dec.seq == 0xFFFF) {
+		gb_frame_seen = 1;
 		if (!info[14] && gb.got) gbpl_gb_forget();                   /* taken out: in again means read again */
 		st->cart = info[14];
 		return 0;
 	}
 	if (crc32(gb.dec.block, 2048) != (info[8] | info[9] << 8 | info[10] << 16 | (u32)info[11] << 24)) { st->bad++; return 0; }
+	gb_frame_seen = 1;
 	if (gb.got && memcmp(st->hdr, info + 16, 0x50)) gbpl_gb_forget();   /* another cartridge */
 	if (!gb.got) {
 		u8 romc = info[12] > 8 ? 8 : info[12], ramc = info[13] > 5 ? 0 : info[13], type = info[16 + 0x47];
@@ -671,16 +729,21 @@ static int gb_picture(void)
 		st->savesize = mbc2 ? 512 : save_bytes[ramc];
 		st->need = gb.nrom + gb.nsave;
 		st->have = 0;
+		gb_rom_got_n = 0;
+		gb_rom_of = gb.nrom;
 	}
 	st->cart = 1;
 	u32 i = gb.dec.seq & 0x7FFF;
 	int save = gb.dec.seq & 0x8000;
-	if (save ? i >= gb.nsave : i >= gb.nrom || !gb.rom) return 0;
+	if (save ? i >= gb.nsave : i >= gb.nrom) return 0;
+	st->frames++;
+	if (!save && !gb.rom) return 0;
 	u8 *flag = gb.got + (save ? gb.nrom + i : i);
 	if (*flag) return 0;
 	memcpy((save ? gb.save : gb.rom) + i * 2048, gb.dec.block, 2048);
 	*flag = 1;
 	st->have++;
+	if (!save) gb_rom_got_n++;
 	return 1;
 }
 
@@ -694,6 +757,18 @@ int gbpl_gb_collect(u32 ms, gbpl_gb_t *st)
 	int added = 0;
 	if (!gb_running) { *st = gb.st; return 0; }
 	if (lock == LWP_MUTEX_NULL) LWP_MutexInit(&lock, false);
+	/* Pictures are taken with interrupts off, which starves the SD cards and the network (SD writes failed and
+	 * slowed to 200 KB/s while the reader waited, hardware test 5 Dec). With the reader up and the slot empty
+	 * there is nothing to read: only the slot switch is looked at until a cartridge goes in. */
+	if (gb_frame_seen && !gb.st.cart && !(reg_get(REG_CONTROL) & CTL_CART)) {
+		u64 t0 = gettime();
+		int in = 0;
+		while (!in && ms_since(t0) < ms && !stopping) {
+			usleep(50000);
+			in = !!(reg_get(REG_CONTROL) & CTL_CART);
+		}
+		if (!in) { *st = gb.st; return 0; }
+	}
 	u8 ctl = reg_get(REG_CONTROL);
 	reg_set(REG_CONTROL, ctl & ~CTL_NOIRQ);
 	u64 t0 = gettime();
@@ -727,6 +802,11 @@ int gbpl_gb_collect(u32 ms, gbpl_gb_t *st)
 	}
 	reg_set(REG_CONTROL, ctl | CTL_NOIRQ);
 	memset(blk, 0, 32); blk[30] = 0x8A; blk[31] = 0xAA; gbp_dma(1, 0x1d, blk);
+	if (gb_frame_seen && atomic_exchange(&gb_preparing, 0)) {
+		char elapsed[24];
+		log_info(DEVN_GBPLAYER, "reader ready after %s", fmt_time(elapsed, ms_since(gb_prepare_started)));
+		gb_tries = 0;
+	}
 	*st = gb.st;
 	return added;
 }

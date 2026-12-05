@@ -4,7 +4,7 @@
  *   <title> [<ID><maker>].gba   the cartridge's ROM: dumped once into .gcremote/gba, then read from there
  *   <title> [<ID><maker>].sav   its save: read, written (old one backed up first) or deleted (cleared)
  *   gba_bios.bin                the GBA's BIOS
- * A Game Boy cartridge in the Player ([gameboy] player = gb) is read through the picture as a whole
+ * A Game Boy cartridge in the Player is read through the picture as a whole
  * (a few minutes) into .gcremote/gb, then shows as <title>.gb and <title>.sav (read only).
  * All link work happens in one low-priority worker thread (the protocol busy-waits); others ask it.
  */
@@ -46,6 +46,7 @@ typedef struct {
 
 static gba_info_t gba_cur;                 /* only changed by the worker, under gba_state */
 static mutex_t gba_state;
+static int gba_state_ready;
 static int gba_chn = -1;
 static atomic_int gba_dumping, gba_want_dump;
 static atomic_uint gba_dumped;             /* bytes of the running dump in the .part file */
@@ -87,6 +88,7 @@ static u8 *cart_save_copy(const u8 *hdr, u32 size)
 
 static void gba_snapshot(gba_info_t *out)
 {
+	if (!gba_state_ready) { memset(out, 0, sizeof(*out)); return; }
 	LWP_MutexLock(gba_state);
 	*out = gba_cur;
 	LWP_MutexUnlock(gba_state);
@@ -196,6 +198,35 @@ static u32 ram_free(void)
 static int gb_live, gb_done, gb_loaded;    /* the Game Boy program runs; this cartridge is complete; progress loaded */
 static int gb_rom_known;                   /* its ROM was read before: only the save is read */
 static u32 gb_saved_at;
+static gbpl_read_watch gb_read_watch;       /* worker only */
+enum { GB_READ_NONE = 0, GB_READ_HEADER = -1, GB_READ_NO_HEADER = -2, GB_READ_NO_DATA = -3,
+       GB_READ_FINISHING = -4, GB_READ_FAILED = -5 };
+static atomic_int gb_read_status;          /* positive values are the percentage plus one */
+
+static void gb_read_report(int status)
+{
+	int old = atomic_exchange(&gb_read_status, status);
+	if (old == status) return;
+	if (status == GB_READ_NO_HEADER) log_warning(WARN_PLAYER_READ, DEVN_GBPLAYER, "read error: no valid header, reinsert after the waiting message");
+	else if (status == GB_READ_NO_DATA) log_warning(WARN_PLAYER_READ, DEVN_GBPLAYER, "read stalled: no valid data arriving");
+	else if (old == GB_READ_NO_HEADER || old == GB_READ_NO_DATA) log_warning_resolved(WARN_PLAYER_READ);
+}
+
+static void gb_read_clear(void)
+{
+	gb_read_watch = (gbpl_read_watch){0};
+	gb_read_report(GB_READ_NONE);
+}
+
+static void gb_read_text(char *out, size_t n)
+{
+	int status = atomic_load(&gb_read_status);
+	const char *text = status == GB_READ_HEADER ? "Reading header" : status == GB_READ_NO_HEADER ? "Error: retry" :
+	                   status == GB_READ_NO_DATA ? "Read stalled" : status == GB_READ_FINISHING ? "Finishing" :
+	                   status == GB_READ_FAILED ? "Read failed" : "";
+	if (status > 0) snprintf(out, n, "Reading %d%%", status - 1);
+	else snprintf(out, n, "%s", text);
+}
 
 /* "<title>" and the cache name "<title>-<global checksum>-<header checksum>" */
 static void gb_names(const u8 *hdr, char *name, int nmax, char *key, int kmax)
@@ -346,9 +377,14 @@ static void gb_work(void)
 	int w = (cfg.rom_cache && !(gb_loaded && gb_rom_known)) || gb_rom_opens > 0 || gb_rom_keep;
 	if (w != want) { gbpl_gb_want_rom(w); want = w; }
 	int added = gbpl_gb_collect(800, &gb_st);
+	int reporting = gbpl_cart_inserted() && !gb_done;
+	int stalled = reporting && gbpl_read_stalled(&gb_read_watch, now_ms(), gb_st.frames);
+	if (reporting) gbpl_gb_rearm_after_removal(stalled);
+	if (!reporting) gb_read_clear();
 	if (!gb_st.need) {                                              /* out, or not read far enough yet */
 		if (!gb_st.cart) { memset(last_hdr, 0, sizeof(last_hdr)); if (gb_done) cart_save_set(NULL, NULL, 0); gb_rom_keep = 0; }
 		gb_done = gb_loaded = 0;
+		if (reporting) gb_read_report(stalled ? GB_READ_NO_HEADER : GB_READ_HEADER);
 		return;
 	}
 	if (memcmp(last_hdr, gb_st.hdr, 0x50)) {                       /* a new cartridge */
@@ -382,31 +418,69 @@ static void gb_work(void)
 	if (gb_done) return;
 	if (gb_rom_known) {                                             /* the ROM is on the card already: the save, fresh */
 		u32 of, n = gbpl_gb_save_got(&of);
-		if (n == of) gb_done = !gb_save_only(name, key);
+		if (n == of) {
+			if (reporting) gb_read_report(GB_READ_FINISHING);
+			gb_done = !gb_save_only(name, key);
+			if (reporting) gb_read_report(gb_done ? GB_READ_NONE : GB_READ_FAILED);
+		} else if (reporting) gb_read_report(stalled ? GB_READ_NO_DATA : 1 + (int)(n * 100 / of));
 		return;
 	}
 	u32 pct = gb_st.have * 100 / gb_st.need;
 	if (added && pct / 10 != last_pct / 10) { log_info(DEVN_GBPLAYER, "reading %s, %u%%", name, (unsigned)pct); last_pct = pct; }
-	if (gb_st.have == gb_st.need) gb_done = !gb_finish();
-	else if (added && now_ms() - gb_saved_at > 30000) { gb_progress(0); gb_saved_at = now_ms(); }
+	if (gb_st.have == gb_st.need) {
+		if (reporting) gb_read_report(GB_READ_FINISHING);
+		gb_done = !gb_finish();
+		if (reporting) gb_read_report(gb_done ? GB_READ_NONE : GB_READ_FAILED);
+	} else {
+		if (reporting) gb_read_report(stalled ? GB_READ_NO_DATA : 1 + (int)pct);
+		if (added && now_ms() - gb_saved_at > 30000) { gb_progress(0); gb_saved_at = now_ms(); }
+	}
 }
 
 /* ---------- the worker ---------- */
+
+enum { PLAYER_ABSENT, PLAYER_EMPTY, PLAYER_READING, PLAYER_UNREADABLE, PLAYER_READY, PLAYER_IGNORED, PLAYER_WAIT_CART };
+static atomic_int player_status;
+static atomic_int link_ui;      /* port and state in one snapshot, independent of the currently readable folder */
+
+static void gba_link_ui_set(int channel, tv_device_state state)
+{
+	atomic_store(&link_ui, (channel + 1) * TV_DEV_COUNT + state);
+}
+
+static int gba_link_ui_get(tv_device_state *state)
+{
+	int snapshot = atomic_load(&link_ui);
+	*state = snapshot % TV_DEV_COUNT;
+	return snapshot / TV_DEV_COUNT;
+}
 
 static void gba_poll(void)
 {
 	gba_info_t g;
 	memset(&g, 0, sizeof(g));
-	int chn = cfg.gba ? gbal_find() : -1;
+	int inserted = 0, attached = gbpl_present(&inserted);
+	int prev_player = atomic_load(&player_status);
+	if (!attached) atomic_store(&player_status, PLAYER_ABSENT);
+	else if (!inserted && prev_player != PLAYER_WAIT_CART) atomic_store(&player_status, PLAYER_EMPTY);
+	else if (inserted && (prev_player == PLAYER_ABSENT || prev_player == PLAYER_EMPTY || prev_player == PLAYER_WAIT_CART))
+		atomic_store(&player_status, PLAYER_READING);
+	int seen;
+	int chn = gbal_find(&seen);
+	if (chn < 0) gba_link_ui_set(seen, seen < 0 ? TV_DEV_DIM : TV_DEV_WARN);
+	int player = PLAYER_ABSENT;
 	gba_gbp = gb_live = 0;
 	gbpl_note[0] = 0;
 	gbpl_note_level = 0;
-	if (chn < 0 && cfg.gb_player) {
-		gbpl_mode(cfg.gb_player);
-		int f = gbpl_find();
+	if (chn < 0) {
+		int f = gbpl_find(attached);
+		if (attached) player = gbpl_cart_inserted() || gbpl_note_level ? PLAYER_UNREADABLE : PLAYER_EMPTY;
 		if (f >= 0) { chn = 0; gba_gbp = 1; gb_live = f == 1; }
-	}
+		if (gb_live || gbpl_gb_preparing()) atomic_store(&gb_reader_until, now_ms() + 10000);
+	} else if (chn >= 0 && attached) player = PLAYER_IGNORED;
+	if (!gb_live || !gbpl_cart_inserted()) gb_read_clear();
 	if (gb_live) {
+		if (!gbpl_cart_inserted()) gb_done = gb_loaded = 0;
 		if (gb_done && gb_st.cart) {
 			char key[40];
 			g.cart = g.gb = 1;
@@ -417,14 +491,27 @@ static void gba_poll(void)
 			snprintf(g.cache, sizeof(g.cache), "%s.gb", key);
 		}
 	} else if (chn >= 0) {
-		s32 rom;
+		s32 rom = 0;
 		int r = link_info(chn, g.hdr, &rom, &g.savesize);
-		if (r == 2) return;                                       /* link cable: the GBA is reading a newly seen cartridge; keep what is shown, ask again next time */
+		if (!gba_gbp) gba_link_ui_set(chn, r == 2 ? TV_DEV_READING : r == 1 ? TV_DEV_DIM :
+		                                   r == 0 && rom > 0 ? TV_DEV_READY : TV_DEV_WARN);
+		if (r == 2) { atomic_store(&player_status, player); return; }  /* keep the previous filesystem view while the new cartridge is measured */
 		if (r < 0) chn = -1;
 		else if (r == 0 && rom > 0) { g.cart = 1; g.romsize = rom; gba_make_names(&g); }
 	}
+	if (!g.cart) { memset(g.hdr, 0, sizeof(g.hdr)); g.savesize = 0; }
+	if (gba_gbp)
+		player = g.cart ? PLAYER_READY : !gbpl_cart_inserted() ? (gb_live && !gbpl_gb_preparing() ? PLAYER_WAIT_CART : PLAYER_EMPTY) :
+		         gb_live ? PLAYER_READING : PLAYER_UNREADABLE;
+	atomic_store(&player_status, player);
 	static char shown[96];
-	if (gbpl_note[0] && strcmp(shown, gbpl_note)) (gbpl_note_level >= 2 ? log_err : gbpl_note_level == 1 ? log_warn : log_info)(DEVN_GBPLAYER, "%s", gbpl_note);
+	int healthy = player == PLAYER_READY || player == PLAYER_WAIT_CART;
+	if (gbpl_note[0] && strcmp(shown, gbpl_note)) {
+		if (gbpl_note_level >= 2) log_err(DEVN_GBPLAYER, "%s", gbpl_note);
+		else if (gbpl_note_level == 1) log_warning(healthy ? WARN_HISTORY : WARN_PLAYER_SETUP, DEVN_GBPLAYER, "%s", gbpl_note);
+		else log_info(DEVN_GBPLAYER, "%s", gbpl_note);
+	}
+	if (player != prev_player && (healthy || !attached)) log_warning_resolved(WARN_PLAYER_SETUP);
 	snprintf(shown, sizeof(shown), "%s", gbpl_note);
 	static char folder[16] = DEVN_GBPLAYER;                   /* gbplayer, or gbalink-2..4 by controller port */
 	static char label[48] = DEVL_GBPLAYER;                   /* descriptive label for SITE CARDS */
@@ -457,8 +544,11 @@ static void gba_poll(void)
 		char sz[64];
 		if (chn < 0) log_info(gone, "not found");
 		else if (g.cart) log_info(want, "%s %s found, %s", cart_kind(g.hdr, g.gb), g.name, cart_sizes(sz, sizeof(sz), g.romsize, g.savesize));
-		else if (!gb_live && !(gba_gbp && !strcmp(gbpl_note, "no cartridge"))) log_info(want, was_cart ? "cartridge removed" : "no cartridge");    /* the Player says "no cartridge" itself */
-		if (chn >= 0 && !gba_gbp && cfg.gb_player && gbpl_present()) log_info(DEVN_GBPLAYER, "ignored, using %s", want);
+		else if (player == PLAYER_UNREADABLE && gba_gbp) {
+			if (prev_player != PLAYER_UNREADABLE) log_info(want, "cartridge present, ROM not readable yet");
+		}
+		else if (!gb_live) log_info(want, was_cart ? "cartridge removed" : "no cartridge");
+		if (player == PLAYER_IGNORED) log_info(DEVN_GBPLAYER, "ignored, using %s", want);
 	}
 }
 
@@ -526,7 +616,7 @@ static void gba_dump(void)
 	if (ok && write_ok) {
 		int dev = split_path(part, r1), r;
 		split_path(final, r2);
-		if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
+		if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename_cached(r1, r2);
 		else {
 			char f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
 			fat_path(dev, r1, f1, sizeof(f1));
@@ -597,7 +687,7 @@ static void *gba_thread(void *arg)
 			gba_dump();
 			gba_want_dump = 0;
 			gba_dumping = 0;
-		} else if (!last || now_ms() - last > 3000) {
+		} else if (!dev_handles[GBA_DEV] && !gba_changing && (!last || now_ms() - last >= RESCAN_MS)) {
 			gba_poll();
 			last = now_ms() ? now_ms() : 1;
 		} else if (gb_live) gb_work();
@@ -678,8 +768,11 @@ static int gba_change_request(int op, u8 *buf, u32 size)
 
 static void gba_start(void)
 {
-	LWP_MutexInit(&gba_state, false);
-	LWP_MutexInit(&gba_req_lock, false);
+	if (LWP_MutexInit(&gba_state, false) || LWP_MutexInit(&gba_req_lock, false)) {
+		log_err(LS_GCREMOTE, "could not initialise cartridge worker locks");
+		return;
+	}
+	gba_state_ready = 1;
 	lwp_t th;
 	start_thread_prio(&th, gba_thread, NULL, 64 * 1024, 20, "the GBA link");
 }
@@ -806,13 +899,16 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 /* cache_roms off, Game Boy: the blocks as the cartridge shows them; called with st_lock held */
 static int gb_read_live(void *buf, u32 len, u32 off)
 {
-	u32 seen = gb_st.have, still = 0;
+	u32 seen = gb_st.have, still = 0, starting = 0;
 	for (;;) {
 		int r = gbpl_gb_rom_get(off, buf, len);
-		if (r <= 0) return r;
+		if (r == 0) return 0;
+		/* the worker starts collecting the blocks at its next pass after the open: a moment with nothing collected yet */
+		if (r < 0 && (!gbpl_cart_inserted() || ++starting > 100)) return -1;
 		ST_UNLOCK();
 		usleep(50000);
 		ST_LOCK();
+		if (r < 0) continue;
 		if (gb_st.have != seen) { seen = gb_st.have; still = 0; }
 		else if (++still > 2400) return -1;                      /* 2 minutes without a new block */
 	}
@@ -906,10 +1002,11 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data);
 static int gba_change_save(const gba_info_t *g, const u8 *data)
 {
 	if (atomic_exchange(&gba_changing, 1)) return GBA_RESULT_INUSE;   /* a flag, not a lock: callers hold st_lock and backup_save takes it */
-	int r = save_write_begin();
+	int kind = g->gb ? TV_SAVE_GB : TV_SAVE_GBA;
+	int r = save_write_begin(kind);
 	if (!r) {
 		r = gba_change_save_run(g, data);
-		save_write_end();
+		save_write_end(kind);
 	}
 	atomic_store(&gba_changing, 0);
 	return r;

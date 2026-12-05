@@ -91,9 +91,11 @@ static void *watch_thread(void *arg)
 	return NULL;
 }
 
-int gbal_find(void)
+int gbal_find(int *seen)
 {
+	*seen = -1;
 	if (fsize("gba.rom") < 0 && fsize("gba.link") < 0) return -1;
+	*seen = 1;
 	if (!w_started) {
 		w_started = 1;
 		/* a cartridge that is in when the link starts has been seen long ago (the debounce is the watch thread's job for a later one) */
@@ -222,7 +224,11 @@ int gbal_bios(int chn, u8 *buf)
 #include "../source/gbplink.h"
 char gbpl_note[96];
 int gbpl_note_level;
-int gbpl_present(void) { return fsize("gbp.present") >= 0 || fsize("gb.rom") >= 0; }          /* a Player is there while a Game Boy cartridge is in it, or when the test says so */
+int gbpl_present(int *inserted)
+{
+	*inserted = fsize("gb.rom") >= 0;
+	return *inserted || fsize("gbp.present") >= 0;
+}
 int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize) { return -1; }
 int gbpl_dump_begin(const u8 *hdr) { return -1; }
 int gbpl_dump_next(u8 *buf, u32 n) { return -1; }
@@ -231,7 +237,6 @@ int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size) { return -1; }
 int gbpl_bios(u8 *buf) { return -1; }
 void gbp_dma(int write, u32 reg, u8 *buf) { memset(buf, 0, 32); }
 void gbpl_stop(void) {}
-void gbpl_mode(int mode) { (void)mode; }
 void gbpl_gb_forget(void) {}
 void gbpl_gb_want_rom(int on) { (void)on; }
 int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len) { (void)off; (void)dst; (void)len; return -1; }
@@ -251,7 +256,10 @@ static long gb_load(void)
 	return n;
 }
 
-int gbpl_find(void) { return fsize("gb.rom") >= 0 ? 1 : -1; }
+int gbpl_find(int attached) { return attached && fsize("gb.rom") >= 0 ? 1 : -1; }
+int gbpl_cart_inserted(void) { return fsize("gb.rom") >= 0; }
+int gbpl_gb_preparing(void) { return 0; }
+void gbpl_gb_rearm_after_removal(int stalled) { (void)stalled; }
 
 int gbpl_gb_collect(u32 ms, gbpl_gb_t *st)
 {
