@@ -15,7 +15,7 @@ python3 "$HERE/mk_config_c.py" "$HERE/../package/config-example.ini" "$HERE/conf
 gcc -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-format-truncation \
     -fsanitize=$SAN -fno-omit-frame-pointer -DHOST_CTRL_PORT=$PORT -DIDLE_KICK_MS=1500 -DSMB_QUIET_MS=4000 \
     -I "$HERE/shim" -I "$HERE/../source" "$HERE/../source/main.c" "$HERE/../source/dolcheck.c" "$HERE/../source/format.c" \
-    "$HERE/../source/ssh_port.c" "$HERE/../source/tvscreen.c" -DGCREMOTE_HOST_BUILD -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS \
+    "$HERE/../source/ssh_port.c" "$HERE/../source/tvscreen.c" "$HERE/../source/logfmt.c" -DGCREMOTE_HOST_BUILD -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS \
     -I"$HERE/../lib/wolfssl" -I"$HERE/../lib/wolfssh" -I"$HERE/../lib/libsmb2/include" \
     "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_dolrun.c" "$HERE/fakegba.c" "$HERE/config_example_host.c" "$SSHLIB" "$HERE/libsmb2_host.a" -lz -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
 RUN=$(mktemp -d "$PARENT/ftprun.XXXXXX") || exit 2
@@ -35,6 +35,8 @@ FTP_PORT=$PORT python3 "$HERE/test_memcard.py" "$RUN" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_net.py" "$RUN" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_smb.py" "$RUN" || RC=1
 "$HERE/check_tvscreen.sh" "$PARENT" || RC=1
+"$HERE/check_logfmt.sh" || RC=1
+"$HERE/check_logstyle.sh" || RC=1
 kill $NTP 2>/dev/null
 kill -TERM $SRV 2>/dev/null
 for i in $(seq 50); do kill -0 $SRV 2>/dev/null || break; sleep 0.1; done
