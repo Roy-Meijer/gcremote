@@ -43,7 +43,7 @@
 |
 |
 {T}>{D} {L}FTP                      {D}off|
-  {V}Save and restart|
+  {V}Save|
 |
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|
@@ -95,7 +95,7 @@
 |
 |
 {T}>{D} {L}FTP                      {D}off|
-  {V}Save and restart|
+  {V}Save|
 |
 {L} Version   {V}v0.1+{D}  (build a1b2c3d)|
 {L} SSH key|
@@ -147,7 +147,7 @@
 |
 |
 {T}>{D} {L}FTP                      {D}off|
-  {V}Save and restart|
+  {V}Save|
 |
 {L} Version   {V}v0.1+{D}  (build a1b2c3d)|
 {L} SSH key|
@@ -192,11 +192,11 @@
 # rows=2 log_rows=18 back=0 status=0/0 menu=0/0
 # legend settings 64 64x20
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Settings                A:change  START:save and restart  B:back|
+{K}Settings                A:change  START:save              B:back|
 |
 |
 {T}>{D} {L}FTP                                  {D}off|
-  {V}Save and restart|
+  {V}Save|
 |
 {L} Version   {V}v0.1+{D}  (build a1b2c3d)|
 {L} SSH key   {D}SHA256:abcdef0123456789abcdef0123456789abcdef01234|

@@ -115,7 +115,7 @@
 |
 |
 {T}>{D} {L}FTP                      {D}off|
-  {V}Save and restart|
+  {V}Save|
 |
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|

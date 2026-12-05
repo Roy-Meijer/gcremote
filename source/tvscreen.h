@@ -78,7 +78,7 @@ typedef struct {
 	int conf_src; const char *conf_card;
 	int top;                                   /* status page: rows scrolled */
 	/* settings page */
-	int menu_open, menu_sel, menu_top, menu_n; tv_menu_item menu[TV_MENU_MAX]; const char *menu_msg;
+	int menu_open, menu_sel, menu_top, menu_n, menu_restart;      /* menu_restart: saving the changes made now restarts gcremote (a changed setting that is not live) */ tv_menu_item menu[TV_MENU_MAX]; const char *menu_msg;
 	const char *ssh_key;
 	/* leave overlay */
 	int xfers_active, hold_ms, leave_open, leave_cancelled;      /* leave_open: 0 closed, 1 ask or hold, 2 waiting after A */

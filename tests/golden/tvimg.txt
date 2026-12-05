@@ -16,7 +16,7 @@ status-480p-ntsc 640x480 cols=64 rows=32 crc=486f5142
 frame-err-480i-ntsc 640x480 cols=32 rows=16 crc=b7e0657d
 frame-warn-480i-ntsc 640x480 cols=32 rows=16 crc=cdab5b27
 settings-480i-ntsc 640x480 cols=32 rows=16 crc=63e3b7bb
-settings-480p-ntsc 640x480 cols=64 rows=32 crc=abb4dfce
+settings-480p-ntsc 640x480 cols=64 rows=32 crc=76491a1f
 leave-both-480p-ntsc 640x480 cols=64 rows=32 crc=7d950159
 leave-both-480i-ntsc 640x480 cols=32 rows=16 crc=f49ea35c
 leave-xfer-480i-ntsc 640x480 cols=32 rows=16 crc=2df4745a
