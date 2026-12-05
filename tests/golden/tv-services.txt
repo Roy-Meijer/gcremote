@@ -1,80 +1,66 @@
 # smb only 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}Devices {G}disc {G}flippy|
-|
 {D}Clients {Q:s}0/4{G} SMB|
 {K}Activity                        |
-# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
+# rows=7 log_rows=9 back=0 status=0/0 menu=0/0
 # ftp only 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}Devices {G}disc {G}flippy|
-|
 {D}Clients {Q:f}0/3{L} FTP|
 {K}Activity                        |
-# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
+# rows=7 log_rows=9 back=0 status=0/0 menu=0/0
 # ssh only 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {G}disc {G}flippy|
-|
 {D}Clients {Q:h}0/2{S} SSH|
 {K}Activity                        |
-# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
+# rows=7 log_rows=9 back=0 status=0/0 menu=0/0
 # ssh starting 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {G}disc {G}flippy|
-|
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
-# rows=11 log_rows=5 back=0 status=0/0 menu=0/0
+# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # ssh failed 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}Devices {G}disc {G}flippy|
-|
 {D}Clients {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
-# rows=10 log_rows=6 back=0 status=0/0 menu=0/0
+# rows=8 log_rows=8 back=0 status=0/0 menu=0/0
 # all off 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}Address {V}192.168.1.23|
 {O}All services off (Y:settings)|
 {D}Devices {G}disc {G}flippy|
-|
 {K}Activity                        |
-# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
+# rows=7 log_rows=9 back=0 status=0/0 menu=0/0
 # smb and ftp off 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {G}disc {G}flippy|
-|
 {D}Clients {Q:h}0/2{S} SSH|
 {K}Activity                        |
-# rows=9 log_rows=7 back=0 status=0/0 menu=0/0
+# rows=7 log_rows=9 back=0 status=0/0 menu=0/0

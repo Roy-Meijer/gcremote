@@ -347,45 +347,21 @@ static void test_pure(void)
 	      tv_key_owner(1, 0, 0) == TV_OWN_LEAVE && tv_key_owner(1, 0, 1) == TV_OWN_LEAVE && tv_key_owner(1, 1, 0) == TV_OWN_LEAVE && tv_key_owner(1, 1, 1) == TV_OWN_LEAVE, "tv_key_owner");
 	/* the START key state machine (5.9; leave_key of main.c) */
 	{
-		tv_leave_ctx c;
-		memset(&c, 0, sizeof(c));
-		/* nothing running: START leaves at once, other keys do nothing */
-		CHECK(tv_leave_key(&c, 0, 1, 1, 0, 1000, 0, 0) == TV_LK_NONE && !c.open, "closed: other keys do nothing");
-		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 1000, 0, 0) == TV_LK_EXIT && !c.open, "nothing running: START leaves");
-		/* a transfer: the opening press shows the overlay and never starts the hold, even if it is held on */
-		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 2000, 1, 0) == TV_LK_REDRAW && c.open && !c.armed, "START with a transfer opens the overlay");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 2100, 1, 0) == TV_LK_NONE && c.since == 0, "the opening START still held: no hold");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 8000, 1, 0) == TV_LK_NONE && c.since == 0 && c.open, "still held after 6 s: the press that opened it never leaves");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 8100, 1, 0) == TV_LK_NONE && c.armed && c.since == 0, "let go: armed");
-		/* a new press holds; letting go at 2 s cancels and says so for 2 s */
-		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 9000, 1, 0) == TV_LK_NONE && c.since == 9000, "new press starts the hold (the press itself does not leave)");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 10999, 1, 0) == TV_LK_NONE && c.open, "2 s: still holding");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 11000, 1, 0) == TV_LK_NONE && c.since == 0 && c.cancel_until == 13000 && c.open, "letting go early cancels: Cancelled for 2 s");
-		/* hold 5 s: leaves on purpose */
-		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 20000, 1, 1) == TV_LK_NONE && c.since == 20000, "second hold starts");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 24999, 1, 1) == TV_LK_NONE && c.open, "4.999 s: not yet");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 1, 25000, 1, 1) == TV_LK_EXIT_FORCE && !c.open && c.since == 0, "5 s: leaves on purpose");
-		/* A waits, then leaves when everything is done; START does not need a hold then */
-		memset(&c, 0, sizeof(c));
-		tv_leave_key(&c, 1, 0, 0, 1, 1000, 2, 0);
-		CHECK(tv_leave_key(&c, 0, 1, 0, 0, 1100, 2, 0) == TV_LK_NONE && c.wait, "A starts the wait");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1200, 1, 0) == TV_LK_NONE && c.open && c.wait, "one transfer left: still waiting");
-		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1300, 0, 0) == TV_LK_EXIT && !c.open, "everything done: leaves");
-		/* any other key closes it and returns REDRAW; the same press belongs to the overlay (owner), checked in tv_key_owner */
-		memset(&c, 0, sizeof(c));
-		tv_leave_key(&c, 1, 0, 0, 1, 1000, 1, 0);
-		tv_leave_key(&c, 0, 0, 0, 0, 1100, 1, 0);
-		tv_leave_key(&c, 1, 0, 0, 1, 1200, 1, 0);
-		CHECK(tv_leave_key(&c, 0, 0, 1, 0, 1300, 1, 0) == TV_LK_REDRAW && !c.open && !c.wait && c.since == 0, "another button closes the overlay");
-		/* A and another button together: A wins */
-		memset(&c, 0, sizeof(c));
-		tv_leave_key(&c, 1, 0, 0, 1, 1000, 1, 0);
-		CHECK(tv_leave_key(&c, 0, 1, 1, 0, 1100, 1, 0) == TV_LK_NONE && c.open && c.wait, "A with another button: A");
-		/* the count drops to nothing without A: the overlay stays until START */
-		memset(&c, 0, sizeof(c));
-		tv_leave_key(&c, 1, 0, 0, 1, 1000, 1, 0);
-		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1100, 0, 0) == TV_LK_NONE && c.open, "nothing running any more, no A: stays open");
-		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 1200, 0, 0) == TV_LK_EXIT && !c.open, "... and START leaves");
+		tv_leave_ctx c = {0};
+		CHECK(tv_leave_key(&c, 1, 0, 1, 1000, 0, 0) == TV_LK_EXIT && !c.open, "nothing running: START leaves");
+		CHECK(tv_leave_key(&c, 1, 0, 1, 2000, 1, 0) == TV_LK_REDRAW && c.open && !c.armed, "START with a transfer opens the overlay");
+		CHECK(tv_leave_key(&c, 0, 0, 1, 8000, 1, 0) == TV_LK_NONE && !c.since && c.open, "opening press does not count");
+		tv_leave_key(&c, 0, 0, 0, 8100, 1, 0);
+		CHECK(tv_leave_key(&c, 1, 0, 1, 9000, 1, 0) == TV_LK_NONE && c.since == 9000, "second press starts the hold");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 11000, 1, 0) == TV_LK_REDRAW && !c.since && c.open, "release resets the hold immediately");
+		tv_leave_key(&c, 1, 0, 1, 20000, 1, 1);
+		CHECK(tv_leave_key(&c, 0, 0, 1, 24999, 1, 1) == TV_LK_NONE && c.open, "4.999 s: still holding");
+		CHECK(tv_leave_key(&c, 0, 0, 1, 25000, 1, 1) == TV_LK_EXIT_FORCE && !c.open, "5 s: force leave");
+		tv_leave_key(&c, 1, 0, 1, 1000, 2, 0);
+		CHECK(tv_leave_key(&c, 0, 0, 0, 1200, 1, 0) == TV_LK_NONE && c.open, "wait by default");
+		CHECK(tv_leave_key(&c, 0, 0, 0, 1300, 0, 0) == TV_LK_EXIT && !c.open, "everything done: leave without another press");
+		tv_leave_key(&c, 1, 0, 1, 1400, 0, 1);
+		CHECK(tv_leave_key(&c, 0, 1, 0, 1500, 0, 1) == TV_LK_REDRAW && !c.open, "B cancels waiting");
 	}
 	/* The same stored entry renders without its timestamp on Home, and keeps the client square and time on Log. */
 	{
@@ -571,12 +547,11 @@ int main(int argc, char **argv)
 		st = idle(cols, 16);
 		const tv_screen *o = lay(&st);
 		char want[256];
-		/* the legend is right aligned; `Home` stands at the left when there is room (item 14) */
-		const char *leg = cols >= 64 ? "X:status  Y:settings  START:exit" : "X:status Y:settings START:exit";
-		int ll = (int)strlen(leg), room = cols - ll >= 5;                    /* "Home" + one space */
-		if (room) snprintf(want, sizeof(want), C_KEY "Home%*s%s", cols - 4 - ll, "", leg);
-		else snprintf(want, sizeof(want), C_KEY "%*s%s", cols - ll, "", leg);
-		CHECK(!strcmp(o->row[1], want), "homekey %d: '%s'", cols, o->row[1]);
+		const char *name = cols >= 64 ? "Home" : "";
+		snprintf(want, sizeof(want), "%s%*sX:status  Y:settings  START:exit", name, cols - 32 - (int)strlen(name), "");
+		char text[TV_ROW_BYTES];
+		plain_text(o->row[1], text);
+		CHECK(!strcmp(text, want), "homekey %d: '%s'", cols, o->row[1]);
 	}
 	f = open_case(dir, "frame");
 	for (int cols = 32; cols <= 64; cols += 32) for (int e = 0; e < 2; e++) for (int wn = 0; wn < 2; wn++) for (int bl = 0; bl < 2; bl++) {
@@ -600,8 +575,8 @@ int main(int argc, char **argv)
 	f = open_case(dir, "legend");
 	{
 		static const int widths[] = { 32, 36, 40, 64 };
-		static const char *const pages[] = { "home", "status", "log", "settings" };
-		static const char *const ends[] = { "START:exit", "B:back", "B:back", "B:back" };
+		static const char *const pages[] = { "Home", "Status", "Log", "Settings" };
+		static const char *const ends[] = { "START:exit", "B:back", "B: back", "B:back" };
 		for (unsigned wi = 0; wi < sizeof(widths) / sizeof(widths[0]); wi++) for (int pg = 0; pg < 4; pg++) {
 			st = base(widths[wi], 20); st.log = "";
 			if (pg == 1) st.page = TV_PAGE_STATUS;
@@ -613,42 +588,91 @@ int main(int argc, char **argv)
 			size_t tl = strlen(t), el = strlen(ends[pg]);
 			CHECK(vis == widths[wi] && tl >= el && !strcmp(t + tl - el, ends[pg]), "%s: the legend ends at the last column with %s: %s", nm, ends[pg], t);
 			if (pg == 0) CHECK(strstr(t, "X:status") && strstr(t, "Y:settings") && strstr(t, "X:status") < strstr(t, "Y:settings") && strstr(t, "Y:settings") < strstr(t, "START:exit"), "%s: key order: %s", nm, t);
-			if (pg == 1 && widths[wi] >= 64) CHECK(strstr(t, "X:log") && strstr(t, "Z:clear") && strstr(t, "Y:settings") && strstr(t, "X:log") < strstr(t, "Z:clear") && strstr(t, "Z:clear") < strstr(t, "Y:settings") && strstr(t, "Y:settings") < strstr(t, "B:back"), "%s: key order: %s", nm, t);
+			if (pg != 0) CHECK(!strstr(t, "Y:settings"), "%s: Settings shortcut only on Home", nm);
 			if (pg == 1 && widths[wi] >= 40) CHECK(strstr(t, "X:log") && strstr(t, "X:log") < strstr(t, "B:back"), "%s: key order: %s", nm, t);
-			if (pg == 0 && widths[wi] >= 36) CHECK(strstr(t, "Home") != NULL, "%s: the page name when there is room: %s", nm, t);
-			if (pg == 0 && widths[wi] == 32) CHECK(!strstr(t, "Home"), "%s: no page name at 32 columns, the legend takes the bar: %s", nm, t);
+			CHECK((strstr(t, pages[pg]) != NULL) == (widths[wi] >= 64), "%s: page name only on the wide layout: %s", nm, t);
 		}
 	}
 	fclose(f);
+
+	{
+		tv_state ssh_only = base(32, 16);
+		ssh_only.ftp = ssh_only.smb = 0; ssh_only.ssh = 1; ssh_only.ssh_state = 1;
+		ssh_only.net_ready = 1; ssh_only.ssh_n = 1; ssh_only.ssh_max = 2;
+		const tv_screen *o = lay(&ssh_only);
+		CHECK(any_row_has(o, "Clients ") && any_row_has(o, "1/2") && !any_row_has(o, "Starting network"),
+		      "Home remains connected and shows SSH clients with FTP and SMB off");
+	}
+
+	{
+		static const char *const names[] = { DEVN_DISC, DEVN_GBPLAYER, "gbalink-2" };
+		static const struct { tv_device_state state; int phase; const char *color; } cases[] = {
+			{ TV_DEV_DIM, 1, C_DIM }, { TV_DEV_READING, 0, C_DIM }, { TV_DEV_READING, 1, C_GOOD },
+			{ TV_DEV_READY, 0, C_GOOD }, { TV_DEV_READY, 1, C_GOOD }, { TV_DEV_WARN, 1, C_WARN }
+		};
+		for (int page = TV_PAGE_MAIN; page <= TV_PAGE_STATUS; page++) {
+			st = base(32, 16);
+			st.page = page;
+			folders(&st, 3, names);
+			for (unsigned c = 0; c < sizeof(cases) / sizeof(*cases); c++) {
+				st.blink = cases[c].phase;
+				for (int i = 0; i < 3; i++) st.folders[i].state = cases[c].state;
+				const tv_screen *screen = lay(&st);
+				for (int i = 0; i < 3; i++) {
+					char expect[64];
+					snprintf(expect, sizeof(expect), "%s%s%s", page == TV_PAGE_STATUS ? "   " : "", cases[c].color, names[i]);
+					CHECK(any_row_has(screen, expect), "page %d: %s has the expected color in case %u", page, names[i], c);
+				}
+			}
+		}
+		st = base(32, 16);
+		st.warn_count = 1; st.blink = 1;
+		CHECK(!row_has(lay(&st), 1, C_FRAME_WARN), "warning history alone doesn't highlight X:status");
+		st.warn_new = 1;
+		CHECK(row_has(lay(&st), 1, C_FRAME_WARN "X:status"), "a live warning highlights X:status");
+	}
+
+	{
+		static const char *const names[] = { DEVN_GBPLAYER, "gbalink-2" };
+		st = base(32, 16);
+		st.page = TV_PAGE_STATUS;
+		folders(&st, 2, names);
+		st.folders[0].state = st.folders[1].state = TV_DEV_READING;
+		st.folders[0].note = "Detecting game";
+		st.folders[1].note = "Detecting GBA";
+		const tv_screen *screen = lay(&st);
+		CHECK(any_row_has(screen, "Detecting game") && any_row_has(screen, "Detecting GBA"), "Status identifies both cartridge detection phases");
+		st.folders[0].rom_read = (1 << 20);
+		st.folders[0].rom_total = (4 << 20);
+		st.folders[1].rom_read = (64 << 20);
+		st.folders[1].rom_total = (32 << 20);
+		screen = lay(&st);
+		CHECK(any_row_has(screen, "Reading ROM 25%") && any_row_has(screen, "Reading ROM 100%") &&
+		      !any_row_has(screen, "Detecting GBA"), "Both GBA progress notes fit at 32 columns and override detection");
+	}
 
 	/* ---- nothing moves when something appears or disappears (item 10): the home and the status page ---- */
 	{
 		static const int sizes[][2] = { { 32, 16 }, { 36, 18 }, { 64, 32 }, { 32, 19 } };
 		static const char *const six[] = { DEVN_GCLOADER, DEVN_MEMCARD_A, DEVN_SDCARD_B, DEVN_MMCE_SP2, DEVN_DISC, DEVN_GBPLAYER };
 		for (unsigned si = 0; si < sizeof(sizes) / sizeof(sizes[0]); si++) {
-			int idx0[3] = { -1, -1, -1 };                                            /* Host, Clients, Activity rows of the first state */
 			for (int variant = 0; variant < 8; variant++) {
 				st = base(sizes[si][0], sizes[si][1]); st.log = "";
 				folders(&st, variant % 7, six);                                      /* 0 to 6 devices */
 				st.update_tag = variant >= 4 ? "v0.2" : NULL;
 				st.ftp_n = variant % 3;
 				const tv_screen *o = lay(&st);
-				int host = -1, cl = -1, act = -1;
-				for (int r = 0; r < o->n; r++) { if (strstr(o->row[r], "Host    ")) host = r; if (strstr(o->row[r], "Clients ")) cl = r; if (strstr(o->row[r], "Activity")) act = r; }
-				if (variant == 0) { idx0[0] = host; idx0[1] = cl; idx0[2] = act; }
-				CHECK(host == idx0[0] && cl == idx0[1] && act == idx0[2] && host > 0 && act > 0, "home %dx%d variant %d: Host %d Clients %d Activity %d (want %d %d %d)", sizes[si][0], sizes[si][1], variant, host, cl, act, idx0[0], idx0[1], idx0[2]);
+				CHECK(row_has(o, 2, st.update_tag ? "Update v0.2 available" : "Host") && any_row_has(o, "Activity"), "Home: no reserved notice row");
+				for (int i = 0; i < st.nfolders; i++) CHECK(any_row_has(o, six[i]), "Home: all present devices are listed");
 			}
-			int idx1[3] = { -1, -1, -1 }, total1 = -1;                                /* Services, Network, Config rows of the status page */
 			for (int variant = 0; variant < 8; variant++) {
 				st = base(sizes[si][0], sizes[si][1] + 24); st.page = TV_PAGE_STATUS; st.log = ""; st.top = 0;
 				folders(&st, 1 + variant % 6, six);
 				st.update_tag = variant >= 4 ? "v0.2" : NULL; st.save_note = variant & 1 ? "POKEMON RED.sav on memcard-a" : NULL; st.saves_writing = variant == 2;
 				st.err_count = variant; st.warn_count = variant / 2; st.conf_src = TV_CONF_LOADED; st.conf_card = DEVN_FLIPPY; st.net_adapter = "Broadband Adapter"; st.gateway = "192.168.1.1";
 				const tv_screen *o = lay(&st);
-				int sv = -1, nw = -1, cf = -1;
-				for (int r = 0; r < o->n; r++) { if (strstr(o->row[r], "Services ")) sv = r; if (strstr(o->row[r], "Network ")) nw = r; if (strstr(o->row[r], "Config ")) cf = r; }
-				if (variant == 0) { idx1[0] = sv; idx1[1] = nw; idx1[2] = cf; total1 = o->status_total; }
-				CHECK(sv == idx1[0] && nw == idx1[1] && cf == idx1[2] && sv > 0 && o->status_total == total1, "status %dx%d variant %d: Services %d Network %d Config %d total %d (want %d %d %d, %d)", sizes[si][0], sizes[si][1] + 24, variant, sv, nw, cf, o->status_total, idx1[0], idx1[1], idx1[2], total1);
+				for (int r = 2; r < o->n; r++) CHECK(visible(o->row[r]) > 0, "Status: no blank separators");
+				for (int i = 0; i < st.nfolders; i++) CHECK(any_row_has(o, six[i]), "Status: the same devices are listed");
 			}
 		}
 	}
@@ -701,7 +725,7 @@ int main(int argc, char **argv)
 		tv_layout(&a, &oa); tv_layout(&b, &ob);
 		for (int r = 0; r < 9; r++) CHECK(!strcmp(oa.row[r], ob.row[r]), "leave box changed home row %d", r);
 		for (int r = 22; r < 32; r++) CHECK(!strcmp(oa.row[r], ob.row[r]), "leave box changed home row %d", r);
-		CHECK(strcmp(oa.row[9], ob.row[9]) != 0, "box covers row 9");
+		CHECK(strcmp(oa.row[16], ob.row[16]) != 0 && any_row_has(&ob, "Waiting for transfers / saves..."), "box covers the middle of the page");
 	}
 
 	/* ---- hostmode, smbrow, addresses ---- */
@@ -715,9 +739,9 @@ int main(int argc, char **argv)
 		}
 	}
 	st = base(30, 16); st.dhcp = 0; st.host = "abcdefghijklmno"; run_to(f, "host 15 chars static at 30 columns (no mode word)", &st);
-	{ const tv_screen *o = lay(&st); CHECK(!strstr(o->row[3], "(static)"), "30 columns: mode word left out"); }
+	{ const tv_screen *o = lay(&st); CHECK(!strstr(o->row[2], "(static)"), "30 columns: mode word left out"); }
 	st = base(32, 16); st.dhcp = 0; st.host = "abcdefghijklmno";
-	{ const tv_screen *o = lay(&st); CHECK(strstr(o->row[3], "(static)") && visible(o->row[3]) == 32, "15 char name with (static) is exactly 32: %d", visible(o->row[3])); }
+	{ const tv_screen *o = lay(&st); CHECK(strstr(o->row[2], "(static)") && visible(o->row[2]) == 32, "15 char name with (static) fits"); }
 	fclose(f);
 
 	f = open_case(dir, "smbrow");
@@ -828,12 +852,12 @@ int main(int argc, char **argv)
 			char nm[48]; snprintf(nm, sizeof(nm), "status sizes %d", sw[si][0]); run_to(f, nm, &q);
 			const tv_screen *o = lay(&q);
 			if (si == 1) {
-				CHECK(any_row_has(o, DEVN_SDCARD_A) && any_row_has(o, "ok 29.7 GB, 11.5 GB free"), "64 columns: size and free space of an SD card");
-				CHECK(any_row_has(o, "ok 2043 blocks, 1.9 MB free") && any_row_has(o, "ok 59 blocks"), "64 columns: memory cards in blocks and MB free, `ok N blocks` until the free blocks are known");
-				CHECK(any_row_has(o, "ok 3.7 GB"), "64 columns: the size alone before the first free space read has finished");
+				CHECK(any_row_has(o, DEVN_SDCARD_A) && any_row_has(o, "11.5 GB of 29.7 GB free"), "64 columns: SD free space and total");
+				CHECK(any_row_has(o, "247 of 2043 blocks free") && any_row_has(o, "59 blocks"), "64 columns: memory cards use blocks");
+				CHECK(any_row_has(o, "3.7 GB"), "64 columns: total while free space is unknown");
 			} else {
-				CHECK(any_row_has(o, "ok 11.5 GB free") || any_row_has(o, "ok 11.5 GB"), "32 columns: the short form of the SD card row");
-				CHECK(any_row_has(o, "ok 1.9 MB") && any_row_has(o, "ok 59 blocks"), "32 columns: the short form of the memory card row");
+				CHECK(any_row_has(o, "11.5 GB free") && !any_row_has(o, "of 29.7 GB"), "32 columns: SD free space only");
+				CHECK(any_row_has(o, "247 blocks free") && any_row_has(o, "59 blocks"), "32 columns: memory cards use blocks");
 			}
 			for (int r = 0; r < o->n; r++) CHECK(visible(o->row[r]) <= sw[si][0], "%d columns: row %d fits", sw[si][0], r);
 		}
@@ -849,7 +873,7 @@ int main(int argc, char **argv)
 		st = base(32, 16); folders(&st, 3, f24ok); st.folders[2].start = 1; run_to(f, "24 characters plus the star wraps", &st);
 		{ const tv_screen *o = lay(&st); int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2 + 1], "cc" C_VALUE "*") != NULL, "24 characters + the star = 25: the last name wraps"); }
 		st = base(32, 16); folders(&st, 3, f24ok); st.folders[2].start = 0; { const tv_screen *o = lay(&st); int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2 + 1], "cc"), "without the star the same three names fit one row"); }
-		st = base(32, 16); folders(&st, 5, idle5); st.folders[1].start = 1; st.folders[1].busy = 1; { const tv_screen *o = lay(&st); CHECK(any_row_has(o, C_WARN DEVN_FLIPPY "*" C_VALUE "*"), "busy and start: both marks"); }
+		st = base(32, 16); folders(&st, 5, idle5); st.folders[1].start = 1; st.folders[1].busy = 1; { const tv_screen *o = lay(&st); CHECK(any_row_has(o, C_WARN DEVN_FLIPPY C_VALUE "*"), "busy start card has a white star"); }
 		st = base(64, 32); folders(&st, 5, idle5); st.folders[0].start = 1; run_to(f, "start card 64 columns", &st);
 		{ const tv_screen *o = lay(&st); CHECK(any_row_has(o, C_GOOD DEVN_DISC C_VALUE "*"), "64 columns: star after the first name"); }
 		/* the status page: the star after the name in the device block and the explanation row, short at 32 columns, blank without a start card */
@@ -859,8 +883,8 @@ int main(int argc, char **argv)
 			static tv_screen off0; off0 = *lay(&q);
 			q.folders[1].start = 1; run_to(f, si ? "status start card 64" : "status start card 32", &q);
 			const tv_screen *o = lay(&q);
-			CHECK(any_row_has(o, DEVN_FLIPPY "*") && any_row_has(o, si ? C_VALUE "*" C_DIM " start card (settings, backups)" : C_VALUE "*" C_DIM " start card") && (si || !any_row_has(o, "settings, backups")), "status %d columns: star and the explanation (%s)", sw[si][0], si ? "long" : "short");
-			CHECK(o->n == off0.n && o->status_total == off0.status_total, "status %d columns: the explanation row is always there, nothing moves", sw[si][0]);
+			CHECK(any_row_has(o, DEVN_FLIPPY C_VALUE "*") && !any_row_has(o, "start card"), "Status: white star, no legend");
+			CHECK(o->n == off0.n && o->status_total == off0.status_total, "Status: the star does not add a row");
 			char t[TV_ROW_BYTES]; int kind = 0; (void)t; (void)kind;
 		}
 	}
@@ -872,7 +896,8 @@ int main(int argc, char **argv)
 		CHECK(tv_clear_key(TV_PAGE_STATUS, TV_KEY_Z) == 1 && tv_clear_key(TV_PAGE_MAIN, TV_KEY_Z) == 0 && tv_clear_key(TV_PAGE_LOG, TV_KEY_Z) == 0 && tv_clear_key(TV_PAGE_STATUS, TV_KEY_X) == 0 && tv_clear_key(TV_PAGE_STATUS, TV_KEY_B) == 0, "Z clears on the status page only");
 		static const int cw[][2] = { { 32, 40 }, { 64, 40 } };
 		for (int ci = 0; ci < 2; ci++) {
-			tv_state q = base(cw[ci][0], cw[ci][1]); q.page = TV_PAGE_STATUS; q.log = ""; q.top = 0; q.launch_path = "flippy:/Apps/gcremote-next.dol";
+			tv_state q = base(cw[ci][0], cw[ci][1]); q.page = TV_PAGE_STATUS; q.log = ""; q.top = 0;
+			q.launch_path = "flippy:/Apps/Local builds/gcremote-next-diagnostic-for-the-console.dol";
 			q.err_count = 1; q.warn_count = 2; q.last_err = "FTP: Write error on card after 1048576 bytes (-5)"; q.last_err_s = 724; q.last_warn = "SSH: wrong password from 192.168.1.50"; q.last_warn_s = 45296;
 			char nm[48]; snprintf(nm, sizeof(nm), "status problems %d", cw[ci][0]); run_to(f, nm, &q);
 			const tv_screen *o = lay(&q);
@@ -880,9 +905,18 @@ int main(int argc, char **argv)
 			CHECK(any_row_has(o, "Warning  " C_DIM "12:34:56 ") || any_row_has(o, "Warning  " C_DIM "12:34:56"), "%d columns: the last warning with the uptime stamp", cw[ci][0]);
 			int er = -1, wr = -1, pr = -1, sr = -1;
 			for (int r = 0; r < o->n; r++) { if (strstr(o->row[r], "Error    ")) er = r; if (strstr(o->row[r], "Warning  ")) wr = r; if (strstr(o->row[r], "Problems")) pr = r; if (strstr(o->row[r], "Saves")) sr = r; }
-			CHECK(pr > 0 && er == pr + 1 && wr == er + 2 && sr == wr + 2, "%d columns: Problems, Error (2 rows), Warning (2 rows), Saves: %d %d %d %d", cw[ci][0], pr, er, wr, sr);
+			CHECK(pr > 0 && er == pr + 1 && wr > er && wr <= er + 2 && sr > wr && sr <= wr + 2, "%d columns: Errors and warnings wrap only if needed", cw[ci][0]);
 			CHECK(cw[ci][0] >= 64 || any_row_has(o, "error on card after") , "%d columns: the text is wrapped onto the second row", cw[ci][0]);
-			CHECK(any_row_has(o, "Started  " C_VALUE) && (cw[ci][0] >= 64 ? any_row_has(o, "flippy:/Apps/gcremote-next.dol") : (any_row_has(o, "...") && any_row_has(o, "ext.dol"))), "%d columns: Started from, cut in the middle at 32 columns", cw[ci][0]);
+			char path[256] = "";
+			int started = 0;
+			for (int r = 2; r < o->n; r++) {
+				char line[TV_ROW_BYTES];
+				plain_text(o->row[r], line);
+				if (!strncmp(line, "Started  ", 9)) started = 1;
+				if (started && strlen(line) >= 9)
+					strncat(path, line + 9, sizeof(path) - strlen(path) - 1);
+			}
+			CHECK(!strcmp(path, q.launch_path), "%d columns: the complete Started path wraps without losing characters: %s", cw[ci][0], path);
 			/* cleared (Z): no counts, no texts, the same rows */
 			tv_state c0 = q; c0.err_count = c0.warn_count = 0; c0.last_err = c0.last_warn = NULL;
 			const tv_screen *oc = lay(&c0);
@@ -948,15 +982,15 @@ int main(int argc, char **argv)
 			if (c[i].fake) st.update_tag = "v0.2";
 			run_to(f, c[i].name, &st);
 			const tv_screen *o = lay(&st);
-			if (!strcmp(c[i].name, "five at 32")) CHECK(row_has(o, 7, "Devices ") && row_has(o, 8, "        ") && o->n >= 9, "five names on 2 rows");
+			if (!strcmp(c[i].name, "five at 32")) CHECK(any_row_has(o, DEVN_GBPLAYER), "all names remain visible at 32 columns");
 			if (!strcmp(c[i].name, "five at 64")) { int d = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) d = r; CHECK(d > 0 && !strstr(o->row[d + 1], "gbplayer"), "all five names on one row at 64"); }
 			if (!strcmp(c[i].name, "exact 24")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2 + 1], "cc") , "exact 24 fits on one row: %s", o->row[r2]); }
 			if (!strcmp(c[i].name, "one too long")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2 + 1], "ccc") != NULL, "one too long wraps"); }
-			if (!strcmp(c[i].name, "fake9 at 32")) CHECK(any_row_has(o, "+") && any_row_has(o, " more"), "fake9: +N more");
+			if (!strcmp(c[i].name, "fake9 at 32")) CHECK(any_row_has(o, "devnames-09"), "fake9: all the names fit");
 			if (!strcmp(c[i].name, "exact 56 at 64")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2], "dddddddddd" "  " C_GOOD "eeeeeeee") || strstr(o->row[r2], "eeeeeeee"), "exact 56 fits on one row: %s", o->row[r2]); CHECK(strstr(o->row[r2], C_GOOD "aaaaaaaaaa  " C_GOOD "bbbbbbbbbb"), "two spaces between the names at 64: %s", o->row[r2]); }
-			if (!strcmp(c[i].name, "one too many at 64")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2], "eeeeeeeee") == NULL && strstr(o->row[r2], "more") != NULL, "57 does not fit the one Devices row at 64 (two space gaps): +N more"); }
+			if (!strcmp(c[i].name, "one too many at 64")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2], "eeeeeeeee") && strstr(o->row[r2 + 1], "eeeeeeeee"), "long device list wraps"); }
 			if (c[i].cols < 64 && c[i].cnt > 1 && strcmp(c[i].name, "none")) { int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2], "  " C_GOOD) && !strstr(o->row[r2], "  " C_WARN), "tight 32 column form keeps single spaces: %s", o->row[r2]); }
-			if (!strcmp(c[i].name, "busy")) CHECK(any_row_has(o, C_WARN DEVN_FLIPPY "*"), "busy mark");
+			if (!strcmp(c[i].name, "busy")) CHECK(any_row_has(o, C_WARN DEVN_FLIPPY) && !any_row_has(o, "busy"), "Home uses a color for busy devices");
 		}
 	}
 	fclose(f);
@@ -1048,7 +1082,7 @@ int main(int argc, char **argv)
 		st = base(32, 16); folders(&st, 9, nine); st.nfolders = 8; st.folders[3].busy = 1; st.update_tag = "v0.9.1"; st.ftp_n = 3; st.smb_n = 1; st.log = l200; st.back = 12;
 		run_to(f, "worst (D1 only)", &st);
 		const tv_screen *o = lay(&st);
-		CHECK(o->n == 16 && o->log_rows == 5 && row_has(o, 7, "Devices ") && any_row_has(o, "more"), "worst: D1 shrinks devices to 2 rows (log rows %d)", o->log_rows);
+		CHECK(o->n == 16 && o->log_rows >= 4 && any_row_has(o, "Devices "), "keep Activity visible as devices wrap");
 		st.ssh_state = -1; run_to(f, "worst-ssh", &st); o = lay(&st);
 		CHECK(o->log_rows >= 4 && o->log_rows <= 6, "worst-ssh log rows %d", o->log_rows);
 		fclose(f);
@@ -1155,14 +1189,15 @@ int main(int argc, char **argv)
 		st = base(32, 16); st.page = TV_PAGE_LOG; st.log = l200;
 		run_to(f, "log 200 back 0", &st);
 		const tv_screen *o = lay(&st);
-		CHECK(row_has(o, 1, "Log a1b2c3d 187-200/200") && row_has(o, 1, "B:back") && o->log_rows == 14, "log header at back 0: %s", o->row[1]);
+		CHECK(row_has(o, 1, "187-200/200") && row_has(o, 1, "B: back") && o->log_rows == 14, "log header at back 0: %s", o->row[1]);
 		st.back = 50; run_to(f, "log 200 back 50", &st); o = lay(&st); CHECK(row_has(o, 1, "137-150/200"), "back 50: %s", o->row[1]);
 		st.back = 9999; run_to(f, "log 200 back 9999", &st); o = lay(&st);
-		CHECK(o->back == 200 - 14 && row_has(o, 1, "Log a1b2c3d 1-14/200"), "back clamped: back %d %s", o->back, o->row[1]);
+		CHECK(o->back == 200 - 14 && row_has(o, 1, "1-14/200"), "back clamped: back %d %s", o->back, o->row[1]);
 		st.back = 0; st.log = l; run_to(f, "log 1500 back 0 (4 digit counts)", &st); o = lay(&st); CHECK(!row_has(o, 1, "a1b2c3d") && row_has(o, 1, "1487-1500/1500"), "4 digit: hash drops out: %s", o->row[1]);
 		st = base(64, 32); st.page = TV_PAGE_LOG; st.log = l200; run_to(f, "log 64x32", &st); o = lay(&st);
-		CHECK(row_has(o, 1, "lines 171-200 of 200") && row_has(o, 1, "D-pad:lines  L/R:pages  B:back"), "wide header: %s", o->row[1]);
-		st = base(32, 16); st.page = TV_PAGE_LOG; st.log = ""; run_to(f, "log empty", &st); o = lay(&st); CHECK(row_has(o, 1, "Log empty"), "empty");
+		CHECK(row_has(o, 1, "171-200/200") && row_has(o, 1, "B: back") && !row_has(o, 1, "D-pad") &&
+		      !row_has(o, 1, "scroll") && !row_has(o, 1, "L/R"), "wide header without a scroll hint: %s", o->row[1]);
+		st = base(32, 16); st.page = TV_PAGE_LOG; st.log = ""; run_to(f, "log empty", &st); o = lay(&st); CHECK(row_has(o, 2, "No log entries"), "empty");
 		st.log = l200; st.menu_open = 1; st.menu_n = 1; st.menu[0].label = "FTP"; st.menu[0].short_label = "FTP"; run_to(f, "log with the settings page open", &st);
 		fclose(f);
 		st = base(32, 16); st.page = TV_PAGE_LOG; st.log = l200; st.back = 500; CHECK(lay(&st)->back == 200 - 14, "scroll clamp");
@@ -1181,23 +1216,33 @@ int main(int argc, char **argv)
 		f = open_case(dir, "status");
 		run_to(f, "status top 0", &m);
 		const tv_screen *o = lay(&m);
-		CHECK(o->status_rows == 14 && o->status_total == 23 && row_has(o, 1, "Status 1-14/23") && row_has(o, 1, "Z:clear B:back"), "status 32x16: %d/%d %s", o->status_rows, o->status_total, o->row[1]);
-		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/23"), "top 4: %s", o->row[1]);
-		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 1, "10-23/23") && row_has(o, 15, "Started"), "top 999 clamps to 9: %s", o->row[1]);
+		CHECK(o->status_rows == 14 && o->status_total > 14 && row_has(o, 1, "1-14/") && row_has(o, 1, "Z:clear"), "status scroll indicator");
+		int full_status_total = o->status_total;
+		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/"), "top 4: %s", o->row[1]);
+		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 15, "Started"), "scroll clamps to the last row");
+		char fingerprint[80] = "";
+		for (int r = 2; r < o->n; r++) if (row_has(o, r, "SSH key")) {
+			for (; r < o->n && !row_has(o, r, "Started"); r++) {
+				char text[TV_ROW_BYTES];
+				plain_text(o->row[r], text);
+				if (strlen(text) >= 9) strncat(fingerprint, text + 9, sizeof(fingerprint) - strlen(fingerprint) - 1);
+			}
+		}
+		CHECK(!strcmp(fingerprint, m.ssh_key), "the whole SSH fingerprint wraps in narrow Status");
 		m.top = 0;
 		/* the 4 device state */
 		tv_state q = m; static const char *const four[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_SP2 };
 		folders(&q, 4, four); q.save_note = NULL; q.err_count = q.warn_count = 0;
-		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total == 23, "4 device state: same total as with 6 devices (nothing moves): T %d", o->status_total);
+		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total <= full_status_total - 2, "no reserved device rows");
 		fclose(f);
 		f = open_case(dir, "status64x32");
 		tv_state w = m; w.cols = 64; w.rows = 32; w.top = 0; run_to(f, "status 64x32", &w); o = lay(&w);
-		CHECK(row_has(o, 1, "Status") && !row_has(o, 1, "Status 1-") && row_has(o, 1, "X:log  Z:clear  Y:settings  B:back"), "64 wide: no indicator: %s", o->row[1]);
-		CHECK(any_row_has(o, "Saves") && any_row_has(o, "SSH/SFTP/SCP on 1/2") && any_row_has(o, "since start"), "64 wide status rows");
+		CHECK(!row_has(o, 1, "/") && row_has(o, 1, "X:log") && row_has(o, 1, "B:back"), "64 wide: no indicator");
+		CHECK(any_row_has(o, "Saves") && any_row_has(o, "SSH on 1/2") && any_row_has(o, "since start"), "64 wide status rows");
 		fclose(f);
 		f = open_case(dir, "status-pal");
 		tv_state p = q; p.rows = 19; run_to(f, "status pal 4 devices", &p); o = lay(&p);
-		CHECK(row_has(o, 1, "1-17/23") && o->status_total == 23 && o->status_rows == 17, "pal 32x19: the page is longer than the screen now (last error and warning, start card, started from): %s total %d", o->row[1], o->status_total);
+		CHECK(row_has(o, 1, "1-17/") && o->status_rows == 17, "PAL status indicator");
 		fclose(f);
 		f = open_case(dir, "status-release");
 		tv_state r = m; r.build_mark = ""; r.rows = 40; run_to(f, "status release", &r); o = lay(&r);
@@ -1222,14 +1267,27 @@ int main(int argc, char **argv)
 			tv_state d = m; d.cols = 64; d.rows = 32;
 			static const char *const names[] = { DEVN_FLIPPY, DEVN_SDCARD_A, DEVN_SDCARD_SP2, DEVN_SDCARD_B, DEVN_MMCE_SP2, DEVN_DISC };
 			folders(&d, 6, names);
-			d.folders[1].free_bytes = 12LL * 1073741824 + 400000000; d.folders[2].busy = 1; d.folders[3].unformatted = 1; d.folders[4].unformatted = 1;
+			d.folders[1].free_bytes = 12LL * 1073741824 + 400000000; d.folders[2].busy = 1; d.folders[3].unformatted = 1; d.folders[4].unformatted = 1; d.folders[4].fs = "NTFS";
+			d.folders[5].busy = 1; d.folders[5].note = "Ikaruga [GIKP70]";
+			d.data_path = "flippy:/.gcremote"; d.update_tag = NULL; d.update_mode = 1; d.update_check = 2;
 			run_to(f, "devices 64", &d); o = lay(&d);
-			CHECK(any_row_has(o, "not formatted") && !any_row_has(o, "SITE FORMAT") && !any_row_has(o, "format with"), "not formatted, no hint");
+			CHECK(any_row_has(o, "   " C_WARN DEVN_SDCARD_B) && any_row_has(o, C_WARN "unsupported format") && any_row_has(o, C_WARN "NTFS unsupported"),
+			      "Status colors the name like Home and says why a card cannot be used");
+			CHECK(any_row_has(o, "   " C_WARN "disc") && any_row_has(o, "Ikaruga [GIKP70]"), "busy disc remains in Devices with its known title");
+			CHECK(any_row_has(o, "Storage  " C_VALUE "flippy:/.gcremote") && any_row_has(o, "no release found") && !any_row_has(o, "prompt"),
+			      "aligned storage location and update result instead of its configured mode");
 			d.cols = 32; d.rows = 16; run_to(f, "devices 32", &d); o = lay(&d);
+			d.disc_check = TV_DISC_IDLE;
+			CHECK(!any_row_has(lay(&d), "A: Check disc"), "no hint for the disc check: the lid starts it");
+			d.disc_check = TV_DISC_QUEUED;
+			CHECK(any_row_has(lay(&d), "Disc check queued"), "Status shows when the disc check is waiting for the bus");
+			d.disc_check = TV_DISC_CHECKING;
+			CHECK(any_row_has(lay(&d), "Checking disc"), "Status shows when the check is running");
+			d.disc_check = TV_DISC_HIDDEN;
 			d.rows = 30; run_to(f, "devices 32 tall", &d); o = lay(&d);
 			for (int i = 0; i < o->n; i++) CHECK(visible(o->row[i]) <= 32, "row %d", i);
-			CHECK(any_row_has(o, "sdcard-b not formatted") || any_row_has(o, C_WARN DEVN_SDCARD_B), "fallback unpadded name");
-			tv_state none = m; none.nfolders = 0; none.rows = 30; run_to(f, "devices none", &none); o = lay(&none); CHECK(any_row_has(o, "Devices  " C_DIM "none"), "none");
+			CHECK(any_row_has(o, C_WARN DEVN_SDCARD_B) && any_row_has(o, C_WARN "unsupported"), "tight status preserves the device color");
+			tv_state none = m; none.nfolders = 0; none.rows = 30; run_to(f, "devices none", &none); o = lay(&none); CHECK(any_row_has(o, "Devices") && !any_row_has(o, "Devices  none"), "empty devices section");
 		}
 		fclose(f);
 		f = open_case(dir, "status-states");
@@ -1262,15 +1320,14 @@ int main(int argc, char **argv)
 		fclose(f);
 		/* the settings page wins over the status page */
 		tv_state sm = m; sm.menu_open = 1; sm.menu_n = 1; sm.menu[0].label = "FTP"; sm.menu[0].short_label = "FTP";
-		o = lay(&sm); CHECK(row_has(o, 1, "Settings") && o->status_total == 0, "status page is not drawn while the settings page is open");
+		o = lay(&sm); CHECK(row_has(o, 1, "START:save") && o->status_total == 0, "settings covers the underlying page");
 	}
 
 	/* ---- settings page (7.2) ---- */
 	{
-		static const char *const labels[12] = { "FTP", "SSH", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
-			"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test picture)" };
-		static const char *const shorts[12] = { "FTP", "SSH", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
-			"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test)" };
+		static const char *const labels[12] = { "FTP", "SSH", "SMB", "SMB guests", "NetBIOS", "Time sync", "DHCP",
+			"Auto backup saves", "ROM caching", "Backups kept", "Game Boy Player", "Screen margin" };
+		static const char *const *shorts = labels;
 		static const struct { int cols, rows; } sz[] = { { 32, 16 }, { 32, 14 }, { 32, 19 }, { 64, 32 } };
 		f = open_case(dir, "menu");
 		for (int s = 0; s < 4; s++) for (int upd = 0; upd < 2; upd++) {
@@ -1282,22 +1339,22 @@ int main(int argc, char **argv)
 			char nm[64]; snprintf(nm, sizeof(nm), "menu %dx%d update %d", sz[s].cols, sz[s].rows, upd);
 			run_to(f, nm, &st);
 			const tv_screen *o = lay(&st);
-			if (s == 0 && upd) CHECK(row_has(o, 1, "Settings 1-8/17") && row_has(o, 1, "A:change B:back") && o->menu_total == 17 && o->menu_rows == 8 && row_has(o, 4, C_TITLE ">" C_RESET " " C_VALUE "Install v0.2 available"), "menu 32x16 with update: %s total %d", o->row[1], o->menu_total);
-			if (s == 0 && !upd) CHECK(row_has(o, 1, "Settings 1-8/17") && o->menu_total == 17 && o->row[2][0] == 0 && o->row[3][0] == 0 && o->row[4][0] == 0, "menu 32x16 without update: %s total %d", o->row[1], o->menu_total);
-			if (s == 3) CHECK(row_has(o, 1, "Settings") && row_has(o, 1, "A:change  START:save and restart  B:back") && o->menu_total <= 17 + 2 && !row_has(o, 1, "1-"), "wide menu bar: %s", o->row[1]);
-			if (s == 3) CHECK(any_row_has(o, "(changed)") && any_row_has(o, "Screen margin (X: test picture)"), "wide labels");
-			if (s != 3) CHECK(any_row_has(o, C_WARN " *") && !any_row_has(o, "(changed)"), "short labels and the * mark");
+			if (s == 0 && upd) CHECK(row_has(o, 1, "1-4/13") && row_has(o, 4, "Install v0.2 available"), "tight install slot");
+			if (s == 0 && !upd) CHECK(row_has(o, 1, "1-5/13") && !o->row[2][0] && !o->row[3][0] && row_has(o, 4, "FTP"), "only the message reserves rows");
+			if (s == 3) CHECK(row_has(o, 1, "Settings") && row_has(o, 1, "START:save") && row_has(o, 1, "B:back"), "wide menu bar");
+			CHECK(!row_has(o, 1, "A:") && any_row_has(o, " About "), "Settings keeps a separate help heading instead of navigation hints");
+			if (s == 3) CHECK(any_row_has(o, C_VALUE "*") && any_row_has(o, "Screen margin"), "wide menu labels and white change mark");
 		}
 		/* scrolled: 1, 4 and 999 */
 		st = base(32, 16); st.menu_open = 1; st.menu_n = 12; st.update_tag = "v0.2";
 		for (int i = 0; i < 12; i++) { st.menu[i].label = labels[i]; st.menu[i].short_label = shorts[i]; st.menu[i].on = 1; }
 		int tops[] = { 1, 4, 999 };
 		for (int i = 0; i < 3; i++) { st.menu_top = tops[i]; char nm[48]; snprintf(nm, sizeof(nm), "menu scrolled %d", tops[i]); run_to(f, nm, &st); }
-		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "10-17/17") && any_row_has(o, "SSH key") && any_row_has(o, "Version"), "scrolled to the end: %s", o->row[1]); }
+		st.menu_top = 999; { const tv_screen *o = lay(&st); CHECK(row_has(o, 1, "10-13/13") && any_row_has(o, "Save") && !any_row_has(o, "SSH key") && !any_row_has(o, "Version"), "settings ends at Save: %s", o->row[1]); }
 		st.menu_top = 0; st.menu_msg = "Put address, netmask and gateway in config.ini first"; run_to(f, "menu 2 row message", &st);
-		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 17 && row_has(o, 2, C_WARN) && row_has(o, 3, C_WARN) && o->menu_sel0 == -1, "the message has its own two rows under the bar and does not make the page longer: %d, sel0 %d", o->menu_total, o->menu_sel0); }
+		{ const tv_screen *o = lay(&st); CHECK(o->menu_total == 13 && row_has(o, 2, C_WARN) && row_has(o, 3, C_WARN) && o->menu_sel0 == -1, "the message has its own two rows under the bar and does not make the page longer: %d, sel0 %d", o->menu_total, o->menu_sel0); }
 		st.menu_msg = TV_NOTICE_BUSY; run_to(f, "menu transfers running notice", &st);
-		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, "Transfers running, try again") && row_has(o, 3, "when they are done") && o->menu_sel0 == -1, "the busy notice fits two rows at 32 columns: %s / %s", o->row[2], o->row[3]); }
+		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 2, "Transfers or saves running") && row_has(o, 3, "again later") && o->menu_sel0 == -1, "the busy notice fits two rows"); }
 		st.menu_msg = NULL; st.update_ask = 1; st.menu_sel = 0; run_to(f, "menu confirm", &st);
 		CHECK(lay(&st)->menu_sel0 == -1, "an update is offered: the first selectable row is the Install row above the body");
 		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 4, C_NOTICE "A again to install, B cancels") && visible(o->row[4]) == 31, "confirm row: %d", visible(o->row[4])); }
@@ -1309,23 +1366,23 @@ int main(int argc, char **argv)
 				"off: use the fixed address of config.ini", "copy a save aside before a change", "keep read cartridge ROMs on the card", "an upload may replace a save on a card", "look for a GBA on the link cable", "auto, or 0 to 15 percent on each side" };
 			static const int hs[][2] = { { 32, 16 }, { 32, 19 }, { 40, 20 }, { 64, 32 } };
 			for (unsigned hi = 0; hi < sizeof(hs) / sizeof(hs[0]); hi++) {
-				int hr = hs[hi][0] >= 64 ? 1 : 2;
+				int hr = hs[hi][0] >= 64 ? 4 : 6;
 				tv_state q = base(hs[hi][0], hs[hi][1]); q.menu_open = 1; q.menu_n = 12; q.log = "";
 				for (int i = 0; i < 12; i++) { q.menu[i].label = labels[i]; q.menu[i].short_label = shorts[i]; q.menu[i].on = i % 2; q.menu[i].key = keys[i]; q.menu[i].help = helps[i]; }
 				q.menu_sel = 0; run_to(f, hi == 0 ? "menu help first row 32x16" : hi == 3 ? "menu help first row 64x32" : "menu help first row other", &q);
 				static tv_screen first; first = *lay(&q);
-				CHECK(first.n == hs[hi][1] && row_has(&first, first.n - 1, "More settings: config.ini"), "%dx%d: the footer is the last row: %s", hs[hi][0], hs[hi][1], first.row[first.n - 1]);
+				CHECK(first.n == hs[hi][1] && row_has(&first, first.n - 1, keys[0]), "%dx%d: the selected config key is in the footer", hs[hi][0], hs[hi][1]);
 				for (int sel = 0; sel <= 13; sel++) {
 					q.menu_sel = sel;
 					const tv_screen *o = lay(&q);
 					int bad = 0;
 					for (int r = 0; r < o->n; r++) if (r < o->n - 1 - hr && r > 1 && 0) bad++;
-					CHECK(o->n == first.n && row_has(o, o->n - 1, "More settings: config.ini") && !bad, "%dx%d sel %d: same page size and footer", hs[hi][0], hs[hi][1], sel);
+					CHECK(o->n == first.n && !bad, "%dx%d sel %d: same page size", hs[hi][0], hs[hi][1], sel);
 					if (sel < 12) {
 						char all[1024] = ""; for (int k = 0; k < hr; k++) { char t[512]; tagged(o->row[o->n - 1 - hr + k], t); strcat(all, t); }
-						CHECK(strstr(all, keys[sel]) != NULL, "%dx%d sel %d: help shows the key %s: %s", hs[hi][0], hs[hi][1], sel, keys[sel], all);
+						CHECK(row_has(o, o->n - 1, keys[sel]), "%dx%d sel %d: footer shows the key %s", hs[hi][0], hs[hi][1], sel, keys[sel]);
 						if (hs[hi][0] == 64) CHECK(strstr(all, helps[sel]) != NULL, "%dx%d sel %d: help text: %s", hs[hi][0], hs[hi][1], sel, all);
-					} else if (sel == 12) CHECK(any_row_has(o, "write config.ini"), "sel 12: help for the Save row");
+					} else if (sel == 12) CHECK(any_row_has(o, "Write config.ini"), "sel 12: help for the Save row");
 					/* every row above the help line is the same whatever the highlighted row (besides the > mark) */
 					if (sel == 4) for (int r = 2; r < o->n - 1 - hr; r++) { char a1[TV_ROW_BYTES], b1[TV_ROW_BYTES]; snprintf(a1, sizeof(a1), "%s", o->row[r]); snprintf(b1, sizeof(b1), "%s", first.row[r]);
 						char pa[TV_ROW_BYTES], pb[TV_ROW_BYTES]; plain_text(a1, pa); plain_text(b1, pb);
@@ -1345,12 +1402,13 @@ int main(int argc, char **argv)
 				const tv_screen *b0 = lay(&q);
 				int ra = -1, rb = -1;
 				for (int r = 0; r < a0.n; r++) { if (strstr(a0.row[r], "Save") && !strstr(a0.row[r], "write config.ini")) ra = r; }
-				for (int r = 0; r < b0->n; r++) { if (strstr(b0->row[r], "Save and restart")) rb = r; }
+				for (int r = 0; r < b0->n - 1; r++) { if (strstr(b0->row[r], "Save and restart")) rb = r; }
+				if (ra == a0.n - 1) for (int r = 2; r < a0.n - 1; r++) if (strstr(a0.row[r], "Save")) { ra = r; break; }
 				CHECK(ra > 0 && ra == rb && strstr(a0.row[ra], "Save") && !strstr(a0.row[ra], "restart") && strstr(b0->row[rb], "Save and restart"), "%d columns: the last row says Save, or Save and restart: %s | %s", cols[ci], ra > 0 ? a0.row[ra] : "-", rb > 0 ? b0->row[rb] : "-");
 				char t1[512], t2[512]; tagged(a0.row[1], t1); tagged(b0->row[1], t2);
 				const char *b1 = strstr(t1, "B:back"), *b2 = strstr(t2, "B:back");
 				CHECK(b1 && b2 && (b1 - t1) == (b2 - t2) && strlen(t1) == strlen(t2), "%d columns: B:back stays where it is: %s | %s", cols[ci], t1, t2);
-				if (cols[ci] >= 64) CHECK(strstr(t1, "START:save ") && !strstr(t1, "and restart") && strstr(t2, "START:save and restart"), "%d columns: START:save or START:save and restart in the bar: %s | %s", cols[ci], t1, t2);
+				CHECK(!strcmp(t1, t2) && strstr(t1, "START:save"), "the key legend stays the same before and after edits");
 			}
 		}
 		/* nothing moves (item 10): the same page with and without the message, the update offer and the ask differs only in the message rows and the Install slot */
@@ -1365,9 +1423,9 @@ int main(int argc, char **argv)
 			for (unsigned k = 0; k < sizeof(v) / sizeof(v[0]); k++) {
 				tv_state m = q; m.menu_msg = v[k].msg; m.update_tag = v[k].tag; m.update_ask = v[k].ask; m.menu_sel = q.menu_sel + (v[k].tag ? 1 : 0);
 				const tv_screen *o = lay(&m);
-				CHECK(o->n == plain.n && o->menu_total == plain.menu_total && o->menu_rows == plain.menu_rows, "%dx%d %s: same row count and page size", sz[si].cols, sz[si].rows, v[k].name);
+				CHECK(o->n == plain.n && o->menu_rows == plain.menu_rows - !!v[k].tag, "%dx%d %s: only an offer uses an extra row", sz[si].cols, sz[si].rows, v[k].name);
 				int rows_moved = 0;
-				for (int r = 2 + mr + 1; r < plain.n; r++) { char a1[TV_ROW_BYTES], b1[TV_ROW_BYTES]; snprintf(a1, sizeof(a1), "%s", o->row[r]); snprintf(b1, sizeof(b1), "%s", plain.row[r]);
+				for (int r = 2 + mr; r < 2 + mr + o->menu_rows; r++) { char a1[TV_ROW_BYTES], b1[TV_ROW_BYTES]; snprintf(a1, sizeof(a1), "%s", o->row[r + !!v[k].tag]); snprintf(b1, sizeof(b1), "%s", plain.row[r]);
 					/* only the cursor mark may differ (it moved with the Install row) */
 					if (strlen(a1) > 14 && strlen(b1) > 14 && strcmp(a1 + 14, b1 + 14)) rows_moved++; }
 				CHECK(rows_moved == 0, "%dx%d %s: no row of the body moved (%d differ)", sz[si].cols, sz[si].rows, v[k].name, rows_moved);
@@ -1392,23 +1450,10 @@ int main(int argc, char **argv)
 			run_to(f, c[i].name, &st);
 			const tv_screen *o = lay(&st);
 			int box = c[i].cols >= 64 && c[i].rows >= 24;
-			if (c[i].xf + c[i].sv > 0) {
-				/* the bar: the filled cells equal tv_leave_cells, orange for transfers only, red for a save write */
-				int tw = box ? 42 : c[i].cols - 2, cells = tv_leave_cells(c[i].hold, tw), found = 0;
-				for (int r = 0; r < o->n; r++) {
-					char t[2048]; tagged(o->row[r], t);
-					const char *bar = c[i].sv > 0 ? "{E}" : "{W}";
-					char want[64];
-					if (cells > 0) { snprintf(want, sizeof(want), "%s%*s{K}", bar, cells, ""); if (strstr(t, want)) found = 1; }
-					else { snprintf(want, sizeof(want), "{K}%*s", tw, ""); if (strstr(t, want) && (strstr(t, "{W}") == NULL || 1)) found = 1; }
-				}
-				if (c[i].rows >= 14 || box) CHECK(found, "%s: bar with %d filled cells not found", c[i].name, cells);
-				if (box) {
-					int hit = 0;
-					for (int r = 0; r < o->n; r++) { char t[2048]; tagged(o->row[r], t); if (!strncmp(t, c[i].sv > 0 ? "         {E} Leave" : "         {W} Leave", 17) || !strncmp(t, c[i].sv > 0 ? "         {E} Waiting" : "         {W} Waiting", 19)) hit = 1; }
-					CHECK(hit, "%s: first box row coloured by the cause", c[i].name);
-				}
-			}
+			CHECK(any_row_has(o, "Waiting for transfers") && !any_row_has(o, "A:wait"), "%s: waiting is the default", c[i].name);
+			char countdown[32];
+			snprintf(countdown, sizeof(countdown), "Hold START for %d s", tv_leave_secs(c[i].hold));
+			CHECK(any_row_has(o, countdown), "%s: hold countdown", c[i].name);
 			if (!box) { CHECK(!row_has(o, 2, "Host") && !any_row_has(o, "Activity"), "%s: full page, nothing of the page behind", c[i].name); }
 			CHECK(o->n <= c[i].rows, "%s: rows", c[i].name);
 		}
@@ -1418,19 +1463,50 @@ int main(int argc, char **argv)
 		for (int pg = 0; pg < 3; pg++) {
 			st = idle(32, 16); st.page = pg; st.xfers_active = 1; st.leave_open = 1; st.net_adapter = "x"; st.gateway = "g";
 			char nm[32]; snprintf(nm, sizeof(nm), "leave over page %d", pg); run_to(f, nm, &st);
-			CHECK(row_has(lay(&st), 1, "Leave gcremote?"), "overlay over page %d", pg);
+			CHECK(row_has(lay(&st), 1, "B:back"), "overlay over page %d", pg);
 		}
 		st = idle(32, 16); st.menu_open = 1; st.leave_open = 1; st.xfers_active = 1; st.menu_n = 1; st.menu[0].label = "FTP"; st.menu[0].short_label = "FTP";
-		CHECK(row_has(lay(&st), 1, "Settings"), "leave-menu: the settings page is drawn");
+		CHECK(row_has(lay(&st), 1, "START:save"), "leave-menu: the settings page is drawn");
 		fclose(f);
 		/* with leave_open 0 nothing changes */
 		tv_state a = idle(32, 16), b = a; b.xfers_active = 3; b.saves_writing = 2; b.hold_ms = 100; b.leave_cancelled = 1;
 		static tv_screen oa, ob; tv_layout(&a, &oa); tv_layout(&b, &ob);
 		CHECK(oa.n == ob.n && !memcmp(oa.row, ob.row, sizeof(oa.row[0]) * (size_t)oa.n), "leave_open 0: output unchanged");
 		/* the wait page */
-		st = idle(32, 16); st.xfers_active = 2; st.saves_writing = 1; st.leave_open = 2;
+		st = idle(32, 16); st.xfers_active = 1; st.xfer_percent = 42; st.saves_writing = 1; st.save_kinds = 1u << TV_SAVE_GB; st.leave_open = 1;
 		const tv_screen *o = lay(&st);
-		CHECK(row_has(o, 1, "Waiting to leave") && row_has(o, 1, "B:stop waiting") && !any_row_has(o, "A:wait") && any_row_has(o, "Hold START 5 s to leave now") && any_row_has(o, "Leaves by itself when done."), "wait page");
+		CHECK(any_row_has(o, "Game Boy save may be damaged") && any_row_has(o, "42% copied"), "leave notifies what is at risk and shows known progress");
+	}
+
+	/* The text editor must not leak passwords until explicitly revealed. */
+	for (int w = 32; w <= 36; w += 4) {
+		st = base(w, 16);
+		st.menu_open = st.keyboard_open = st.keyboard_secret = 1;
+		st.keyboard_title = "Password"; st.keyboard_text = "test-value";
+		const tv_screen *o = lay(&st);
+		CHECK(any_row_has(o, "**********") && !any_row_has(o, "test-value"), "keyboard masks password at %d columns", w);
+		CHECK(any_row_has(o, "Y:show password") && any_row_has(o, "Hold B:cancel"), "keyboard shows its password and cancel controls");
+		st.keyboard_show = 1;
+		CHECK(any_row_has(lay(&st), "test-value") && any_row_has(lay(&st), "Y:hide password"), "Y reveals the draft");
+		st.keyboard_show = st.keyboard_secret = 0;
+		st.keyboard_layout = TV_KB_IP; st.keyboard_title = "IP address"; st.keyboard_text = "192.168.1.";
+		o = lay(&st);
+		CHECK(any_row_has(o, "192.168.1.") && !any_row_has(o, "X:shift"), "IPv4 uses the digits-and-dot editor");
+		CHECK(!row_has(o, 1, "A:"), "keyboard omits the obvious typing hint");
+	}
+	{
+		tv_zone zone = { .automatic = 1 };
+		st = base(32, 16); st.menu_open = 1; st.zone = &zone;
+		const tv_screen *o = lay(&st);
+		CHECK(any_row_has(o, "Auto") && !any_row_has(o, "Minutes"), "automatic time zone hides manual fields");
+		tv_zone_step(&zone, 1);
+		zone.row = 2; zone.hours = 13; zone.minutes = 45;
+		tv_zone_step(&zone, 1);
+		zone.row = 3;
+		tv_zone_step(&zone, 1);
+		o = lay(&st);
+		CHECK(zone.hours == 14 && zone.minutes == 0 && any_row_has(o, "Minutes") && !any_row_has(o, "qwerty"),
+		      "manual time zone uses numeric fields and cannot exceed UTC+14");
 	}
 
 	/* ---- tiny ---- */
@@ -1477,6 +1553,14 @@ int main(int argc, char **argv)
 		memset(&in, 0, sizeof(in)); tv_scroll_keys(&sc, &in, 720, 0);
 		in.left = 1; tv_scroll_keys(&sc, &in, 730, 0);
 		CHECK(sc.back == 1, "page of at least 1, got %d", sc.back);
+
+		memset(&sc, 0, sizeof(sc)); memset(&in, 0, sizeof(in));
+		in.stick_x = -75; in.stick_y = 50;
+		for (t = 100; t <= 900; t += 20) tv_scroll_keys(&sc, &in, t, 12);
+		CHECK(sc.back == 12, "holding the stick left moves exactly one page, even on a diagonal: %d", sc.back);
+		in.stick_x = 75;
+		tv_scroll_keys(&sc, &in, 920, 12);
+		CHECK(sc.back == 0, "stick right moves one page newer: %d", sc.back);
 
 		memset(&sc, 0, sizeof(sc)); memset(&in, 0, sizeof(in));
 		in.stick_y = 60;

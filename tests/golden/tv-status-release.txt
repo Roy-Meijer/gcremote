@@ -1,43 +1,40 @@
 # status release 32x40
 {T}gcremote v0.1  {^}880Kbps {v}890Kbps|
-{K}Status      X:log Z:clear B:back|
+{K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
-|
 {D}Warning  {D}none|
-|
 {D}Saves    {O}unfinished: POKEMON RED|
-|
-{D}Devices  {G}disc       {V}ok|
-{D}         {G}flippy     {V}ok|
-{D}         {G}memcard-a  {V}ok|
-{D}         {O}sdcard-b not formatted|
-{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
-{D}         {G}gbplayer   {V}ok Metroid F|
-|
-|
+{L}Devices|
+   {G}disc        {V}0 bytes|
+   {G}flippy      {V}0 bytes|
+   {G}memcard-a   {V}0 bytes|
+   {O}sdcard-b    {O}unsupported|
+   {G}sdcard-sp2         {V}|
+               {V}29.7 GB free|
+   {G}gbplayer    {V}Metroid Fusion [A|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
-|
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}192.168.1.1|
-|
 {D}Version  {V}v0.1 (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
-{D}Config   {V}on sdcard-sp2|
+{D}Storage  {O}none|
+{D}SSH key  {V}SHA256:abcdef0123456789|
+         {V}abcdef0123456789abcdef0|
+         {V}1234|
 {D}Started  {V}unknown|
-# rows=29 log_rows=0 back=0 status=38/27 menu=0/0
+# rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # status release bottom 32x16
 {T}gcremote v0.1  {^}880Kbps {v}890Kbps|
-{K}Status 8-21/23    Z:clear B:back|
-{D}         {G}flippy     {V}ok|
-{D}         {G}memcard-a  {V}ok|
-{D}         {O}sdcard-b not formatted|
-{D}         {G}sdcard-sp2 {V}ok 29.7 GB|
-{D}         {G}gbplayer   {V}ok Metroid F|
-|
+{K}8-21/25   X:log  Z:clear  B:back|
+   {G}memcard-a   {V}0 bytes|
+   {O}sdcard-b    {O}unsupported|
+   {G}sdcard-sp2         {V}|
+               {V}29.7 GB free|
+   {G}gbplayer    {V}Metroid Fusion [A|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
@@ -46,4 +43,5 @@
 {D}Gateway  {V}192.168.1.1|
 {D}Version  {V}v0.1 (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
-# rows=16 log_rows=0 back=0 status=14/23 menu=0/0
+{D}Storage  {O}none|
+# rows=16 log_rows=0 back=0 status=14/25 menu=0/0

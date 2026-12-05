@@ -1,110 +1,94 @@
 # devices 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                        X:log  Z:clear  Y:settings  B:back|
+{K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
 {D}Error    {D}none|
-|
 {D}Warning  {D}none|
-|
 {D}Saves    {O}unfinished: POKEMON RED.sav on memcard-a|
-|
-{D}Devices  {G}flippy      {V}ok|
-{D}         {G}sdcard-a    {V}ok 12.4 GB free|
-{D}         {O}sdcard-sp2* {O}busy|
-{D}         {O}sdcard-b    not formatted|
-{D}         {O}mmce-sp2    not formatted|
-{D}         {G}disc        {V}ok|
-|
-|
-{D}Services {L}FTP on 2/3{D}  {S}SSH/SFTP/SCP on 1/2{D}  {G}SMB on 1/4{D}  {V}NetBIOS on|
-{D}Update   {V}v0.2 available|
-|
+{L}Devices|
+   {G}flippy      {V}0 bytes|
+   {G}sdcard-a             {V}12.4 GB free|
+   {O}sdcard-sp2  {V}0 bytes|
+   {O}sdcard-b    {O}unsupported format|
+   {O}mmce-sp2    {O}NTFS unsupported|
+   {O}disc        {V}Ikaruga [GIKP70]|
+{D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2{D}  {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}no release found|
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}192.168.1.1|
-|
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
-{D}Config   {V}config.ini on sdcard-sp2|
+{D}Storage  {V}flippy:/.gcremote|
+{D}SSH key  {V}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
 {D}Started  {V}unknown|
-# rows=28 log_rows=0 back=0 status=30/26 menu=0/0
+# rows=23 log_rows=0 back=0 status=30/21 menu=0/0
 # devices 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 1-14/23    Z:clear B:back|
+{K}1-14/25   X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
-|
 {D}Warning  {D}none|
-|
 {D}Saves    {O}unfinished: POKEMON RED|
-{D}Devices  {G}flippy      {V}ok|
-{D}         {G}sdcard-a    {V}ok 12.4 GB|
-{D}         {O}sdcard-sp2* {O}busy|
-{D}         {O}sdcard-b not formatted|
-{D}         {O}mmce-sp2 not formatted|
-{D}         {G}disc        {V}ok|
-|
+{L}Devices|
+   {G}flippy      {V}0 bytes|
+   {G}sdcard-a           {V}|
+               {V}12.4 GB free|
+   {O}sdcard-sp2  {V}0 bytes|
+   {O}sdcard-b    {O}unsupported|
+   {O}mmce-sp2    {O}NTFS unsupported|
+   {O}disc        {V}Ikaruga [GIKP70]|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
-# rows=16 log_rows=0 back=0 status=14/23 menu=0/0
+{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+# rows=16 log_rows=0 back=0 status=14/25 menu=0/0
 # devices 32 tall 32x30
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status      X:log Z:clear B:back|
+{K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
-|
 {D}Warning  {D}none|
-|
 {D}Saves    {O}unfinished: POKEMON RED|
-|
-{D}Devices  {G}flippy      {V}ok|
-{D}         {G}sdcard-a    {V}ok 12.4 GB|
-{D}         {O}sdcard-sp2* {O}busy|
-{D}         {O}sdcard-b not formatted|
-{D}         {O}mmce-sp2 not formatted|
-{D}         {G}disc        {V}ok|
-|
-|
+{L}Devices|
+   {G}flippy      {V}0 bytes|
+   {G}sdcard-a           {V}|
+               {V}12.4 GB free|
+   {O}sdcard-sp2  {V}0 bytes|
+   {O}sdcard-b    {O}unsupported|
+   {O}mmce-sp2    {O}NTFS unsupported|
+   {O}disc        {V}Ikaruga [GIKP70]|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
-{D}Update   {V}v0.2 available|
-|
+{D}Update   {V}no release found|
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}192.168.1.1|
-|
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
-{D}Config   {V}on sdcard-sp2|
+{D}Storage  {V}flippy:/.gcremote|
+{D}SSH key  {V}SHA256:abcdef0123456789|
+         {V}abcdef0123456789abcdef0|
+         {V}1234|
 {D}Started  {V}unknown|
-# rows=29 log_rows=0 back=0 status=28/27 menu=0/0
+# rows=27 log_rows=0 back=0 status=28/25 menu=0/0
 # devices none 32x30
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status      X:log Z:clear B:back|
+{K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
-|
 {D}Warning  {D}none|
-|
 {D}Saves    {O}unfinished: POKEMON RED|
-|
-{D}Devices  {D}none|
-|
-|
-|
-|
-|
-|
-|
+{L}Devices|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
-|
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}192.168.1.1|
-|
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
-{D}Config   {V}on sdcard-sp2|
+{D}Storage  {O}none|
+{D}SSH key  {V}SHA256:abcdef0123456789|
+         {V}abcdef0123456789abcdef0|
+         {V}1234|
 {D}Started  {V}unknown|
-# rows=29 log_rows=0 back=0 status=28/27 menu=0/0
+# rows=20 log_rows=0 back=0 status=28/18 menu=0/0

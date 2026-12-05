@@ -1,61 +1,53 @@
 # status sizes 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status      X:log Z:clear B:back|
+{K}          X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Error    {D}none|
-|
 {D}Warning  {D}none|
-|
 {D}Saves    {V}none pending|
-|
-{D}Devices  {G}flippy     {V}ok|
-{D}         {G}sdcard-a   {V}ok 11.5 GB|
-{D}         {G}memcard-a  {V}ok 1.9 MB|
-{D}         {G}memcard-b  {V}ok 59 blocks|
-{D}         {G}sdcard-sp2 {V}ok 3.7 GB|
-|
-|
-|
+{L}Devices|
+   {G}flippy      {V}|
+   {G}sdcard-a    {G}####{D}..{V} |
+               {V}11.5 GB free|
+   {G}memcard-a   {G}#####{D}.{V} |
+               {V}247 blocks free|
+   {G}memcard-b   {V}59 blocks|
+   {G}sdcard-sp2  {V}3.7 GB|
 {D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
 {D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
-|
 {D}Network  {V}Network adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}unknown|
-|
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}0:00:00|
-{D}Config   {O}defaults, no card|
+{D}Storage  {O}none|
+{D}SSH key  {V}SHA256:abcdef0123456789|
+         {V}abcdef0123456789abcdef0|
+         {V}1234|
 {D}Started  {V}unknown|
-# rows=29 log_rows=0 back=0 status=38/27 menu=0/0
+# rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # status sizes 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                        X:log  Z:clear  Y:settings  B:back|
+{K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
 {D}Error    {D}none|
-|
 {D}Warning  {D}none|
-|
 {D}Saves    {V}none pending|
-|
-{D}Devices  {G}flippy     {V}ok|
-{D}         {G}sdcard-a   {V}ok 29.7 GB, 11.5 GB free|
-{D}         {G}memcard-a  {V}ok 2043 blocks, 1.9 MB free|
-{D}         {G}memcard-b  {V}ok 59 blocks|
-{D}         {G}sdcard-sp2 {V}ok 3.7 GB|
-|
-|
-|
-{D}Services {L}FTP on 0/3{D}  {S}SSH/SFTP/SCP on 0/2{D}  {G}SMB on 0/4{D}  {V}NetBIOS on|
+{L}Devices|
+   {G}flippy      {V}|
+   {G}sdcard-a    {G}#####{D}...{V} 11.5 GB of 29.7 GB free|
+   {G}memcard-a   {G}#######{D}.{V} 247 of 2043 blocks free|
+   {G}memcard-b   {V}59 blocks|
+   {G}sdcard-sp2  {V}3.7 GB|
+{D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2{D}  {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
-|
 {D}Network  {V}Network adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}unknown|
-|
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}0:00:00|
-{D}Config   {O}defaults, no card|
+{D}Storage  {O}none|
+{D}SSH key  {V}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
 {D}Started  {V}unknown|
-# rows=28 log_rows=0 back=0 status=38/26 menu=0/0
+# rows=22 log_rows=0 back=0 status=38/20 menu=0/0

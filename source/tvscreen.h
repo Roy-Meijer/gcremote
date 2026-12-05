@@ -4,15 +4,15 @@
 #define TVSCREEN_H
 
 /* colours: bars and bands (background set, text white), text colours on black */
-#define C_TITLE      "\x1b[108m\x1b[37;1m"     /* bright white on the darkest navy (0,16,80): the title bar */
-#define C_KEY        "\x1b[109m\x1b[37;1m"     /* bright white on the medium dark blue (28,76,180): page bars, Activity bar */
+#define C_TITLE      "\x1b[108m\x1b[37;1m"     /* white on dark mint */
+#define C_KEY        "\x1b[109m\x1b[37;1m"     /* white on dark green */
 #define C_ACT        C_KEY
 #define C_NOTICE     "\x1b[110m\x1b[30m"       /* black on light grey (200,200,200): the update notice */
 #define C_LABEL      "\x1b[40m\x1b[36;1m"      /* bright cyan (also FTP) */
 #define C_FTP        C_LABEL
 #define C_VALUE      "\x1b[40m\x1b[37;1m"      /* bright white */
 #define C_DIM        "\x1b[40m\x1b[37m"        /* grey */
-#define C_GOOD       "\x1b[40m\x1b[32;1m"      /* bright green (also SMB) */
+#define C_GOOD       "\x1b[40m\x1b[32;1m"      /* mint (also SMB) */
 #define C_SMB        C_GOOD
 #define C_SSH        "\x1b[40m\x1b[35;1m"      /* bright magenta */
 #define C_WARN       "\x1b[40m\x1b[112m"       /* ORANGE text (224,96,0) on black */
@@ -35,7 +35,7 @@
 #endif
 #define TV_ROW_BYTES    512
 #define TV_MAX_FOLDERS  16
-#define TV_MENU_MAX     16
+#define TV_MENU_MAX     32
 
 enum { TV_PAGE_MAIN, TV_PAGE_STATUS, TV_PAGE_LOG };
 enum { TV_KEY_OTHER, TV_KEY_X, TV_KEY_B, TV_KEY_A, TV_KEY_Z };
@@ -49,22 +49,37 @@ enum { TV_LV_INFO = 1, TV_LV_WARN = 2, TV_LV_ERR = 3 };
 #define TV_PROTO_FTP 2
 #define TV_PROTO_SSH 3
 
+typedef enum { TV_DEV_READY, TV_DEV_DIM, TV_DEV_WARN, TV_DEV_READING, TV_DEV_COUNT } tv_device_state;
+typedef enum { TV_DISC_HIDDEN, TV_DISC_IDLE, TV_DISC_QUEUED, TV_DISC_CHECKING } tv_disc_check;
+
 typedef struct {
 	const char *name; int busy;
 	long long free_bytes;                      /* -1 unknown */
 	const char *note;                          /* cartridge game name or NULL */
-	int unformatted;                           /* a card that cannot be mounted: the status page only */
+	unsigned rom_read, rom_total;               /* bytes from an active GBA ROM read */
+	int unformatted;                           /* a card that cannot be mounted */
+	const char *fs;                            /* unformatted: the filesystem found on it ("NTFS"), "" none at all, NULL not known */
 	long long total_bytes;                     /* the size of the card, -1 unknown */
 	int blocks;                                /* a memory card: its size in blocks (59 .. 2043), else 0; free_bytes is then the free blocks * 8192 */
 	int start;                                 /* the card gcremote was started from (it holds config.ini, the SSH key and the backups): a `*` after its name */
+	tv_device_state state;
 } tv_folder;
-typedef struct { const char *label, *short_label, *text; int on, changed; const char *key, *help; } tv_menu_item;    /* text NULL = an on/off item; key: `section.key` of config.ini, help: one line about it (shown at the bottom while the row is highlighted) */
+typedef struct {
+	const char *label, *short_label, *text;
+	int on, changed;
+	const char *key, *help, *effects, *notice;
+} tv_menu_item;
+
+enum { TV_KB_LOWER, TV_KB_UPPER, TV_KB_SYMBOLS, TV_KB_IP };
+const char *tv_keyboard_row(int layout, int row);
+typedef struct { int automatic, negative, hours, minutes, summer, row; } tv_zone;
+void tv_zone_step(tv_zone *zone, int dir);
 
 typedef struct {
 	int cols, rows;                            /* the grid of tv_geometry */
 	const char *version, *build_mark, *git_hash;   /* "0.1", "" or "+", "a1b2c3d" */
 	int page;                                  /* TV_PAGE_* */
-	int net_ready; const char *status;         /* server_ready, status_text */
+	int net_ready; const char *status;
 	const char *ip, *host; int dhcp, netbios, smb, ftp, ssh, ssh_state;
 	int nfolders; tv_folder folders[TV_MAX_FOLDERS];
 	int ftp_n, ftp_max, ssh_n, ssh_max, smb_n, smb_max;
@@ -84,11 +99,17 @@ typedef struct {
 	const char *launch_path;                   /* what gcremote was started with, e.g. flippy:/Apps/gcremote-next.dol */
 	int conf_src; const char *conf_card;
 	int top;                                   /* status page: rows scrolled */
+	tv_disc_check disc_check;
 	/* settings page */
 	int menu_open, menu_sel, menu_top, menu_n, menu_restart;      /* menu_restart: saving the changes made now restarts gcremote (a changed setting that is not live) */ tv_menu_item menu[TV_MENU_MAX]; const char *menu_msg;
-	const char *ssh_key;
+	const char *ssh_key, *data_path;
+	int keyboard_open, keyboard_layout, keyboard_row, keyboard_col, keyboard_secret, keyboard_show;
+	const char *keyboard_title, *keyboard_text, *keyboard_msg;
+	const tv_zone *zone;
 	/* leave overlay */
-	int xfers_active, hold_ms, leave_open, leave_cancelled;      /* leave_open: 0 closed, 1 ask or hold, 2 waiting after A */
+	int xfers_active, hold_ms, leave_open, leave_cancelled;
+	int xfer_percent;                          /* -1 if no overall progress is known */
+	unsigned save_kinds;
 } tv_state;
 
 typedef struct {
@@ -163,10 +184,11 @@ int tv_menu_top(int sel_row, int top, int rows_shown, int total);    /* the smal
 int tv_xfers_active(const unsigned *last, int n, unsigned now_ms, unsigned window_ms);
 
 /* the one line of the TV when an install or a restart is asked while a transfer runs (it is shown for 5 seconds, nothing is done) */
-#define TV_NOTICE_BUSY      "Transfers running, try again when they are done"
+#define TV_NOTICE_BUSY      "Transfers or saves running, try again later"
 #define TV_NOTICE_MS        5000
 
 #define TV_LEAVE_HOLD_MS 5000
+enum { TV_SAVE_MCA, TV_SAVE_MCB, TV_SAVE_GB, TV_SAVE_GBA, TV_SAVE_VIRTUAL, TV_SAVE_COUNT };
 typedef enum { TV_LEAVE_NOW, TV_LEAVE_ASK, TV_LEAVE_HOLD, TV_LEAVE_GO } tv_leave_state;
 tv_leave_state tv_leave_step(int held_ms, int xfers, int saves);
 int tv_leave_secs(int held_ms);
@@ -174,16 +196,13 @@ int tv_leave_cells(int held_ms, int width);
 void tv_leave_counts(char *out, int n, int xfers, int saves, int with_running);
 void tv_busy_text(char *out, int n, int xfers, int saves);
 
-/* The START key of the console (5.9) as a state machine, so it can be tested without a console: `lk` is the Leave overlay (open, A pressed = waiting, the opening START let go = armed,
- * when the hold began, until when "Cancelled" shows). Called once per frame with the pad edges and the counts; the result is what main.c has to do. Nothing running leaves at once;
- * with something running a short START opens the overlay, the next START hold of 5 seconds leaves (TV_LK_EXIT_FORCE: on purpose, with a warning), letting go early cancels, A
- * waits for everything to finish and then leaves (TV_LK_EXIT), any other button closes the overlay (TV_LK_REDRAW). */
-typedef struct { int open, wait, armed; unsigned since, cancel_until; } tv_leave_ctx;
+/* The opening START press is not counted. Release resets the hold; B cancels waiting. */
+typedef struct { int open, armed; unsigned since; } tv_leave_ctx;
 enum { TV_LK_NONE, TV_LK_EXIT, TV_LK_EXIT_FORCE, TV_LK_REDRAW };
-int tv_leave_key(tv_leave_ctx *lk, int start_down, int a_down, int other_down, int start_held, unsigned now_ms, int xfers, int saves);
+int tv_leave_key(tv_leave_ctx *lk, int start_down, int back_down, int start_held, unsigned now_ms, int xfers, int saves);
 
 /* scrolling: held keys in, lines to move out; repeat and the C-stick speed live here */
-typedef struct { int up, down, left, right, stick_y; } tv_input;
+typedef struct { int up, down, left, right, stick_y, stick_x; } tv_input;
 typedef struct { int back; unsigned seen, last_key, next_rep; int prev_up, prev_down, prev_left, prev_right, prev_stick; } tv_scroll;
 int tv_scroll_keys(tv_scroll *sc, const tv_input *in, unsigned now_ms, int page);   /* 1 when back changed */
 void tv_scroll_follow(tv_scroll *sc, unsigned total_lines, unsigned now_ms);

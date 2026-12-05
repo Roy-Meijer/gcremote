@@ -1,6 +1,6 @@
 # log 200 back 0 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 187-200/200   B:back|
+{K}187-200/200              B: back|
  {Q:f}2{D} {V}entry 187|
  {D}>{V} FTP: entry 188|
  {Q:f}2{D} {V}entry 189|
@@ -18,7 +18,7 @@
 # rows=16 log_rows=14 back=0 status=0/0 menu=0/0
 # log 200 back 50 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 137-150/200   B:back|
+{K}137-150/200              B: back|
  {Q:f}2{D} {V}entry 137|
  {D}>{V} FTP: entry 138|
  {Q:f}2{D} {V}entry 139|
@@ -36,7 +36,7 @@
 # rows=16 log_rows=14 back=50 status=0/0 menu=0/0
 # log 200 back 9999 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-14/200      B:back|
+{K}1-14/200                 B: back|
  {Q:f}2{D} {V}entry 1|
  {D}>{V} FTP: entry 2|
  {Q:f}2{D} {V}entry 3|
@@ -54,7 +54,7 @@
 # rows=16 log_rows=14 back=186 status=0/0 menu=0/0
 # log 1500 back 0 (4 digit counts) 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log 1487-1500/1500        B:back|
+{K}1487-1500/1500           B: back|
  {Q:f}1{D} {V}entry number 1487|
  {Q:f}1{D} {V}entry number 1488|
  {Q:f}1{D} {V}entry number 1489|
@@ -72,7 +72,7 @@
 # rows=16 log_rows=14 back=0 status=0/0 menu=0/0
 # log 64x32 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 171-200 of 200 D-pad:lines  L/R:pages  B:back|
+{K}Log  171-200/200                                         B: back|
  {Q:f}2{D} {V}entry 171|
  {D}>{V} FTP: entry 172|
  {Q:f}2{D} {V}entry 173|
@@ -106,23 +106,24 @@
 # rows=32 log_rows=30 back=0 status=0/0 menu=0/0
 # log empty 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log empty                 B:back|
-# rows=2 log_rows=14 back=0 status=0/0 menu=0/0
+{K}                         B: back|
+{D}No log entries|
+# rows=3 log_rows=14 back=0 status=0/0 menu=0/0
 # log with the settings page open 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings         A:change B:back|
+{K}              START:save  B:back|
 |
 |
-|
-{T}>{D} {L}FTP                      {D}off|
+{T}>{D} {L}FTP               {D}Off|
   {V}Save|
 |
-{L} Version   {V}v0.1+{D} (a1b2c3d)|
-{L} SSH key|
- {D}SHA256:abcdef0123456789abcdef01|
- {D}23456789abcdef01234|
+|
+|
+{K} About FTP                      |
 |
 |
 |
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/8
+|
+|
+ {D}|
+# rows=16 log_rows=0 back=0 status=0/0 menu=5/2

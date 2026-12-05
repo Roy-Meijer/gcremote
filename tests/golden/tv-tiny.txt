@@ -1,10 +1,10 @@
 # tiny 32x8
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
+{K}X:status{K}  Y:settings  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {G}disc {G}gcloader {G}flippy|
-        {G}memcard-a {D}+5 more|
+{D}Devices {G}disc {G}gcloader {D}+7 more|
+{K}Activity                        |
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0

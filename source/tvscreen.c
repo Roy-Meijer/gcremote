@@ -230,31 +230,23 @@ tv_leave_state tv_leave_step(int held_ms, int xfers, int saves)
 	return TV_LEAVE_HOLD;
 }
 
-int tv_leave_key(tv_leave_ctx *c, int start_down, int a_down, int other_down, int start_held, unsigned now, int xf, int sv)
+int tv_leave_key(tv_leave_ctx *c, int start_down, int back_down, int start_held, unsigned now, int xf, int sv)
 {
 	if (!c->open) {
 		if (!start_down) return TV_LK_NONE;
 		if (tv_leave_step(0, xf, sv) == TV_LEAVE_NOW) return TV_LK_EXIT;
-		c->open = 1; c->wait = 0; c->armed = 0; c->since = 0; c->cancel_until = 0;
+		*c = (tv_leave_ctx){ .open = 1 };
 		return TV_LK_REDRAW;
 	}
+	if (back_down) { *c = (tv_leave_ctx){0}; return TV_LK_REDRAW; }
+	if (!xf && !sv) { *c = (tv_leave_ctx){0}; return TV_LK_EXIT; }
 	if (!start_held) {
-		c->armed = 1;                                                     /* the press that opened the overlay never counts: only the next one starts the hold */
-		if (c->since) { c->since = 0; c->cancel_until = now + 2000; }
-	} else if (c->armed && !c->since) c->since = now ? now : 1;
-	int hold = c->since ? (int)(now - c->since) : 0;
-	switch (tv_leave_step(hold, xf, sv)) {
-	case TV_LEAVE_GO:
-		c->open = 0; c->since = 0;
-		return TV_LK_EXIT_FORCE;
-	case TV_LEAVE_NOW:
-		c->since = 0; c->armed = 0;
-		if (c->wait || start_down) { c->open = 0; return TV_LK_EXIT; }
-		break;
-	default: break;
+		c->armed = 1;
+		if (c->since) { c->since = 0; return TV_LK_REDRAW; }
+	} else if (c->armed) {
+		if (!c->since) c->since = now ? now : 1;
+		if (now - c->since >= TV_LEAVE_HOLD_MS) { *c = (tv_leave_ctx){0}; return TV_LK_EXIT_FORCE; }
 	}
-	if (a_down) c->wait = 1;
-	else if (other_down) { c->open = 0; c->wait = 0; c->since = 0; return TV_LK_REDRAW; }
 	return TV_LK_NONE;
 }
 
@@ -439,6 +431,19 @@ static void wrapped(sink *s, const char *label, int indent, const char *colour, 
 	}
 }
 
+static void status_value(sink *s, const char *label, const char *value)
+{
+	int room = s->w - LABEL_WS;
+	if (room <= 0) { sput(s, label); return; }
+	while (*value) {
+		int len = (int)strlen(value);
+		if (len > room) len = room;
+		sputf(s, "%s" C_VALUE "%.*s", label, len, value);
+		value += len;
+		label = "         ";
+	}
+}
+
 /* ---------- the top bar ---------- */
 
 void tv_title_row(char *out, size_t n, const tv_state *st, int w)
@@ -458,33 +463,29 @@ void tv_title_row(char *out, size_t n, const tv_state *st, int w)
 	pad_to(out, n, w);
 }
 
-/* The key legend is RIGHT aligned to the end of the bar on every page (item 14): the page name (or the status text) at the left, dropped when the legend needs the room. `legend`
- * holds colour codes, `llen` is its visible length. Keys come in the same order everywhere: the page's own keys first, then Y:settings, START or B last; the items of a legend are
- * separated by two spaces from 64 columns, by one in the tight modes (gap()). */
-static void legend_bar(char *out, size_t n, int w, const char *left, const char *legend, int llen)
+/* Keep the button hints together at the right edge and the scroll range at the left. */
+static void legend_bar(char *out, size_t n, int w, const char *const *items, int count, const char *name, const char *position)
 {
-	int ll = (int)strlen(left);
-	if (left[0] && ll + 1 + llen <= w) snprintf(out, n, C_KEY "%s%*s%s", left, w - ll - llen, "", legend);
-	else snprintf(out, n, C_KEY "%*s%s", w - llen > 0 ? w - llen : 0, "", legend);
+	const char *range = position ? position : "";
+	char left[64];
+	if (w >= 64 && name) snprintf(left, sizeof(left), "%s%s%s", name, *range ? "  " : "", range);
+	else snprintf(left, sizeof(left), "%s", range);
+	int length = (int)strlen(left), room = w - length - !!length, used = 0;
+	for (int i = 0; i < count; i++) used += vis_len(items[i]);
+	int gap = used + 2 * (count - 1) <= room ? 2 : 1;
+	while (count > 1 && used + gap * (count - 1) > room) { used -= vis_len(*items++); count--; }
+	int pad = w - length - used - gap * (count - 1);
+	snprintf(out, n, C_KEY "%s%*s", left, pad > 0 ? pad : !!length, "");
+	for (int i = 0; i < count; i++) addf(out, n, "%*s%s", i ? gap : 0, "", items[i]);
 	pad_to(out, n, w);
 }
 
-/* page bar: left text, then the first right part that fits with one space between; exactly w wide */
-static void page_bar(char *out, size_t n, int w, const char *left, const char *const *rights, int nr)
-{
-	const char *r = "";
-	for (int i = 0; i < nr; i++) if ((int)strlen(left) + 1 + (int)strlen(rights[i]) <= w) { r = rights[i]; break; }
-	if (r[0]) snprintf(out, n, C_KEY "%s%*s%s", left, w - (int)strlen(left) - (int)strlen(r), "", r);
-	else snprintf(out, n, C_KEY "%s", left);
-	pad_to(out, n, w);
-}
-
-static void top_bar(tv_screen *o, int rows, int w, const tv_state *st, const char *left, const char *const *rights, int nr)
+static void top_bar(tv_screen *o, int rows, int w, const tv_state *st, const char *const *items, int count, const char *name, const char *position)
 {
 	char t[TEXT_BYTES];
 	tv_title_row(t, sizeof(t), st, w);
 	put_raw(o, rows, w, t);
-	page_bar(t, sizeof(t), w, left, rights, nr);
+	legend_bar(t, sizeof(t), w, items, count, name, position);
 	put_raw(o, rows, w, t);
 }
 
@@ -605,7 +606,12 @@ static void emit_log(tv_screen *o, int rows, int w, const char *log, int end, in
 
 #define LOGS_ROWS 64
 
-static int shown_folder(const tv_state *st, int i) { return !st->folders[i].unformatted; }
+static const char *folder_color(const tv_folder *f, int blink)
+{
+	if (f->state == TV_DEV_READING) return blink ? C_GOOD : C_DIM;
+	if (f->busy || f->unformatted || f->state == TV_DEV_WARN) return C_WARN;
+	return f->state == TV_DEV_DIM ? C_DIM : C_GOOD;
+}
 
 /* the gap between the items of a line (Devices names, Clients squares, key line items): two spaces from 64 columns, one in the tight 32 / 36 column modes */
 static int gap(int w) { return w >= 64 ? 2 : 1; }
@@ -615,16 +621,14 @@ static int gap(int w) { return w >= 64 ? 2 : 1; }
 static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_ROW_BYTES], int cap)
 {
 	int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, avail = w - LABEL_W, sep = gap(w);
-	int idx[TV_MAX_FOLDERS], n = 0;
-	for (int i = 0; i < nf; i++) if (shown_folder(st, i)) idx[n++] = i;
+	int n = nf;
 	if (maxrows > cap) maxrows = cap;
-	if (n == 0) { snprintf(out[0], TV_ROW_BYTES, C_DIM "Devices " C_DIM "none"); return 1; }
-	int rowstart[8] = { 0 }, nr = 1, used = 0, i;
+	if (n == 0) { snprintf(out[0], TV_ROW_BYTES, C_DIM "Devices"); return 1; }
+	int rowstart[TV_MAX_FOLDERS] = { 0 }, nr = 1, used = 0, i;
 	int len[TV_MAX_FOLDERS];
 	for (i = 0; i < n; i++) {
-		int l = (int)strlen(st->folders[idx[i]].name);
-		if (l > 10) l = 10;
-		len[i] = l + (st->folders[idx[i]].busy ? 1 : 0) + (st->folders[idx[i]].start ? 1 : 0);      /* the start card mark costs one cell, on that name only */
+		const tv_folder *f = &st->folders[i];
+		len[i] = (int)strlen(f->name) + !!f->start;
 	}
 	for (i = 0; i < n; i++) {
 		int after = used + (used ? sep : 0) + len[i];
@@ -650,8 +654,8 @@ static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_R
 		char t[TEXT_BYTES];
 		snprintf(t, sizeof(t), "%s", r == 0 ? C_DIM "Devices " : "        ");
 		for (int k = from; k < to; k++) {
-			const tv_folder *f = &st->folders[idx[k]];
-			addf(t, sizeof(t), "%s%s%.10s%s%s", k > from ? SEP(w) : "", f->busy ? C_WARN : C_GOOD, f->name, f->busy ? "*" : "", f->start ? C_VALUE "*" : "");
+			const tv_folder *f = &st->folders[k];
+			addf(t, sizeof(t), "%s%s%s%s", k > from ? SEP(w) : "", folder_color(f, st->blink), f->name, f->start ? C_VALUE "*" : "");
 		}
 		if (r == nr - 1 && left > 0) addf(t, sizeof(t), "%s" C_DIM "+%d more", to > from ? SEP(w) : "", left);
 		snprintf(out[r], TV_ROW_BYTES, "%s", t);
@@ -670,18 +674,16 @@ static int clients_block(const tv_state *st, int w, char *out, size_t n)
 	return any;
 }
 
-/* the home page bar (item 14): `Home` at the left when there is room (36 columns and up), the legend `X:status  Y:settings  START:exit` right aligned (30 characters, 32 from 64 columns:
- * two spaces between the items); the blinking frame sits behind X:status (5.8) */
 static void key_line(const tv_state *st, int w, char *out, size_t n)
 {
 	const char *frame = "";
 	if (st->blink && st->err_new) frame = C_FRAME_ERR;
 	else if (st->blink && st->warn_new) frame = C_FRAME_WARN;
-	const char *sep = w >= 64 ? "  " : " ";
-	char legend[256];
-	if (frame[0]) snprintf(legend, sizeof(legend), "%sX:status" C_KEY "%sY:settings%sSTART:exit", frame, sep, sep);
-	else snprintf(legend, sizeof(legend), "X:status%sY:settings%sSTART:exit", sep, sep);
-	legend_bar(out, n, w, "Home", legend, 8 + 2 * (int)strlen(sep) + 10 + 10);
+	char status[64];
+	snprintf(status, sizeof(status), "%sX:status" C_KEY, frame);
+	const char *items[] = { status, "Y:settings", "START:exit" };
+	if (w < 30) { items[1] = "Y:setup"; items[2] = "START:exit"; }
+	legend_bar(out, n, w, items, 3, "Home", NULL);
 }
 
 static void notice_row(const tv_state *st, int w, char *out, size_t n)
@@ -725,28 +727,21 @@ static int net_block(const tv_state *st, int w, char out[][TV_ROW_BYTES], int ca
 
 static void main_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
-	char net[6][TV_ROW_BYTES], dev[4][TV_ROW_BYTES], cl[TV_ROW_BYTES], t[TEXT_BYTES];
-	/* nothing moves (item 10): the notice row is always there (blank without an update) and the Devices block always has the same number of rows (2, 1 from 64 columns, where six
-	 * names fit one row; blank rows when there are fewer), so a card coming or going or an update coming never shifts the rows below */
-	int dev_rows = w >= 64 ? 1 : 2;
-	int nn = net_block(st, w, net, 6), nd = devices_block(st, w, dev_rows, dev, 4);
-	while (nd < dev_rows) dev[nd++][0] = 0;
+	char net[6][TV_ROW_BYTES], dev[TV_MAX_FOLDERS][TV_ROW_BYTES], cl[TV_ROW_BYTES], t[TEXT_BYTES];
 	int have_notice = st->update_tag && st->update_tag[0] && !st->update_hidden;
+	int nn = net_block(st, w, net, 6);
+	int nd = devices_block(st, w, TV_MAX_FOLDERS, dev, TV_MAX_FOLDERS);
 	int have_cl = clients_block(st, w, cl, sizeof(cl)), host_row = st->net_ready;
-	/* fitting rule: while fewer than LOG_MIN log rows are left, D2 no Clients row, D3 no Host row (the notice row and the devices rows are fixed) */
-	for (int step = 0; step < 4; step++) {
-		int used = 2 + 1 + nn + nd + (have_cl ? 1 : 0) + 1;
-		if (rows - used >= LOG_MIN || step == 3) break;
-		if (step == 1) have_cl = 0;
-		else if (step == 2 && host_row && nn > 0) { memmove(net[0], net[1], (size_t)(nn - 1) * TV_ROW_BYTES); nn--; host_row = 0; }
-	}
+	int left = rows - (3 + have_notice + nn + nd);
+	if (left <= LOG_MIN) have_cl = 0;
+	if (left < LOG_MIN && host_row && nn > 0) { memmove(net[0], net[1], (size_t)(--nn) * TV_ROW_BYTES); left++; }
+	if (left < 1) nd = devices_block(st, w, rows - 4 - have_notice - nn > 0 ? rows - 4 - have_notice - nn : 1, dev, TV_MAX_FOLDERS);
 	key_line(st, w, t, sizeof(t));
 	char tt[TEXT_BYTES];
 	tv_title_row(tt, sizeof(tt), st, w);
 	put_raw(o, rows, w, tt);
 	put_raw(o, rows, w, t);
 	if (have_notice) { notice_row(st, w, t, sizeof(t)); put_raw(o, rows, w, t); }
-	else put_raw(o, rows, w, "");
 	for (int i = 0; i < nn; i++) put_raw(o, rows, w, net[i]);
 	for (int i = 0; i < nd; i++) put_raw(o, rows, w, dev[i]);
 	if (have_cl) put_raw(o, rows, w, cl);
@@ -773,7 +768,7 @@ static void put_at(tv_screen *o, int rows, int w, int idx, const char *text)
 
 static void log_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
-	const char *log = st->log ? st->log : "", *hash = st->git_hash ? st->git_hash : "";
+	const char *log = st->log ? st->log : "";
 	int len = log_len(log), total = log_entries(log, len), area = rows - 2;
 	if (area < 0) area = 0;
 	/* how many entries from the oldest fit the page: the most that can be scrolled back is the rest */
@@ -796,22 +791,14 @@ static void log_page(const tv_state *st, tv_screen *o, int rows, int w)
 	emit_log(o, rows, w, log, end, area, 1, &shown);
 	int a = b - shown + 1;
 	if (a < 1) a = 1;
-	char left[96], l1[96], l2[96], l3[96], t[TEXT_BYTES];
-	const char *right = "B:back";
-	if (!total) snprintf(left, sizeof(left), "Log empty");
-	else {
-		snprintf(l1, sizeof(l1), "Log %s  lines %d-%d of %d", hash, a, b, total);
-		snprintf(l2, sizeof(l2), "Log %s %d-%d/%d", hash, a, b, total);
-		snprintf(l3, sizeof(l3), "Log %d-%d/%d", a, b, total);
-		const char *wide_r = "D-pad:lines  L/R:pages  B:back", *tight_r = "D-pad:lines L/R:pages B:back", *lr = w >= 64 ? wide_r : tight_r;
-		if (hash[0] && (int)strlen(l1) + 1 + (int)strlen(lr) <= w) { snprintf(left, sizeof(left), "%s", l1); right = lr; }
-		else if (hash[0] && (int)strlen(l2) + 1 + 6 <= w) snprintf(left, sizeof(left), "%s", l2);
-		else snprintf(left, sizeof(left), "%s", l3);
-	}
+	char position[32] = "", t[TEXT_BYTES];
+	const char *items[] = { "B: back" };
+	if (total && (a > 1 || b < total)) snprintf(position, sizeof(position), "%d-%d/%d", a, b, total);
 	tv_title_row(t, sizeof(t), st, w);
 	put_at(o, rows, w, 0, t);
-	page_bar(t, sizeof(t), w, left, &right, 1);
+	legend_bar(t, sizeof(t), w, items, 1, "Log", position);
 	put_at(o, rows, w, 1, t);
+	if (!total && area) put_raw(o, rows, w, C_DIM "No log entries");
 	o->log_rows = area; o->back = back;
 }
 
@@ -823,7 +810,6 @@ static void count_part(char *out, size_t n, unsigned c, const char *one, const c
 	else snprintf(out, n, "%u %s", c, c == 1 ? one : many);
 }
 
-static void blank_row(sink *s, int blanks) { if (blanks) sput(s, ""); }
 
 typedef struct { char text[64]; int len; } svc_item;
 
@@ -839,9 +825,7 @@ static void svc_add(svc_item *it, int *n, const char *colour, const char *fmt, .
 	x->len = (int)strlen(plain);
 }
 
-#define STATUS_DEV_ROWS 6
-
-static void status_body(const tv_state *st, sink *s, int blanks)
+static void status_body(const tv_state *st, sink *s)
 {
 	int w = s->w;
 	char t[TEXT_BYTES], a[48], b[48];
@@ -857,108 +841,98 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 		for (int kind = 0; kind < 2; kind++) {
 			const char *label = kind ? C_DIM "Warning  " : C_DIM "Error    ", *text = kind ? st->last_warn : st->last_err, *col = kind ? C_WARN : C_MARK_ERR;
 			unsigned secs = kind ? st->last_warn_s : st->last_err_s;
-			if (!text || !text[0]) { sputf(s, "%s" C_DIM "none", label); sput(s, ""); continue; }
+			if (!text || !text[0]) { sputf(s, "%s" C_DIM "none", label); continue; }
 			char stamp[24];
 			tv_fmt_uptime(stamp, secs);
 			int off[8], ln[8], first = w - LABEL_WS - (int)strlen(stamp) - 1, np = wrap_text(text, (int)strlen(text), first > 1 ? first : 1, w - LABEL_WS, off, ln, 8);
 			sputf(s, "%s" C_DIM "%s %s%.*s", label, stamp, col, ln[0], text + off[0]);
 			if (np > 1) { int l2 = ln[1]; if (np > 2 && l2 > w - LABEL_WS - 3) l2 = w - LABEL_WS - 3; sputf(s, "         %s%.*s%s", col, l2 > 0 ? l2 : 0, text + off[1], np > 2 ? "..." : ""); }
-			else sput(s, "");
 		}
 		/* one row, always: the unfinished save is cut to the row (nothing moves when it comes or goes, item 10) */
 		if (st->save_note && st->save_note[0]) sputf(s, C_DIM "Saves    " C_WARN "unfinished: %.*s", w - LABEL_WS - 12 > 0 ? w - LABEL_WS - 12 : 0, st->save_note);
 		else if (st->saves_writing > 0) sputf(s, C_DIM "Saves    " C_WARN "writing now");
 		else sputf(s, C_DIM "Saves    " C_VALUE "none pending");
 	}
-	blank_row(s, blanks);
 	/* devices */
 	{
-		int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, pad = 0, first_idx = s->idx;
-		int any_start = 0;
-		for (int i = 0; i < nf; i++) { int l = (int)strlen(st->folders[i].name); if (l > 10) l = 10; if (st->folders[i].busy) l++; if (st->folders[i].start) { l++; any_start = 1; } if (l > pad) pad = l; }
-		if (pad > 12) pad = 12;
-		if (nf == 0) sputf(s, C_DIM "Devices  " C_DIM "none");
+		int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders;
+		const char *check = st->disc_check == TV_DISC_QUEUED ? "Disc check queued" :
+		                    st->disc_check == TV_DISC_CHECKING ? "Checking disc" : "";
+		int gap = w - 7 - (int)strlen(check);
+		if (*check && gap > 0) sputf(s, C_LABEL "Devices%*s" C_VALUE "%s", gap, "", check);
+		else sput(s, C_LABEL "Devices");
 		for (int i = 0; i < nf; i++) {
 			const tv_folder *f = &st->folders[i];
-			const char *label = i == 0 ? C_DIM "Devices  " : C_DIM "         ";
-			int room = w - LABEL_WS - pad - 1;
-			char nm[16];
-			snprintf(nm, sizeof(nm), "%.10s%s%s", f->name, f->busy ? "*" : "", f->start ? "*" : "");
+			char name[64], size[24], total[24];
+			snprintf(name, sizeof(name), "   %s%s%s", folder_color(f, st->blink), f->name, f->start ? C_VALUE "*" : "");
+			int pad = 15 - vis_len(name), bar = w >= 64 ? 8 : 6;
+			if (f->rom_total) {
+				unsigned percent = f->rom_read >= f->rom_total ? 100 : (unsigned)((100ULL * f->rom_read) / f->rom_total);
+				sputf(s, "%s%*s" C_VALUE "Reading ROM %u%%", name, pad, "", percent);
+				continue;
+			}
+			if (f->note && f->note[0]) { sputf(s, "%s%*s" C_VALUE "%s", name, pad, "", f->note); continue; }
 			if (f->unformatted) {
-				const char *word = "not formatted";
-				if (LABEL_WS + pad + 1 + 13 <= w) sputf(s, "%s" C_WARN "%-*s %s", label, pad, nm, word);
-				else if (LABEL_WS + (int)strlen(nm) + 1 + 13 <= w) sputf(s, "%s" C_WARN "%s %s", label, nm, word);
-				else { sputf(s, "%s" C_WARN "%s", label, nm); sputf(s, "           " C_WARN "%s", word); }
-			} else if (f->busy) {
-				sputf(s, "%s" C_WARN "%-*s " C_WARN "busy", label, pad, nm);
+				char what[32];
+				if (f->fs && f->fs[0]) snprintf(what, sizeof(what), "%s unsupported", f->fs);
+				else snprintf(what, sizeof(what), "%s", f->fs ? "not formatted" : w >= 64 ? "unsupported format" : "unsupported");
+				sputf(s, "%s%*s" C_WARN "%s", name, pad, "", what);
+				continue;
+			}
+			if (f->state != TV_DEV_READY) { sput(s, name); continue; }
+			long long bytes = f->blocks > 0 ? (long long)f->blocks * 8192 : f->total_bytes;
+			if (f->blocks > 0) snprintf(total, sizeof(total), "%d blocks", f->blocks);
+			else tv_fmt_size(total, bytes);
+			if (f->free_bytes < 0) { sputf(s, "%s%*s" C_VALUE "%s", name, pad, "", total); continue; }
+			char longer[56], shorter[32];                  /* "1.8 GB of 1.8 GB free", "9 of 59 blocks free"; "1.8 GB free" when it does not fit */
+			if (f->blocks > 0) {
+				snprintf(longer, sizeof(longer), "%lld of %d blocks free", f->free_bytes / 8192, f->blocks);
+				snprintf(shorter, sizeof(shorter), "%lld blocks free", f->free_bytes / 8192);
 			} else {
-				char det[96], size[24], tot[24];
-				det[0] = 0;
-				if (f->note && f->note[0]) snprintf(det, sizeof(det), "ok %s", f->note);
-				else if (f->blocks > 0) {                                     /* a memory card: `ok 2043 blocks, 1.9 MB free`, shorter while it does not fit */
-					char l1[64], l2[64], l3[64], l2b[64];
-					tv_fmt_size(size, f->free_bytes);
-					snprintf(l1, sizeof(l1), "ok %d blocks, %s free", f->blocks, size);
-					snprintf(l2, sizeof(l2), "ok %s free", size);
-					snprintf(l3, sizeof(l3), "ok %d blocks", f->blocks);
-					snprintf(l2b, sizeof(l2b), "ok %s", size);
-					if (f->free_bytes < 0) snprintf(det, sizeof(det), "%s", (int)strlen(l3) <= room ? l3 : "ok");
-					else snprintf(det, sizeof(det), "%s", (int)strlen(l1) <= room ? l1 : (int)strlen(l2) <= room ? l2 : (int)strlen(l2b) <= room ? l2b : "ok");
-				}
-				else if (f->free_bytes >= 0 || f->total_bytes > 0) {          /* an SD card: `ok 29.8 GB, 12.4 GB free`, then `ok 12.4 GB free`, `ok 12.4 GB`, `ok` */
-					char l1[64], l2[64], l3[64];
-					tv_fmt_size(size, f->free_bytes);
-					tv_fmt_size(tot, f->total_bytes);
-					snprintf(l1, sizeof(l1), "ok %s, %s free", tot, size);
-					snprintf(l2, sizeof(l2), "ok %s free", size);
-					snprintf(l3, sizeof(l3), "ok %s", f->free_bytes >= 0 ? size : tot);
-					if (f->free_bytes < 0) snprintf(det, sizeof(det), "%s", (int)strlen(l3) <= room ? l3 : "ok");           /* the size is known before the first free space read has finished */
-					else if (f->total_bytes > 0 && (int)strlen(l1) <= room) snprintf(det, sizeof(det), "%s", l1);
-					else snprintf(det, sizeof(det), "%s", (int)strlen(l2) <= room ? l2 : (int)strlen(l3) <= room ? l3 : "ok");
-				} else snprintf(det, sizeof(det), "ok");
-				if ((int)strlen(det) > room && room > 0) det[room] = 0;
-				sputf(s, "%s" C_GOOD "%-*s " C_VALUE "%s", label, pad, nm, det);
+				tv_fmt_size(size, f->free_bytes);
+				snprintf(shorter, sizeof(shorter), "%s free", size);
+				if (bytes > 0) snprintf(longer, sizeof(longer), "%s of %s free", size, total);
+				else snprintf(longer, sizeof(longer), "%s", shorter);
+			}
+			int used = bytes > f->free_bytes ? (int)(((bytes - f->free_bytes) * bar + bytes / 2) / bytes) : 0;
+			if (bytes > 0) snprintf(t, sizeof(t), "%s%*s" C_GOOD "%.*s" C_DIM "%.*s" C_VALUE " ", name, pad, "", used, "########", bar - used, "........");
+			else snprintf(t, sizeof(t), "%s%*s" C_VALUE, name, pad + bar + 1, "");
+			int at = vis_len(t);
+			const char *one = at + (int)strlen(longer) <= w ? longer : at + (int)strlen(shorter) <= w ? shorter : NULL;
+			if (one) {
+				addf(t, sizeof(t), "%s", one);
+				sput(s, t);
+			} else {
+				sput(s, t);
+				sputf(s, "%15s" C_VALUE "%s", "", 15 + (int)strlen(longer) <= w ? longer : shorter);
 			}
 		}
-		/* the block always takes the rows of the most devices that can be there at once (one per slot: flippy or gcloader, slot A, slot B, serial port 2, disc, the GBA), so a
-		 * card coming or going does not move the rows below (item 10) */
-		for (int k = s->idx - first_idx; k < STATUS_DEV_ROWS; k++) sput(s, "");
-		/* what the `*` after a name means: one row, always there (blank without a start card) */
-		if (any_start) sputf(s, C_DIM "         " C_VALUE "*" C_DIM " %s", w >= 64 ? "start card (settings, backups)" : "start card");
-		else sput(s, "");
 	}
-	blank_row(s, blanks);
 	/* services */
 	{
-		svc_item it[5], alt[5];
-		int n = 0, na = 0;
-		for (int pass = 0; pass < 2; pass++) {
-			svc_item *x = pass ? alt : it;
-			int *c = pass ? &na : &n;
-			const char *ssh_name = pass ? "SSH/SFTP/SCP" : "SSH";
+		svc_item it[5];
+		int n = 0;
+		{
+			svc_item *x = it;
+			int *c = &n;
 			if (st->ftp) { if (st->net_ready) svc_add(x, c, C_FTP, "FTP on %d/%d", st->ftp_n, st->ftp_max); else svc_add(x, c, C_FTP, "FTP on"); }
 			else svc_add(x, c, C_DIM, "FTP off");
 			if (!st->ssh) svc_add(x, c, C_DIM, "SSH off");
 			else if (st->ssh_state < 0) svc_add(x, c, C_WARN, "SSH failed");
-			else if (st->net_ready) svc_add(x, c, C_SSH, "%s on %d/%d", ssh_name, st->ssh_n, st->ssh_max);
-			else svc_add(x, c, C_SSH, "%s on", ssh_name);
+			else if (st->net_ready) svc_add(x, c, C_SSH, "SSH on %d/%d", st->ssh_n, st->ssh_max);
+			else svc_add(x, c, C_SSH, "SSH on");
 			if (st->smb) { if (st->net_ready) svc_add(x, c, C_SMB, "SMB on %d/%d", st->smb_n, st->smb_max); else svc_add(x, c, C_SMB, "SMB on"); }
 			else svc_add(x, c, C_DIM, "SMB off");
 			svc_add(x, c, st->netbios ? C_VALUE : C_DIM, st->netbios ? "NetBIOS on" : "NetBIOS off");
 		}
-		int total = 0;
-		for (int i = 0; i < na; i++) total += alt[i].len + (i ? 2 : 0);
-		svc_item *use = total <= w - LABEL_WS ? alt : it;
-		int cnt = use == alt ? na : n, used = 0;
+		int used = 0;
 		char row[TEXT_BYTES];
 		snprintf(row, sizeof(row), C_DIM "Services ");
-		int first = 1;
-		for (int i = 0; i < cnt; i++) {
-			int after = used + (used ? 2 : 0) + use[i].len;
-			if (used && after > w - LABEL_WS) { sput(s, row); snprintf(row, sizeof(row), C_DIM "         "); used = 0; after = use[i].len; first = 1; }
-			addf(row, sizeof(row), "%s%s", used ? C_DIM "  " : "", use[i].text);
+		for (int i = 0; i < n; i++) {
+			int after = used + (used ? 2 : 0) + it[i].len;
+			if (used && after > w - LABEL_WS) { sput(s, row); snprintf(row, sizeof(row), C_DIM "         "); used = 0; after = it[i].len; }
+			addf(row, sizeof(row), "%s%s", used ? C_DIM "  " : "", it[i].text);
 			used = after;
-			(void)first;
 		}
 		sput(s, row);
 		{
@@ -967,18 +941,14 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 			if (!tag) { snprintf(tagbuf, sizeof(tagbuf), "v%s", st->version ? st->version : ""); tag = tagbuf; }
 			if (st->update_tag && st->update_tag[0]) snprintf(u, sizeof(u), "%s available", st->update_tag);
 			else if (st->update_mode == 0) snprintf(u, sizeof(u), "off");
-			else {
-				const char *mode = st->update_mode == 2 ? "auto" : "prompt";
-				if (st->update_check == 0 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, not checked yet", mode);
-				else if (st->update_check == 2 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, no release found", mode);
-				else if (st->update_check < 0 && !(st->update_latest && st->update_latest[0])) snprintf(u, sizeof(u), "%s, check failed", mode);
-				else if (st->update_newer) snprintf(u, sizeof(u), "%s, %s pending", mode, tag);
-				else snprintf(u, sizeof(u), "%s, latest %s", mode, tag);
-			}
+			else if (st->update_check < 0) snprintf(u, sizeof(u), "check failed");
+			else if (st->update_check == 2) snprintf(u, sizeof(u), "no release found");
+			else if (st->update_check == 0) snprintf(u, sizeof(u), "not checked yet");
+			else if (st->update_newer) snprintf(u, sizeof(u), "%s pending", tag);
+			else snprintf(u, sizeof(u), "up to date");
 			sputf(s, C_DIM "Update   " C_VALUE "%.*s", w - LABEL_WS > 0 ? w - LABEL_WS : 0, u);
 		}
 	}
-	blank_row(s, blanks);
 	/* network */
 	{
 		if (!st->net_ready) wrapped(s, "Network  ", LABEL_WS, C_WARN, st->status ? st->status : "", 2);
@@ -990,33 +960,16 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 			sputf(s, C_DIM "Gateway  " C_VALUE "%s", st->gateway && st->gateway[0] ? st->gateway : "unknown");
 		}
 	}
-	blank_row(s, blanks);
 	/* about */
 	{
-		char up[24], text[96];
+		char up[24];
 		tv_fmt_uptime(up, st->uptime_s);
 		sputf(s, C_DIM "Version  " C_VALUE "v%s%s (%s)", st->version ? st->version : "", st->build_mark ? st->build_mark : "", st->git_hash ? st->git_hash : "");
 		sputf(s, C_DIM "Uptime   " C_VALUE "%s", up);
-		const char *card = st->conf_card ? st->conf_card : "";
-		int room = w - LABEL_WS;
-		const char *col = C_VALUE;
-		if (st->conf_src == TV_CONF_LOADED) {
-			snprintf(text, sizeof(text), "config.ini on %s", card);
-			if ((int)strlen(text) > room) snprintf(text, sizeof(text), "on %s", card);
-		} else if (st->conf_src == TV_CONF_RESTORED) {
-			snprintf(text, sizeof(text), "config.ini restored, on %s", card);
-			if ((int)strlen(text) > room) snprintf(text, sizeof(text), "restored, on %s", card);
-		} else if (st->conf_src == TV_CONF_FIRST) snprintf(text, sizeof(text), "defaults, first start");
-		else { snprintf(text, sizeof(text), "defaults, no card"); col = C_WARN; }
-		sputf(s, C_DIM "Config   %s%.*s", col, room > 0 ? room : 0, text);
-		{                                                                      /* what gcremote was started with, cut in the middle when it does not fit */
-			const char *lp = st->launch_path && st->launch_path[0] ? st->launch_path : "unknown";
-			int ll = (int)strlen(lp);
-			if (room <= 0) sputf(s, C_DIM "Started  ");
-			else if (ll <= room) sputf(s, C_DIM "Started  " C_VALUE "%s", lp);
-			else if (room < 6) sputf(s, C_DIM "Started  " C_VALUE "%.*s", room, lp);
-			else { int keep = room - 3, head = keep - keep / 2, tail = keep / 2; sputf(s, C_DIM "Started  " C_VALUE "%.*s..." "%s", head, lp, lp + ll - tail); }
-		}
+		sputf(s, C_DIM "Storage  %s%s", st->data_path ? C_VALUE : C_WARN, st->data_path ? st->data_path : "none");
+		if (st->ssh && st->ssh_state > 0 && st->ssh_key && st->ssh_key[0])
+			status_value(s, C_DIM "SSH key  ", st->ssh_key);
+		status_value(s, C_DIM "Started  ", st->launch_path && st->launch_path[0] ? st->launch_path : "unknown");
 	}
 }
 
@@ -1025,18 +978,15 @@ static void status_page(const tv_state *st, tv_screen *o, int rows, int w)
 	int A = rows - 2;
 	if (A < 0) A = 0;
 	sink s = { o, rows, w, 0, 0, 0 };
-	status_body(st, &s, 0);
-	int T = s.idx, blanks = T + 4 <= A, top = 0;
-	if (blanks) T += 4;
+	status_body(st, &s);
+	int T = s.idx, top = 0;
 	if (T > A) { top = st->top < 0 ? 0 : st->top; if (top > T - A) top = T - A; }
-	char left[48];
-	if (T > A) snprintf(left, sizeof(left), "Status %d-%d/%d", top + 1, top + A, T);
-	else snprintf(left, sizeof(left), "Status");
-	static const char *const rights[5] = { "X:log Z:clear Y:settings B:back", "X:log Z:clear B:back", "Z:clear B:back", "X:log B:back", "B:back" },
-	                         *const rights_wide[5] = { "X:log  Z:clear  Y:settings  B:back", "X:log  Z:clear  B:back", "Z:clear  B:back", "X:log  B:back", "B:back" };
-	top_bar(o, rows, w, st, left, w >= 64 ? rights_wide : rights, 5);
+	char position[32] = "";
+	if (T > A) snprintf(position, sizeof(position), "%d-%d/%d", top + 1, top + A, T);
+	const char *items[] = { "X:log", "Z:clear", "B:back" };
+	top_bar(o, rows, w, st, items, 3, "Status", position);
 	sink out = { o, rows, w, top, A, 0 };
-	status_body(st, &out, blanks);
+	status_body(st, &out);
 	o->status_rows = A; o->status_total = T;
 }
 
@@ -1045,9 +995,9 @@ static void status_page(const tv_state *st, tv_screen *o, int rows, int w)
 /* The settings page has fixed regions so nothing moves when a message or the update offer comes or goes (item 10): below the bar the message rows (blank when there is no message;
  * 1 row from 53 columns, 2 below: the longest message is 52 characters) and the Install row slot (blank when no update is offered); then the scrolling body, the items. */
 static int settings_msg_rows(int w) { return w >= 53 ? 1 : 2; }
-static int settings_help_rows(int w) { return w >= 64 ? 1 : 2; }       /* the longest help line is 60 characters with its key name */
+static int settings_help_rows(int w) { return w >= 64 ? 4 : w >= 32 ? 6 : 7; }
 
-static void settings_body(const tv_state *st, sink *s, int blanks)
+static void settings_body(const tv_state *st, sink *s)
 {
 	int w = s->w, sel = st->menu_sel, row = st->update_tag && st->update_tag[0] ? 1 : 0, wide = w >= 53;
 	int n = st->menu_n > TV_MENU_MAX ? TV_MENU_MAX : st->menu_n;
@@ -1055,54 +1005,38 @@ static void settings_body(const tv_state *st, sink *s, int blanks)
 	for (int i = 0; i < n; i++, row++) {
 		const tv_menu_item *m = &st->menu[i];
 		const char *mark = sel == row ? C_TITLE ">" C_RESET : " ";
-		const char *label = wide ? m->label : (m->short_label && m->short_label[0] ? m->short_label : m->label);
-		char val[64];
-		if (m->text) snprintf(val, sizeof(val), C_VALUE "%s", m->text);
-		else snprintf(val, sizeof(val), "%s", m->on ? C_GOOD "on" : C_DIM "off");
-		if (wide) snprintf(t, sizeof(t), "%s " C_LABEL "%-36.36s " "%s%s", mark, label, val, m->changed ? C_WARN "  (changed)" : "");
-		else snprintf(t, sizeof(t), "%s " C_LABEL "%-24.24s " "%s%s", mark, label, val, m->changed ? C_WARN " *" : "");
+		const char *label = !wide && m->short_label ? m->short_label : m->label;
+		char val[96];
+		int label_width = wide ? 25 : 17;
+		int room = w - 3 - label_width - (m->changed ? 2 : 0);
+		if (m->text) {
+			int i = 0;
+			for (; i < room && i < (int)sizeof(val) - 1 && m->text[i]; i++)
+				val[i] = (unsigned char)m->text[i] >= 32 && (unsigned char)m->text[i] < 127 ? m->text[i] : '?';
+			val[i] = 0;
+			if (i >= 3 && m->text[i]) memcpy(val + i - 3, "...", 3);
+		} else snprintf(val, sizeof(val), "%s", m->on ? "On" : "Off");
+		snprintf(t, sizeof(t), "%s " C_LABEL "%-*.*s %s%s%s", mark, label_width, label_width, label,
+		         m->text ? C_VALUE : m->on ? C_GOOD : C_DIM, val, m->changed ? " " C_VALUE "*" : "");
 		sput(s, t);
 	}
 	sputf(s, "%s " C_VALUE "%s", sel == row ? C_TITLE ">" C_RESET : " ", st->menu_restart ? "Save and restart" : "Save");       /* says what will happen with the changes made now */
-	blank_row(s, blanks);
-	const char *ver = st->version ? st->version : "", *mark = st->build_mark ? st->build_mark : "", *build = st->git_hash ? st->git_hash : "";
-	int room = w - 12 - (int)strlen(ver) - (int)strlen(mark);
-	if (room >= (int)strlen("  (build )") + (int)strlen(build)) sputf(s, C_LABEL " Version   " C_VALUE "v%s%s" C_DIM "  (build %s)", ver, mark, build);
-	else if (room >= (int)strlen(" ()") + (int)strlen(build)) sputf(s, C_LABEL " Version   " C_VALUE "v%s%s" C_DIM " (%s)", ver, mark, build);
-	else sputf(s, C_LABEL " Version   " C_VALUE "v%s%s", ver, mark);
-	const char *key = st->ssh ? (st->ssh_key ? st->ssh_key : "") : "SSH is off";
-	int kl = (int)strlen(key);
-	if (11 + kl <= w) sputf(s, C_LABEL " SSH key   " C_DIM "%s", key);
-	else {
-		sputf(s, C_LABEL " SSH key");
-		for (int i = 0; i < 2 && i * (w - 1) < kl; i++) sputf(s, " " C_DIM "%.*s", w - 1, key + i * (w - 1));
-	}
 }
 
 static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
-	int mr = settings_msg_rows(w), fixed = mr + 1, offer = st->update_tag && st->update_tag[0];
+	int mr = settings_msg_rows(w), offer = st->update_tag && st->update_tag[0], fixed = mr + offer;
 	int hr = settings_help_rows(w), foot = hr + 1;                  /* the help line of the highlighted row and the footer line sit at the bottom, fixed */
 	int A = rows - 2 - fixed - foot;
 	if (A < 0) A = 0;
 	sink s = { o, rows, w, 0, 0, 0 };
-	settings_body(st, &s, 0);
-	int T = s.idx, blanks = 0, top = 0;
-	if (T + 2 <= A) { blanks = 1; T += 2; }
+	settings_body(st, &s);
+	int T = s.idx, top = 0;
 	if (T > A) { top = st->menu_top < 0 ? 0 : st->menu_top; if (top > T - A) top = T - A; }
-	char left[48], bar[TEXT_BYTES], t[TEXT_BYTES];
-	if (T > A) snprintf(left, sizeof(left), "Settings %d-%d/%d", top + 1, top + A, T);
-	else snprintf(left, sizeof(left), "Settings");
-	/* the START item is as wide as its longest form, so B:back never moves when the text changes between `save` and `save and restart` (item 11) */
-	char t0[96], t0w[96];
-	snprintf(t0, sizeof(t0), "A:change %-22s B:back", st->menu_restart ? "START:save and restart" : "START:save");
-	snprintf(t0w, sizeof(t0w), "A:change  %-22s  B:back", st->menu_restart ? "START:save and restart" : "START:save");
-	const char *const tail[4] = { t0, "A:change START:save B:back", "A:change B:back", "B:back" },
-	           *const tail_wide[4] = { t0w, "A:change  START:save  B:back", "A:change  B:back", "B:back" };
-	page_bar(bar, sizeof(bar), w, left, w >= 64 ? tail_wide : tail, 4);
-	tv_title_row(t, sizeof(t), st, w);
-	put_raw(o, rows, w, t);
-	put_raw(o, rows, w, bar);
+	char position[32] = "", t[TEXT_BYTES];
+	if (T > A) snprintf(position, sizeof(position), "%d-%d/%d", top + 1, top + A, T);
+	const char *items[] = { "START:save", "B:back" };
+	top_bar(o, rows, w, st, items, 2, "Settings", position);
 	{                                                           /* the message rows: always there, blank without a message */
 		int off[8], ln[8], n = 0;
 		if (st->menu_msg && st->menu_msg[0]) n = wrap_text(st->menu_msg, (int)strlen(st->menu_msg), w - 1, w - 1, off, ln, 8);
@@ -1111,115 +1045,165 @@ static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 			else put_raw(o, rows, w, "");
 		}
 	}
-	{                                                           /* the Install row slot */
-		if (!offer) put_raw(o, rows, w, "");
-		else {
+	if (offer) {
 			const char *mark = st->menu_sel == 0 ? C_TITLE ">" C_RESET : " ";
 			if (st->update_ask) snprintf(t, sizeof(t), "%s " C_NOTICE "A again to install, B cancels", mark);
 			else snprintf(t, sizeof(t), "%s " C_VALUE "Install %s available", mark, st->update_tag);
 			put_raw(o, rows, w, t);
-		}
 	}
 	sink out = { o, rows, w, top, A, 0 };
-	settings_body(st, &out, blanks);
+	settings_body(st, &out);
 	o->menu_rows = A; o->menu_total = T;
 	while (o->n < rows - foot && o->n < TV_MAX_ROWS) put_raw(o, rows, w, "");     /* the body may be shorter than its area: the bottom lines stay at the bottom */
 	{
 		const tv_menu_item *m = NULL;
 		int n = st->menu_n > TV_MENU_MAX ? TV_MENU_MAX : st->menu_n, it = st->menu_sel - (offer ? 1 : 0);
-		const char *key = "", *help = "";
-		if (offer && st->menu_sel == 0) { key = "update"; help = "install the newer release now"; }
-		else if (it >= 0 && it < n) { m = &st->menu[it]; key = m->key ? m->key : ""; help = m->help ? m->help : ""; }
-		else if (it == n) { key = "Save"; help = st->menu_restart ? "write config.ini and restart" : "write config.ini"; }
-		char full[TEXT_BYTES];
-		int off[8], ln[8], np = 0;
-		snprintf(full, sizeof(full), "%s%s%s", key, key[0] && help[0] ? ": " : "", help);
-		if (full[0]) np = wrap_text(full, (int)strlen(full), w - 1, w - 1, off, ln, 8);
-		int kl = (int)strlen(key);
-		for (int i = 0; i < hr; i++) {
-			if (i >= np) { put_raw(o, rows, w, ""); continue; }
-			int k0 = off[i] < kl ? (kl < off[i] + ln[i] ? kl - off[i] : ln[i]) : 0;      /* the part of the row that is still the key name */
-			snprintf(t, sizeof(t), " " C_LABEL "%.*s" C_DIM "%.*s", k0, full + off[i], ln[i] - k0, full + off[i] + k0);
-			put_raw(o, rows, w, t);
+		const char *key = "", *help = "", *label = "";
+		if (offer && st->menu_sel == 0) { label = "Install"; key = "update"; help = "Install the newer release now."; }
+		else if (it >= 0 && it < n) { m = &st->menu[it]; label = m->label; key = m->key ? m->key : ""; help = m->help ? m->help : ""; }
+		else if (it == n) { label = "Save"; key = "Save"; help = st->menu_restart ? "Write config.ini and restart." : "Write config.ini."; }
+		snprintf(t, sizeof(t), C_KEY " About %s", label);
+		pad_to(t, sizeof(t), w);
+		put_raw(o, rows, w, t);
+		const char *desc[] = { help, m ? m->effects : NULL, m ? m->notice : NULL };
+		for (int d = 0; d < 3 && o->n < rows - 1; d++) {
+			if (!desc[d] || !desc[d][0]) continue;
+			int off[8], ln[8], np = wrap_text(desc[d], (int)strlen(desc[d]), w - 1, w - 1, off, ln, 8);
+			for (int i = 0; i < np && o->n < rows - 1; i++) {
+				snprintf(t, sizeof(t), " %s%.*s", d == 2 ? C_WARN : C_VALUE, ln[i], desc[d] + off[i]);
+				put_raw(o, rows, w, t);
+			}
 		}
-		put_raw(o, rows, w, C_DIM " More settings: config.ini");
+		while (o->n < rows - 1) put_raw(o, rows, w, "");
+		snprintf(t, sizeof(t), " " C_DIM "%s", key);
+		put_raw(o, rows, w, t);
 	}
 	o->menu_sel0 = offer ? -1 : 0;                              /* the body row of the first row the cursor can stop on (-1: the Install row above the body) */
 }
 
+const char *tv_keyboard_row(int layout, int row)
+{
+	static const char *const keys[][4] = {
+		{ "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm- ." },
+		{ "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM_ ." },
+		{ "!@#$%^&*()", "-_=+[]{}<>", "\\/|:,.?~`", "'\" " },
+		{ "123", "456", "789", "0." },
+	};
+	return keys[layout][row];
+}
+
+static void keyboard_page(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	const char *items[] = { "B:erase", "START:OK" };
+	top_bar(o, rows, w, st, items, 2, "Keyboard", NULL);
+	char row[TEXT_BYTES], view[128];
+	const char *value = st->keyboard_text ? st->keyboard_text : "";
+	int len = (int)strlen(value), width = w - 3, head = len > width ? len - width + 1 : 0;
+	snprintf(row, sizeof(row), " " C_LABEL "%s", st->keyboard_title ? st->keyboard_title : "");
+	put_raw(o, rows, w, row);
+	int k = 0;
+	if (head) view[k++] = '<';
+	for (int i = head; i < len && k < (int)sizeof(view) - 2; i++) {
+		unsigned char c = (unsigned char)value[i];
+		view[k++] = st->keyboard_secret && !st->keyboard_show ? '*' : c < 32 || c > 126 ? '?' : (char)c;
+	}
+	view[k] = '\0';
+	snprintf(row, sizeof(row), " " C_VALUE "%s_", view);
+	put_raw(o, rows, w, row);
+	for (int r = 0; r < 4; r++) {
+		const char *keys = tv_keyboard_row(st->keyboard_layout, r);
+		int cell = w >= 30 ? 3 : 2;
+		row[0] = 0;
+		for (int c = 0; keys[c]; c++) {
+			int chosen = r == st->keyboard_row && c == st->keyboard_col;
+			addf(row, sizeof(row), "%s%*s%c " C_RESET, chosen ? C_NOTICE : C_VALUE, cell - 2, "", keys[c] == ' ' ? '_' : keys[c]);
+		}
+		put_raw(o, rows, w, row);
+	}
+	put_raw(o, rows, w, C_DIM " Hold B:cancel");
+	if (st->keyboard_layout != TV_KB_IP) put_raw(o, rows, w, C_DIM " X:shift/symbols  _:space");
+	if (st->keyboard_secret) put_raw(o, rows, w, st->keyboard_show ? C_DIM " Y:hide password" : C_DIM " Y:show password");
+	if (st->keyboard_msg) {
+		snprintf(row, sizeof(row), " " C_WARN "%s", st->keyboard_msg);
+		put_raw(o, rows, w, row);
+	}
+}
+
+void tv_zone_step(tv_zone *z, int dir)
+{
+	switch (z->row) {
+	case 0: z->automatic = !z->automatic; break;
+	case 1: z->negative = !z->negative; break;
+	case 2:
+		z->hours += dir;
+		if (z->hours < 0) z->hours = 0;
+		if (z->hours > 14) z->hours = 14;
+		if (z->hours == 14) z->minutes = 0;
+		break;
+	case 3:
+		if (z->hours < 14) z->minutes = (z->minutes + 60 + dir * 15) % 60;
+		break;
+	case 4: z->summer = !z->summer; break;
+	}
+}
+
+static void zone_page(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	const char *items[] = { "B:cancel", "START:OK" };
+	top_bar(o, rows, w, st, items, 2, "Settings", NULL);
+	put_raw(o, rows, w, C_LABEL " Time zone");
+	const tv_zone *z = st->zone;
+	static const char *const labels[] = { "Mode", "Offset", "Hours", "Minutes", "Summer time" };
+	char text[TEXT_BYTES], hours[8], minutes[8];
+	snprintf(hours, sizeof(hours), "%02d", z->hours);
+	snprintf(minutes, sizeof(minutes), "%02d", z->minutes);
+	const char *values[] = { z->automatic ? "Auto" : "Manual", z->negative ? "UTC-" : "UTC+", hours, minutes, z->summer ? "Europe" : "Off" };
+	for (int i = 0; i < (z->automatic ? 1 : 5); i++) {
+		int selected = z->row == i;
+		snprintf(text, sizeof(text), "%s " C_LABEL "%-12s %s%s%s", selected ? C_TITLE ">" C_RESET : " ", labels[i],
+		         selected ? C_GOOD "< " : C_VALUE, values[i], selected ? " >" : "");
+		put_raw(o, rows, w, text);
+	}
+}
+
 /* ---------- the Leave? overlay (5.9) ---------- */
 
-enum { LK_NORMAL, LK_RUN, LK_O1, LK_O2, LK_PARA, LK_O3, LK_BAR, LK_PROMPT, LK_AKEY, LK_BKEY };
-typedef struct { int kind; char t[TEXT_BYTES]; } lrow;
-#define LMAX 24
-
-/* the rows of the overlay for a text width tw; box = the 64 column box (adds the B row) */
-static int leave_rows(const tv_state *st, int tw, int box, lrow *r)
+typedef char lrow[TEXT_BYTES];
+#define LMAX 12
+static int leave_rows(const tv_state *st, int tw, lrow *r)
 {
 	int n = 0, xf = st->xfers_active < 0 ? 0 : st->xfers_active, sv = st->saves_writing < 0 ? 0 : st->saves_writing;
-	int wait = st->leave_open == 2;
-	tv_leave_state state = tv_leave_step(st->hold_ms, xf, sv);
-	char t[TEXT_BYTES];
-#define ADD(k, ...) do { if (n < LMAX) { r[n].kind = (k); snprintf(r[n].t, sizeof(r[n].t), __VA_ARGS__); n++; } } while (0)
-	if (state == TV_LEAVE_NOW) {
-		ADD(LK_NORMAL, C_VALUE "Nothing is running.");
-		ADD(LK_NORMAL, "%s", "");
-		ADD(LK_NORMAL, C_VALUE "Press START to leave.");
-		if (box) { ADD(LK_NORMAL, "%s", ""); ADD(LK_BKEY, C_VALUE "B:back"); }
-		return n;
-	}
-	tv_leave_counts(t, sizeof(t), xf, sv, box);
-	ADD(LK_RUN, C_VALUE "%s", t);
-	ADD(LK_O1, "%s", "");
-	if (wait) ADD(LK_PARA, C_VALUE "Leaves by itself when done.");
-	else {
-		ADD(LK_O2, C_DIM "Leaving now:");
-		static const char *const paras[2] = { "Transfers: connections are cut, copies are incomplete.", "Save write: may be half written. Restore the backup from .gcremote/backups." };
-		for (int p = 0; p < 2; p++) {
-			if (!(p == 0 ? xf : sv)) continue;
-			int off[8], ln[8], np = wrap_text(paras[p], (int)strlen(paras[p]), tw, tw - 2, off, ln, 8);
-			for (int i = 0; i < np; i++) ADD(LK_PARA, C_VALUE "%s%.*s", i ? "  " : "", ln[i], paras[p] + off[i]);
-		}
-	}
-	ADD(LK_O3, "%s", "");
-	int cells = tv_leave_cells(st->hold_ms, tw);
-	snprintf(t, sizeof(t), "%s%*s" C_KEY "%*s", sv > 0 ? C_ERRBAR : C_WARNBAR, cells, "", tw - cells, "");
-	ADD(LK_BAR, "%s", t);
-	if (st->hold_ms > 0) ADD(LK_PROMPT, C_VALUE "Keep holding START: %d s", tv_leave_secs(st->hold_ms));
-	else if (st->leave_cancelled) ADD(LK_PROMPT, C_WARN "Cancelled");
-	else ADD(LK_PROMPT, C_VALUE "%s", wait ? "Hold START 5 s to leave now" : "Hold START for 5 s to leave");
-	if (!wait) {
-		const char *a = tw >= 35 ? "A:wait for it to finish, then leave" : tw >= 25 ? "A:wait for it, then leave" : "A:wait, then leave";
-		ADD(LK_AKEY, C_VALUE "%s", a);
-	}
-	if (box) ADD(LK_BKEY, C_VALUE "%s", wait ? "B:stop waiting" : "B:back");
+	char line[96];
+#define ADD(...) do { snprintf(r[n++], TEXT_BYTES, __VA_ARGS__); } while (0)
+#define WRAP(color, ...) do { \
+	snprintf(line, sizeof(line), __VA_ARGS__); \
+	int off[4], ln[4], np = wrap_text(line, (int)strlen(line), tw, tw, off, ln, 4); \
+	for (int i = 0; i < np && n < LMAX; i++) ADD(color "%.*s", ln[i], line + off[i]); \
+} while (0)
+	WRAP(C_VALUE, "%s", "Waiting for transfers / saves...");
+	tv_leave_counts(line, sizeof(line), xf, sv, 0);
+	if (*line) ADD(C_VALUE "%s", line);
+	if (xf == 1 && st->xfer_percent >= 0) ADD(C_VALUE "%d%% copied", st->xfer_percent);
+	WRAP(C_VALUE, "Hold START for %d s to leave anyway", tv_leave_secs(st->hold_ms));
+	static const char *const save[] = { DEVN_MEMCARD_A " save", DEVN_MEMCARD_B " save", LW_GB_FULL " save", LW_GBA " save", "Virtual memory card" };
+	if (sv && !st->save_kinds) ADD(C_WARN "Active save may be damaged");
+	for (int i = 0; sv && i < TV_SAVE_COUNT; i++)
+		if (st->save_kinds & (1u << i)) WRAP(C_WARN, "%s may be damaged", save[i]);
+#undef WRAP
 #undef ADD
 	return n;
 }
 
 static void leave_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
-	int tw = w - 2, wait = st->leave_open == 2;
+	int tw = w - 1;
 	lrow r[LMAX];
-	int n = leave_rows(st, tw, 0, r), avail = rows - 2;
-	static const int drop[3] = { LK_O1, LK_O2, LK_O3 };
-	for (int d = 0; d < 3 && n > avail; d++)
-		for (int i = 0; i < n; i++) if (r[i].kind == drop[d]) { memmove(&r[i], &r[i + 1], (size_t)(n - i - 1) * sizeof(lrow)); n--; break; }
-	while (n > avail) {                                       /* still too long: the paragraph rows from the bottom, then the A row */
-		int victim = -1;
-		for (int i = n - 1; i >= 0; i--) if (r[i].kind == LK_PARA) { victim = i; break; }
-		if (victim < 0) for (int i = n - 1; i >= 0; i--) if (r[i].kind == LK_AKEY) { victim = i; break; }
-		if (victim < 0) { for (int i = n - 1; i >= 0; i--) if (r[i].kind == LK_O1 || r[i].kind == LK_O2 || r[i].kind == LK_O3 || r[i].kind == LK_NORMAL) { victim = i; break; } }
-		if (victim < 0) break;
-		memmove(&r[victim], &r[victim + 1], (size_t)(n - victim - 1) * sizeof(lrow)); n--;
-	}
-	tv_leave_state state = tv_leave_step(st->hold_ms, st->xfers_active, st->saves_writing);
-	const char *right = wait ? "B:stop waiting" : "B:back";
-	(void)state;
-	top_bar(o, rows, w, st, wait ? "Waiting to leave" : "Leave gcremote?", &right, 1);
+	int n = leave_rows(st, tw, r);
+	const char *items[] = { "B:back" };
+	top_bar(o, rows, w, st, items, 1, "Leave", NULL);
 	for (int i = 0; i < n; i++) {
 		char t[TEXT_BYTES];
-		snprintf(t, sizeof(t), " %s%s", r[i].t, r[i].kind == LK_BAR ? C_RESET : "");
+		snprintf(t, sizeof(t), " %s", r[i]);
 		put_raw(o, rows, w, t);
 	}
 }
@@ -1229,23 +1213,19 @@ static void leave_box(const tv_state *st, tv_screen *o, int rows, int w)
 {
 	int tw = 42, bw = 46, lm = (w - bw) / 2;
 	lrow r[LMAX];
-	int n = leave_rows(st, tw, 1, r), total = n + 1, top = (rows - total) / 2;
-	int xf = st->xfers_active, sv = st->saves_writing;
-	int nothing = tv_leave_step(st->hold_ms, xf, sv) == TV_LEAVE_NOW;
-	const char *name = st->leave_open == 2 ? "Waiting to leave" : "Leave gcremote?";
-	const char *col = nothing ? C_KEY : sv > 0 ? C_ERRBAR : C_WARNBAR;
+	int n = leave_rows(st, tw, r), total = n + 1, top = (rows - total) / 2;
+	const char *col = st->saves_writing > 0 ? C_ERRBAR : C_WARNBAR;
 	while (o->n < top + total && o->n < TV_MAX_ROWS) { o->row[o->n][0] = 0; o->n++; }
 	for (int i = 0; i < total; i++) {
 		char t[TEXT_BYTES], body[TEXT_BYTES];
 		if (top + i >= TV_MAX_ROWS) break;
 		if (i == 0) {
-			snprintf(body, sizeof(body), "%s %s", col, name);
+			snprintf(body, sizeof(body), "%s B:back", col);
 			pad_to(body, sizeof(body), bw);
 			snprintf(t, sizeof(t), "%*s%s" C_RESET, lm, "", body);
 		} else {
-			snprintf(body, sizeof(body), "%s", r[i - 1].t);
-			if (r[i - 1].kind == LK_BAR) { char bar[TEXT_BYTES]; snprintf(bar, sizeof(bar), "%s", body); snprintf(body, sizeof(body), "%s" C_RESET, bar); }
-			else pad_to(body, sizeof(body), tw);
+			snprintf(body, sizeof(body), "%s", r[i - 1]);
+			pad_to(body, sizeof(body), tw);
 			snprintf(t, sizeof(t), "%*s" C_KEY " " C_RESET " %s" C_RESET " " C_KEY " " C_RESET, lm, "", body);
 		}
 		int save = o->n;
@@ -1263,7 +1243,11 @@ void tv_layout(const tv_state *st, tv_screen *o)
 	o->n = 0; o->log_rows = 0; o->back = 0; o->status_rows = o->status_total = o->menu_rows = o->menu_total = o->menu_sel0 = 0;
 	if (rows < 1 || w < 1) return;
 	int kind = tv_screen_kind(st->menu_open, st->leave_open, w, rows);
-	if (kind == TV_SCR_MENU) settings_page(st, o, rows, w);
+	if (kind == TV_SCR_MENU) {
+		if (st->zone) zone_page(st, o, rows, w);
+		else if (st->keyboard_open) keyboard_page(st, o, rows, w);
+		else settings_page(st, o, rows, w);
+	}
 	else if (kind == TV_SCR_LEAVE_PAGE) leave_page(st, o, rows, w);
 	else {
 		if (st->page == TV_PAGE_LOG) log_page(st, o, rows, w);
@@ -1285,16 +1269,19 @@ int tv_scroll_keys(tv_scroll *sc, const tv_input *in, unsigned now, int page)
 	else if ((in->up || in->down) && !(in->up && in->down) && (int)(now - sc->next_rep) >= 0) {
 		move += in->up ? 1 : -1; sc->next_rep = now + 80; sc->last_key = now;
 	}
-	if (in->left && !sc->prev_left) { move += page; sc->last_key = now; }
-	if (in->right && !sc->prev_right) { move -= page; sc->last_key = now; }
-	int sy = in->stick_y > 40 ? 1 : in->stick_y < -40 ? -1 : 0;
+	int horizontal = abs(in->stick_x) > 40 && abs(in->stick_x) >= abs(in->stick_y);
+	int left = in->left || (horizontal && in->stick_x < 0);
+	int right = in->right || (horizontal && in->stick_x > 0);
+	if (left && !sc->prev_left) { move += page; sc->last_key = now; }
+	if (right && !sc->prev_right) { move -= page; sc->last_key = now; }
+	int sy = horizontal ? 0 : in->stick_y > 40 ? 1 : in->stick_y < -40 ? -1 : 0;
 	if (sy) {
 		int fast = in->stick_y > 90 || in->stick_y < -90;
 		if (!sc->prev_stick || (int)(now - sc->next_rep) >= 0) {
 			move += sy; sc->last_key = now; sc->next_rep = now + (fast ? 40 : 150);
 		}
 	}
-	sc->prev_up = in->up; sc->prev_down = in->down; sc->prev_left = in->left; sc->prev_right = in->right;
+	sc->prev_up = in->up; sc->prev_down = in->down; sc->prev_left = left; sc->prev_right = right;
 	sc->prev_stick = sy != 0;
 	sc->back += move;
 	if (sc->back < 0) sc->back = 0;

@@ -1,39 +1,30 @@
 # leave over page 0 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Leave gcremote?           B:back|
+{K}                          B:back|
+ {V}Waiting for transfers / saves..|
+ {V}.|
  {V}1 transfer|
- |
- {D}Leaving now:|
- {V}Transfers: connections are|
- {V}  cut, copies are incomplete.|
- |
- {W}{K}                              {D}|
+ {V}0% copied|
  {V}Hold START for 5 s to leave|
- {V}A:wait for it, then leave|
-# rows=11 log_rows=0 back=0 status=0/0 menu=0/0
+ {V}anyway|
+# rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave over page 1 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Leave gcremote?           B:back|
+{K}                          B:back|
+ {V}Waiting for transfers / saves..|
+ {V}.|
  {V}1 transfer|
- |
- {D}Leaving now:|
- {V}Transfers: connections are|
- {V}  cut, copies are incomplete.|
- |
- {W}{K}                              {D}|
+ {V}0% copied|
  {V}Hold START for 5 s to leave|
- {V}A:wait for it, then leave|
-# rows=11 log_rows=0 back=0 status=0/0 menu=0/0
+ {V}anyway|
+# rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave over page 2 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Leave gcremote?           B:back|
+{K}                          B:back|
+ {V}Waiting for transfers / saves..|
+ {V}.|
  {V}1 transfer|
- |
- {D}Leaving now:|
- {V}Transfers: connections are|
- {V}  cut, copies are incomplete.|
- |
- {W}{K}                              {D}|
+ {V}0% copied|
  {V}Hold START for 5 s to leave|
- {V}A:wait for it, then leave|
-# rows=11 log_rows=0 back=0 status=0/0 menu=0/0
+ {V}anyway|
+# rows=8 log_rows=0 back=0 status=0/0 menu=0/0

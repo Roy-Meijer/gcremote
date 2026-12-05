@@ -1,42 +1,42 @@
 # longlines 32x16 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {D}none|
-|
+{D}Devices|
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
+   {V}yzabcdefghijklmnopqrstuvwxyza|
+   {V}bcdefghijklmnopqrstuvwxyzabcd|
    {V}efghijklmnopqrstuvwxyzabcdefg|
    {V}hijklmnopqrstuvwxyzabcdefghij|
    {V}klmnopqrstuvwxyzabcdefghijklm|
    {V}nopqrstuvwxyzabcdefghijklmnop|
    {V}qrstuvwxyzabcdefghijklmn|
-# rows=16 log_rows=5 back=0 status=0/0 menu=0/0
+# rows=16 log_rows=7 back=0 status=0/0 menu=0/0
 # longlines 64x16 64x16
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status  Y:settings  START:exit|
-|
+{K}Home                            X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {D}none|
+{D}Devices|
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
+   {V}zabcdefghijklmnopqrstuvwxyzabcdefghijklmn|
  {Q:h}1{D} {V}line 40|
    {V}pqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx|
    {V}yzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefg|
    {V}hijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnop|
    {V}qrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxy|
    {V}zabcdefghijklmnopqrstuvwxyzabcdefghijklmn|
-# rows=16 log_rows=6 back=0 status=0/0 menu=0/0
+# rows=16 log_rows=7 back=0 status=0/0 menu=0/0
 # longlines log page 32x16 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 39-40/40      B:back|
+{K}39-40/40                 B: back|
    {V}klmnopqrstuvwxyzabcdefghijklm|
    {V}nopqrstuvwxyzabcdefghijklmnop|
    {V}qrstuvwxyzabcdefghijklmn|

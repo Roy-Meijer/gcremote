@@ -1,17 +1,17 @@
 # wrap exactly a 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-1/1         B:back|
+{K}                         B: back|
  {D}>{V} abcdefghijklmnopqrstuvwxyzabc|
 # rows=3 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap a+1 with a space at a 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-1/1         B:back|
+{K}                         B: back|
  {D}>{V} abcdefghijklmnopqrstuvwxyzabc|
    {V}tail words|
 # rows=4 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap path after / 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-1/1         B:back|
+{K}                         B: back|
  {D}>{V} STOR /sdcard-sp2/saves/zelda-|
    {V}wind-waker-save-slot-1-2026-|
    {V}12-03/backup/file-number-1.|
@@ -19,14 +19,14 @@
 # rows=6 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap after dot dash underscore 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-1/1         B:back|
+{K}                         B: back|
  {D}>{V} abc.def-ghi_jkl.mnopqr-|
    {V}stuvwx_yz.abcdefghij-|
    {V}klmnopqrst_uvwxyz.012345|
 # rows=5 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap long word hard break 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-1/1         B:back|
+{K}                         B: back|
  {D}>{V} wwwwwwwwwwwwwwwwwwwwwwwwwwwww|
    {V}wwwwwwwwwwwwwwwwwwwwwwwwwwwww|
    {V}wwwwwwwwwwwwwwwwwwwwwwwwwwwww|
@@ -34,7 +34,7 @@
 # rows=6 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap break only at index 0 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-1/1         B:back|
+{K}                         B: back|
  {D}>{V} -0000000000000000000000000000|
    {V}00000000000000000000000000000|
    {V}00000000000000000000000000000|
@@ -42,14 +42,14 @@
 # rows=6 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap spaces around 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-1/1         B:back|
+{K}                         B: back|
  {D}>{V} spaces around this entry that|
    {V}is long enough to wrap onto a|
    {V}second row|
 # rows=5 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap 319 chars 32 32x40
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-1/1         B:back|
+{K}                         B: back|
  {D}>{V} abcdef hijklm opqrst vwxyza|
    {V}cdefgh jklmno qrstuv xyzabc|
    {V}efghij lmnopq stuvwx zabcde|
@@ -65,48 +65,48 @@
 # rows=14 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap exactly a 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-1 of 1       D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {D}>{V} abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghi|
 # rows=3 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap a+1 with a space at a 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-1 of 1       D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {D}>{V} abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghi|
    {V}tail words|
 # rows=4 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap path after / 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-1 of 1       D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {D}>{V} STOR /sdcard-sp2/saves/zelda-wind-waker-save-slot-1-2026-12-|
    {V}03/backup/file-number-1.gci OK|
 # rows=4 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap after dot dash underscore 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-1 of 1       D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {D}>{V} abc.def-ghi_jkl.mnopqr-stuvwx_yz.abcdefghij-klmnopqrst_|
    {V}uvwxyz.012345|
 # rows=4 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap long word hard break 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-1 of 1       D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {D}>{V} wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
    {V}wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
 # rows=4 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap break only at index 0 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-1 of 1       D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {D}>{V} -000000000000000000000000000000000000000000000000000000000000|
    {V}0000000000000000000000000000000000000007|
 # rows=4 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap spaces around 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-1 of 1       D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {D}>{V} spaces around this entry that is long enough to wrap onto a|
    {V}second row|
 # rows=4 log_rows=38 back=0 status=0/0 menu=0/0
 # wrap 319 chars 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-1 of 1       D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {D}>{V} abcdef hijklm opqrst vwxyza cdefgh jklmno qrstuv xyzabc|
    {V}efghij lmnopq stuvwx zabcde ghijkl nopqrs uvwxyz bcdefg|
    {V}ijklmn pqrstu wxyzab defghi klmnop rstuvw yzabcd fghijk|

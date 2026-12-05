@@ -1,234 +1,222 @@
-# legend home 32 32x20
+# legend Home 32 32x20
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {D}none|
-|
+{D}Devices|
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
-# rows=11 log_rows=9 back=0 status=0/0 menu=0/0
-# legend status 32 32x20
+# rows=9 log_rows=11 back=0 status=0/0 menu=0/0
+# legend Status 32 32x20
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 1-18/23    Z:clear B:back|
+{K}          X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Error    {D}none|
-|
 {D}Warning  {D}none|
-|
 {D}Saves    {V}none pending|
-{D}Devices  {D}none|
-|
-|
-|
-|
-|
-|
+{L}Devices|
 {D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
 {D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
-{D}Update   {V}off|
-{D}Network  {V}Network adapter|
-{D}Address  {V}192.168.1.23{D} (DHCP)|
-# rows=20 log_rows=0 back=0 status=18/23 menu=0/0
-# legend log 32 32x20
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log empty                 B:back|
-# rows=2 log_rows=18 back=0 status=0/0 menu=0/0
-# legend settings 32 32x20
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings         A:change B:back|
-|
-|
-|
-{T}>{D} {L}FTP                      {D}off|
-  {V}Save|
-|
-{L} Version   {V}v0.1+{D} (a1b2c3d)|
-{L} SSH key|
- {D}SHA256:abcdef0123456789abcdef01|
- {D}23456789abcdef01234|
-|
-|
-|
-|
-|
-|
-|
-{D} More settings: config.ini|
-# rows=20 log_rows=0 back=0 status=0/0 menu=12/8
-# legend home 36 36x20
-{T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
-{K}Home  X:status Y:settings START:exit|
-|
-{D}Host    {V}gamecube{D} (DHCP)|
-{D}SMB     {V}\\gamecube\gamecube|
-{D}FTP     {V}ftp://192.168.1.23|
-{D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {D}none|
-|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
-{K}Activity                            |
-# rows=11 log_rows=9 back=0 status=0/0 menu=0/0
-# legend status 36 36x20
-{T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
-{K}Status 1-18/23  X:log Z:clear B:back|
-{D}Problems {V}0 errors{V}, {V}0 warnings|
-{D}Error    {D}none|
-|
-{D}Warning  {D}none|
-|
-{D}Saves    {V}none pending|
-{D}Devices  {D}none|
-|
-|
-|
-|
-|
-|
-{D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
-{D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
-{D}Update   {V}off|
-{D}Network  {V}Network adapter|
-{D}Address  {V}192.168.1.23{D} (DHCP)|
-# rows=20 log_rows=0 back=0 status=18/23 menu=0/0
-# legend log 36 36x20
-{T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
-{K}Log empty                     B:back|
-# rows=2 log_rows=18 back=0 status=0/0 menu=0/0
-# legend settings 36 36x20
-{T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
-{K}Settings  A:change START:save B:back|
-|
-|
-|
-{T}>{D} {L}FTP                      {D}off|
-  {V}Save|
-|
-{L} Version   {V}v0.1+{D}  (build a1b2c3d)|
-{L} SSH key|
- {D}SHA256:abcdef0123456789abcdef012345|
- {D}6789abcdef01234|
-|
-|
-|
-|
-|
-|
-|
-{D} More settings: config.ini|
-# rows=20 log_rows=0 back=0 status=0/0 menu=12/8
-# legend home 40 40x20
-{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
-{K}Home      X:status Y:settings START:exit|
-|
-{D}Host    {V}gamecube{D} (DHCP)|
-{D}SMB     {V}\\gamecube\gamecube|
-{D}FTP     {V}ftp://192.168.1.23|
-{D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {D}none|
-|
-{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
-{K}Activity                                |
-# rows=11 log_rows=9 back=0 status=0/0 menu=0/0
-# legend status 40 40x20
-{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
-{K}Status 1-18/23      X:log Z:clear B:back|
-{D}Problems {V}0 errors{V}, {V}0 warnings|
-{D}Error    {D}none|
-|
-{D}Warning  {D}none|
-|
-{D}Saves    {V}none pending|
-{D}Devices  {D}none|
-|
-|
-|
-|
-|
-|
-{D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
-{D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
-{D}Update   {V}off|
-{D}Network  {V}Network adapter|
-{D}Address  {V}192.168.1.23{D} (DHCP)|
-# rows=20 log_rows=0 back=0 status=18/23 menu=0/0
-# legend log 40 40x20
-{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
-{K}Log empty                         B:back|
-# rows=2 log_rows=18 back=0 status=0/0 menu=0/0
-# legend settings 40 40x20
-{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
-{K}Settings      A:change START:save B:back|
-|
-|
-|
-{T}>{D} {L}FTP                      {D}off|
-  {V}Save|
-|
-{L} Version   {V}v0.1+{D}  (build a1b2c3d)|
-{L} SSH key|
- {D}SHA256:abcdef0123456789abcdef0123456789|
- {D}abcdef01234|
-|
-|
-|
-|
-|
-|
-|
-{D} More settings: config.ini|
-# rows=20 log_rows=0 back=0 status=0/0 menu=12/8
-# legend home 64 64x20
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status  Y:settings  START:exit|
-|
-{D}Host    {V}gamecube{D} (DHCP)|
-{D}SMB     {V}\\gamecube\gamecube|
-{D}FTP     {V}ftp://192.168.1.23|
-{D}SSH     {V}gamecube@192.168.1.23|
-{D}Devices {D}none|
-{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
-{K}Activity                                                        |
-# rows=10 log_rows=10 back=0 status=0/0 menu=0/0
-# legend status 64 64x20
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status 1-18/22                X:log  Z:clear  Y:settings  B:back|
-{D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
-{D}Error    {D}none|
-|
-{D}Warning  {D}none|
-|
-{D}Saves    {V}none pending|
-{D}Devices  {D}none|
-|
-|
-|
-|
-|
-|
-{D}Services {L}FTP on 0/3{D}  {S}SSH/SFTP/SCP on 0/2{D}  {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
 {D}Network  {V}Network adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}unknown|
-# rows=20 log_rows=0 back=0 status=18/22 menu=0/0
-# legend log 64 64x20
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log empty                                                 B:back|
-# rows=2 log_rows=18 back=0 status=0/0 menu=0/0
-# legend settings 64 64x20
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Settings                A:change  START:save              B:back|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}0:00:00|
+{D}Storage  {O}none|
+{D}SSH key  {V}SHA256:abcdef0123456789|
+         {V}abcdef0123456789abcdef0|
+         {V}1234|
+{D}Started  {V}unknown|
+# rows=20 log_rows=0 back=0 status=18/18 menu=0/0
+# legend Log 32 32x20
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}                         B: back|
+{D}No log entries|
+# rows=3 log_rows=18 back=0 status=0/0 menu=0/0
+# legend Settings 32 32x20
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}              START:save  B:back|
 |
 |
-{T}>{D} {L}FTP                                  {D}off|
+{T}>{D} {L}FTP               {D}Off|
   {V}Save|
 |
-{L} Version   {V}v0.1+{D}  (build a1b2c3d)|
-{L} SSH key   {D}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
+|
+|
+|
+|
+|
+|
+{K} About FTP                      |
+|
+|
+|
+|
+|
+ {D}|
+# rows=20 log_rows=0 back=0 status=0/0 menu=9/2
+# legend Home 36 36x20
+{T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
+{K}    X:status{K}  Y:settings  START:exit|
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                            |
+# rows=9 log_rows=11 back=0 status=0/0 menu=0/0
+# legend Status 36 36x20
+{T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
+{K}              X:log  Z:clear  B:back|
+{D}Problems {V}0 errors{V}, {V}0 warnings|
+{D}Error    {D}none|
+{D}Warning  {D}none|
+{D}Saves    {V}none pending|
+{L}Devices|
+{D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
+{D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+{D}Network  {V}Network adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}unknown|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}0:00:00|
+{D}Storage  {O}none|
+{D}SSH key  {V}SHA256:abcdef0123456789abcd|
+         {V}ef0123456789abcdef01234|
+{D}Started  {V}unknown|
+# rows=19 log_rows=0 back=0 status=18/17 menu=0/0
+# legend Log 36 36x20
+{T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
+{K}                             B: back|
+{D}No log entries|
+# rows=3 log_rows=18 back=0 status=0/0 menu=0/0
+# legend Settings 36 36x20
+{T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
+{K}                  START:save  B:back|
+|
+|
+{T}>{D} {L}FTP               {D}Off|
+  {V}Save|
+|
+|
+|
+|
+|
+|
+|
+{K} About FTP                          |
+|
+|
+|
+|
+|
+ {D}|
+# rows=20 log_rows=0 back=0 status=0/0 menu=9/2
+# legend Home 40 40x20
+{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{K}        X:status{K}  Y:settings  START:exit|
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                                |
+# rows=9 log_rows=11 back=0 status=0/0 menu=0/0
+# legend Status 40 40x20
+{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{K}                  X:log  Z:clear  B:back|
+{D}Problems {V}0 errors{V}, {V}0 warnings|
+{D}Error    {D}none|
+{D}Warning  {D}none|
+{D}Saves    {V}none pending|
+{L}Devices|
+{D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
+{D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+{D}Network  {V}Network adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}unknown|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}0:00:00|
+{D}Storage  {O}none|
+{D}SSH key  {V}SHA256:abcdef0123456789abcdef01|
+         {V}23456789abcdef01234|
+{D}Started  {V}unknown|
+# rows=19 log_rows=0 back=0 status=18/17 menu=0/0
+# legend Log 40 40x20
+{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{K}                                 B: back|
+{D}No log entries|
+# rows=3 log_rows=18 back=0 status=0/0 menu=0/0
+# legend Settings 40 40x20
+{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{K}                      START:save  B:back|
+|
+|
+{T}>{D} {L}FTP               {D}Off|
+  {V}Save|
+|
+|
+|
+|
+|
+|
+|
+{K} About FTP                              |
+|
+|
+|
+|
+|
+ {D}|
+# rows=20 log_rows=0 back=0 status=0/0 menu=9/2
+# legend Home 64 64x20
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Home                            X:status{K}  Y:settings  START:exit|
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
+{K}Activity                                                        |
+# rows=9 log_rows=11 back=0 status=0/0 menu=0/0
+# legend Status 64 64x20
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Status                                    X:log  Z:clear  B:back|
+{D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
+{D}Error    {D}none|
+{D}Warning  {D}none|
+{D}Saves    {V}none pending|
+{L}Devices|
+{D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2{D}  {G}SMB on 0/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+{D}Network  {V}Network adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}unknown|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}0:00:00|
+{D}Storage  {O}none|
+{D}SSH key  {V}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
+{D}Started  {V}unknown|
+# rows=17 log_rows=0 back=0 status=18/15 menu=0/0
+# legend Log 64 64x20
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Log                                                      B: back|
+{D}No log entries|
+# rows=3 log_rows=18 back=0 status=0/0 menu=0/0
+# legend Settings 64 64x20
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Settings                                      START:save  B:back|
+|
+{T}>{D} {L}FTP                       {D}Off|
+  {V}Save|
 |
 |
 |
@@ -239,5 +227,9 @@
 |
 |
 |
-{D} More settings: config.ini|
-# rows=20 log_rows=0 back=0 status=0/0 menu=14/6
+{K} About FTP                                                      |
+|
+|
+|
+ {D}|
+# rows=20 log_rows=0 back=0 status=0/0 menu=12/2

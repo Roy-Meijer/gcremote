@@ -1,134 +1,131 @@
 # menu 32x16 update 0 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-8/17  A:change B:back|
+{K}1-5/13        START:save  B:back|
+|
+|
+{T}>{D} {L}FTP               {G}On|
+  {L}SSH               {D}Off|
+  {L}SMB               {G}On|
+  {L}SMB guests        {D}Off|
+  {L}NetBIOS           {G}On|
+{K} About FTP                      |
 |
 |
 |
-{T}>{D} {L}FTP                      {G}on|
-  {L}SSH                      {D}off|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {D}off|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {D}off{O} *|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {D}off|
 |
 |
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+ {D}|
+# rows=16 log_rows=0 back=0 status=0/0 menu=5/13
 # menu 32x16 update 1 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-8/17  A:change B:back|
+{K}1-4/13        START:save  B:back|
 |
 |
 {T}>{D} {V}Install v0.2 available|
-  {L}FTP                      {G}on|
-  {L}SSH                      {D}off|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {D}off|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {D}off{O} *|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {D}off|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+  {L}FTP               {G}On|
+  {L}SSH               {D}Off|
+  {L}SMB               {G}On|
+  {L}SMB guests        {D}Off|
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu 32x14 update 0 32x14
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-6/17  A:change B:back|
+{K}1-3/13        START:save  B:back|
+|
+|
+{T}>{D} {L}FTP               {G}On|
+  {L}SSH               {D}Off|
+  {L}SMB               {G}On|
+{K} About FTP                      |
 |
 |
 |
-{T}>{D} {L}FTP                      {G}on|
-  {L}SSH                      {D}off|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {D}off|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {D}off{O} *|
 |
 |
-{D} More settings: config.ini|
-# rows=14 log_rows=0 back=0 status=0/0 menu=6/17
+ {D}|
+# rows=14 log_rows=0 back=0 status=0/0 menu=3/13
 # menu 32x14 update 1 32x14
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-6/17  A:change B:back|
+{K}1-2/13        START:save  B:back|
 |
 |
 {T}>{D} {V}Install v0.2 available|
-  {L}FTP                      {G}on|
-  {L}SSH                      {D}off|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {D}off|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {D}off{O} *|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=14 log_rows=0 back=0 status=0/0 menu=6/17
+  {L}FTP               {G}On|
+  {L}SSH               {D}Off|
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=14 log_rows=0 back=0 status=0/0 menu=2/13
 # menu 32x19 update 0 32x19
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-11/17 A:change B:back|
+{K}1-8/13        START:save  B:back|
+|
+|
+{T}>{D} {L}FTP               {G}On|
+  {L}SSH               {D}Off|
+  {L}SMB               {G}On|
+  {L}SMB guests        {D}Off|
+  {L}NetBIOS           {G}On|
+  {L}Time sync         {D}Off {V}*|
+  {L}DHCP              {G}On|
+  {L}Auto backup saves {D}Off|
+{K} About FTP                      |
 |
 |
 |
-{T}>{D} {L}FTP                      {G}on|
-  {L}SSH                      {D}off|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {D}off|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {D}off{O} *|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {D}off|
-  {L}Keep cartridge ROMs      {G}on|
-  {L}Uploads replace saves    {D}off|
-  {L}GBA on the link cable    {G}on|
 |
 |
-{D} More settings: config.ini|
-# rows=19 log_rows=0 back=0 status=0/0 menu=11/17
+ {D}|
+# rows=19 log_rows=0 back=0 status=0/0 menu=8/13
 # menu 32x19 update 1 32x19
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-11/17 A:change B:back|
+{K}1-7/13        START:save  B:back|
 |
 |
 {T}>{D} {V}Install v0.2 available|
-  {L}FTP                      {G}on|
-  {L}SSH                      {D}off|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {D}off|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {D}off{O} *|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {D}off|
-  {L}Keep cartridge ROMs      {G}on|
-  {L}Uploads replace saves    {D}off|
-  {L}GBA on the link cable    {G}on|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=19 log_rows=0 back=0 status=0/0 menu=11/17
+  {L}FTP               {G}On|
+  {L}SSH               {D}Off|
+  {L}SMB               {G}On|
+  {L}SMB guests        {D}Off|
+  {L}NetBIOS           {G}On|
+  {L}Time sync         {D}Off {V}*|
+  {L}DHCP              {G}On|
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=19 log_rows=0 back=0 status=0/0 menu=7/13
 # menu 64x32 update 0 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Settings                A:change  START:save and restart  B:back|
+{K}Settings                                      START:save  B:back|
 |
-|
-{T}>{D} {L}FTP                                  {G}on|
-  {L}SSH                                  {D}off|
-  {L}SMB (Windows file sharing)           {G}on|
-  {L}SMB guests                           {D}off|
-  {L}Network name (NetBIOS)               {G}on|
-  {L}Clock from the internet              {D}off{O}  (changed)|
-  {L}DHCP (off: address in config.ini)    {G}on|
-  {L}Back up saves before a change        {D}off|
-  {L}Keep cartridge ROMs on the card      {G}on|
-  {L}Uploads replace saves                {D}off|
-  {L}GBA on the link cable                {G}on|
-  {L}Screen margin (X: test picture)      {V}auto|
+{T}>{D} {L}FTP                       {G}On|
+  {L}SSH                       {D}Off|
+  {L}SMB                       {G}On|
+  {L}SMB guests                {D}Off|
+  {L}NetBIOS                   {G}On|
+  {L}Time sync                 {D}Off {V}*|
+  {L}DHCP                      {G}On|
+  {L}Auto backup saves         {D}Off|
+  {L}ROM caching               {G}On|
+  {L}Backups kept              {D}Off|
+  {L}Game Boy Player           {G}On|
+  {L}Screen margin             {V}auto|
   {V}Save and restart|
 |
-{L} Version   {V}v0.1+{D}  (build a1b2c3d)|
-{L} SSH key   {D}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
 |
 |
 |
@@ -139,30 +136,31 @@
 |
 |
 |
+{K} About FTP                                                      |
 |
-{D} More settings: config.ini|
-# rows=32 log_rows=0 back=0 status=0/0 menu=26/17
+|
+|
+ {D}|
+# rows=32 log_rows=0 back=0 status=0/0 menu=24/13
 # menu 64x32 update 1 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Settings                A:change  START:save and restart  B:back|
+{K}Settings                                      START:save  B:back|
 |
 {T}>{D} {V}Install v0.2 available|
-  {L}FTP                                  {G}on|
-  {L}SSH                                  {D}off|
-  {L}SMB (Windows file sharing)           {G}on|
-  {L}SMB guests                           {D}off|
-  {L}Network name (NetBIOS)               {G}on|
-  {L}Clock from the internet              {D}off{O}  (changed)|
-  {L}DHCP (off: address in config.ini)    {G}on|
-  {L}Back up saves before a change        {D}off|
-  {L}Keep cartridge ROMs on the card      {G}on|
-  {L}Uploads replace saves                {D}off|
-  {L}GBA on the link cable                {G}on|
-  {L}Screen margin (X: test picture)      {V}10%|
+  {L}FTP                       {G}On|
+  {L}SSH                       {D}Off|
+  {L}SMB                       {G}On|
+  {L}SMB guests                {D}Off|
+  {L}NetBIOS                   {G}On|
+  {L}Time sync                 {D}Off {V}*|
+  {L}DHCP                      {G}On|
+  {L}Auto backup saves         {D}Off|
+  {L}ROM caching               {G}On|
+  {L}Backups kept              {D}Off|
+  {L}Game Boy Player           {G}On|
+  {L}Screen margin             {V}10%|
   {V}Save and restart|
 |
-{L} Version   {V}v0.1+{D}  (build a1b2c3d)|
-{L} SSH key   {D}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
 |
 |
 |
@@ -172,218 +170,217 @@
 |
 |
 |
+{K} About Install                                                  |
+ {V}Install the newer release now.|
 |
- {L}update{D}: install the newer release now|
-{D} More settings: config.ini|
-# rows=32 log_rows=0 back=0 status=0/0 menu=26/17
+|
+ {D}update|
+# rows=32 log_rows=0 back=0 status=0/0 menu=23/13
 # menu scrolled 1 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 2-9/17  A:change B:back|
+{K}2-5/13        START:save  B:back|
 |
 |
 {T}>{D} {V}Install v0.2 available|
-  {L}SSH                      {G}on|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {G}on|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {G}on|
-  {L}Keep cartridge ROMs      {G}on|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+  {L}SSH               {G}On|
+  {L}SMB               {G}On|
+  {L}SMB guests        {G}On|
+  {L}NetBIOS           {G}On|
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu scrolled 4 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 5-12/17 A:change B:back|
+{K}5-8/13        START:save  B:back|
 |
 |
 {T}>{D} {V}Install v0.2 available|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {G}on|
-  {L}Keep cartridge ROMs      {G}on|
-  {L}Uploads replace saves    {G}on|
-  {L}GBA on the link cable    {G}on|
-  {L}Screen margin (X: test)  {G}on|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+  {L}NetBIOS           {G}On|
+  {L}Time sync         {G}On|
+  {L}DHCP              {G}On|
+  {L}Auto backup saves {G}On|
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu scrolled 999 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 10-17/17         B:back|
+{K}10-13/13      START:save  B:back|
 |
 |
 {T}>{D} {V}Install v0.2 available|
-  {L}Uploads replace saves    {G}on|
-  {L}GBA on the link cable    {G}on|
-  {L}Screen margin (X: test)  {G}on|
+  {L}Backups kept      {G}On|
+  {L}Game Boy Player   {G}On|
+  {L}Screen margin     {G}On|
   {V}Save|
-{L} Version   {V}v0.1+{D} (a1b2c3d)|
-{L} SSH key|
- {D}SHA256:abcdef0123456789abcdef01|
- {D}23456789abcdef01234|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu 2 row message 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-8/17  A:change B:back|
+{K}1-4/13        START:save  B:back|
  {O}Put address, netmask and|
  {O}gateway in config.ini first|
 {T}>{D} {V}Install v0.2 available|
-  {L}FTP                      {G}on|
-  {L}SSH                      {G}on|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {G}on|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {G}on|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+  {L}FTP               {G}On|
+  {L}SSH               {G}On|
+  {L}SMB               {G}On|
+  {L}SMB guests        {G}On|
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu transfers running notice 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-8/17  A:change B:back|
- {O}Transfers running, try again|
- {O}when they are done|
+{K}1-4/13        START:save  B:back|
+ {O}Transfers or saves running, try|
+ {O}again later|
 {T}>{D} {V}Install v0.2 available|
-  {L}FTP                      {G}on|
-  {L}SSH                      {G}on|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {G}on|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {G}on|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+  {L}FTP               {G}On|
+  {L}SSH               {G}On|
+  {L}SMB               {G}On|
+  {L}SMB guests        {G}On|
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu confirm 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-8/17  A:change B:back|
+{K}1-4/13        START:save  B:back|
 |
 |
 {T}>{D} {N}A again to install, B cancels|
-  {L}FTP                      {G}on|
-  {L}SSH                      {G}on|
-  {L}SMB (Windows sharing)    {G}on|
-  {L}SMB guests               {G}on|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {G}on|
- {L}update{D}: install the newer|
- {L}{D}release now|
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+  {L}FTP               {G}On|
+  {L}SSH               {G}On|
+  {L}SMB               {G}On|
+  {L}SMB guests        {G}On|
+{K} About Install                  |
+ {V}Install the newer release now.|
+|
+|
+|
+|
+ {D}update|
+# rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu cursor on the margin row 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 4-11/17 A:change B:back|
+{K}4-7/13        START:save  B:back|
 |
 |
   {V}Install v0.2 available|
-  {L}SMB guests               {G}on|
-  {L}NetBIOS name             {G}on|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {G}on|
-  {L}Back up saves first      {G}on|
-  {L}Keep cartridge ROMs      {G}on|
-  {L}Uploads replace saves    {G}on|
-  {L}GBA on the link cable    {G}on|
+  {L}SMB guests        {G}On|
+  {L}NetBIOS           {G}On|
+  {L}Time sync         {G}On|
+  {L}DHCP              {G}On|
+{K} About Screen margin            |
 |
 |
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+|
+|
+|
+ {D}|
+# rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu help first row 32x16 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-8/17  A:change B:back|
+{K}1-5/13        START:save  B:back|
+|
+|
+{T}>{D} {L}FTP               {D}Off|
+  {L}SSH               {G}On|
+  {L}SMB               {D}Off|
+  {L}SMB guests        {G}On|
+  {L}NetBIOS           {D}Off|
+{K} About FTP                      |
+ {V}FTP server, for file transfer|
 |
 |
 |
-{T}>{D} {L}FTP                      {D}off|
-  {L}SSH                      {G}on|
-  {L}SMB (Windows sharing)    {D}off|
-  {L}SMB guests               {G}on|
-  {L}NetBIOS name             {D}off|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {D}off|
-  {L}Back up saves first      {G}on|
- {L}ftp.enabled{D}: FTP server, for|
- {L}{D}file transfer|
-{D} More settings: config.ini|
-# rows=16 log_rows=0 back=0 status=0/0 menu=8/17
+|
+ {D}ftp.enabled|
+# rows=16 log_rows=0 back=0 status=0/0 menu=5/13
 # menu help first row other 32x19
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-11/17 A:change B:back|
+{K}1-8/13        START:save  B:back|
+|
+|
+{T}>{D} {L}FTP               {D}Off|
+  {L}SSH               {G}On|
+  {L}SMB               {D}Off|
+  {L}SMB guests        {G}On|
+  {L}NetBIOS           {D}Off|
+  {L}Time sync         {G}On|
+  {L}DHCP              {D}Off|
+  {L}Auto backup saves {G}On|
+{K} About FTP                      |
+ {V}FTP server, for file transfer|
 |
 |
 |
-{T}>{D} {L}FTP                      {D}off|
-  {L}SSH                      {G}on|
-  {L}SMB (Windows sharing)    {D}off|
-  {L}SMB guests               {G}on|
-  {L}NetBIOS name             {D}off|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {D}off|
-  {L}Back up saves first      {G}on|
-  {L}Keep cartridge ROMs      {D}off|
-  {L}Uploads replace saves    {G}on|
-  {L}GBA on the link cable    {D}off|
- {L}ftp.enabled{D}: FTP server, for|
- {L}{D}file transfer|
-{D} More settings: config.ini|
-# rows=19 log_rows=0 back=0 status=0/0 menu=11/17
+|
+ {D}ftp.enabled|
+# rows=19 log_rows=0 back=0 status=0/0 menu=8/13
 # menu help first row other 40x20
 {T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
-{K}Settings 1-12/17         A:change B:back|
+{K}1-9/13                START:save  B:back|
+|
+|
+{T}>{D} {L}FTP               {D}Off|
+  {L}SSH               {G}On|
+  {L}SMB               {D}Off|
+  {L}SMB guests        {G}On|
+  {L}NetBIOS           {D}Off|
+  {L}Time sync         {G}On|
+  {L}DHCP              {D}Off|
+  {L}Auto backup saves {G}On|
+  {L}ROM caching       {D}Off|
+{K} About FTP                              |
+ {V}FTP server, for file transfer|
 |
 |
 |
-{T}>{D} {L}FTP                      {D}off|
-  {L}SSH                      {G}on|
-  {L}SMB (Windows sharing)    {D}off|
-  {L}SMB guests               {G}on|
-  {L}NetBIOS name             {D}off|
-  {L}Clock from the internet  {G}on|
-  {L}DHCP (off: fixed IP)     {D}off|
-  {L}Back up saves first      {G}on|
-  {L}Keep cartridge ROMs      {D}off|
-  {L}Uploads replace saves    {G}on|
-  {L}GBA on the link cable    {D}off|
-  {L}Screen margin (X: test)  {G}on|
- {L}ftp.enabled{D}: FTP server, for file|
- {L}{D}transfer|
-{D} More settings: config.ini|
-# rows=20 log_rows=0 back=0 status=0/0 menu=12/17
+|
+ {D}ftp.enabled|
+# rows=20 log_rows=0 back=0 status=0/0 menu=9/13
 # menu help first row 64x32 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Settings                A:change  START:save              B:back|
+{K}Settings                                      START:save  B:back|
 |
-|
-{T}>{D} {L}FTP                                  {D}off|
-  {L}SSH                                  {G}on|
-  {L}SMB (Windows file sharing)           {D}off|
-  {L}SMB guests                           {G}on|
-  {L}Network name (NetBIOS)               {D}off|
-  {L}Clock from the internet              {G}on|
-  {L}DHCP (off: address in config.ini)    {D}off|
-  {L}Back up saves before a change        {G}on|
-  {L}Keep cartridge ROMs on the card      {D}off|
-  {L}Uploads replace saves                {G}on|
-  {L}GBA on the link cable                {D}off|
-  {L}Screen margin (X: test picture)      {G}on|
+{T}>{D} {L}FTP                       {D}Off|
+  {L}SSH                       {G}On|
+  {L}SMB                       {D}Off|
+  {L}SMB guests                {G}On|
+  {L}NetBIOS                   {D}Off|
+  {L}Time sync                 {G}On|
+  {L}DHCP                      {D}Off|
+  {L}Auto backup saves         {G}On|
+  {L}ROM caching               {D}Off|
+  {L}Backups kept              {G}On|
+  {L}Game Boy Player           {D}Off|
+  {L}Screen margin             {G}On|
   {V}Save|
 |
-{L} Version   {V}v0.1+{D}  (build a1b2c3d)|
-{L} SSH key   {D}SHA256:abcdef0123456789abcdef0123456789abcdef01234|
 |
 |
 |
@@ -394,6 +391,9 @@
 |
 |
 |
- {L}ftp.enabled{D}: FTP server, for file transfer|
-{D} More settings: config.ini|
-# rows=32 log_rows=0 back=0 status=0/0 menu=26/17
+{K} About FTP                                                      |
+ {V}FTP server, for file transfer|
+|
+|
+ {D}ftp.enabled|
+# rows=32 log_rows=0 back=0 status=0/0 menu=24/13

@@ -7,6 +7,7 @@
 #include <math.h>
 #include "tvdraw.h"
 #include "tvfont.h"
+#include "theme.h"
 #include "tvscreen.h"
 #include "devnames.h"
 
@@ -69,6 +70,8 @@ static unsigned rgb_word(int r, int gr, int b)
 	int cr = (int)lround(128 + 112.0 / 255 * r - 93.786 / 255 * gr - 18.214 / 255 * b);
 	return (unsigned)y << 24 | (unsigned)cb << 16 | (unsigned)y << 8 | (unsigned)cr;
 }
+#define TITLE_PIXEL rgb_word(THEME_TITLE)
+#define BAR_PIXEL rgb_word(THEME_BAR)
 
 static void test_geometry(void)
 {
@@ -119,12 +122,12 @@ static void test_font(void)
 
 static void test_colours(void)
 {
-	CHECK(tv_colour[16] == rgb_word(0, 16, 80) && tv_colour[16] == 0x209E2074, "navy %08X vs %08X", tv_colour[16], rgb_word(0, 16, 80));
-	CHECK(tv_colour[17] == rgb_word(28, 76, 180) && tv_colour[17] == 0x4FB54F63, "blue %08X vs %08X", tv_colour[17], rgb_word(28, 76, 180));
+	CHECK(tv_colour[16] == TITLE_PIXEL && tv_colour[17] == BAR_PIXEL, "dark mint title and green bar");
+	CHECK(tv_colour[10] == rgb_word(THEME_MINT), "mint device highlight");
 	CHECK(tv_colour[18] == rgb_word(200, 200, 200) && tv_colour[18] == 0xBC80BC80, "grey %08X vs %08X", tv_colour[18], rgb_word(200, 200, 200));
 	CHECK(tv_colour[19] == rgb_word(224, 96, 0) && tv_colour[19] == 0x7A437ABF, "orange %08X vs %08X", tv_colour[19], rgb_word(224, 96, 0));
 	CHECK(tv_colour[0] == 0x10801080 && tv_colour[7] == 0xB580B580 && tv_colour[15] == 0xEB80EB80 && tv_colour[14] == 0xAAA6AA10 &&
-	      tv_colour[9] == 0x515A51F0 && tv_colour[1] == 0x316D31B8 && tv_colour[8] == 0x7E807E80, "console colours");
+	      tv_colour[9] == 0x886888C8 && tv_colour[1] == 0x316D31B8 && tv_colour[8] == 0x7E807E80, "console colours");
 }
 
 static void test_draw_480i(void)
@@ -144,13 +147,13 @@ static void test_draw_480i(void)
 		}
 	CHECK(outside_bad == 0, "%d words outside the text box are not black", outside_bad);
 	/* row 0 is the title bar to the last column, row 1 the key line */
-	CHECK(word_at(fb, &g, g.x0, g.y0) == 0x209E2074, "title first word %08X", word_at(fb, &g, g.x0, g.y0));
-	CHECK(word_at(fb, &g, g.x0 + g.cols * g.cw - 2, g.y0) == 0x209E2074, "title last word");
-	CHECK(word_at(fb, &g, g.x0 + g.cols * g.cw - 2, g.y0 + g.ch - 1) == 0x209E2074, "title last word, last line");
-	CHECK(word_at(fb, &g, g.x0 + 4 * 16, g.y0 + g.ch) == 0x4FB54F63 && word_at(fb, &g, g.x0 + g.cols * g.cw - 2, g.y0 + g.ch) == 0x4FB54F63, "key line blue");
+	CHECK(word_at(fb, &g, g.x0, g.y0) == TITLE_PIXEL, "title first word %08X", word_at(fb, &g, g.x0, g.y0));
+	CHECK(word_at(fb, &g, g.x0 + g.cols * g.cw - 2, g.y0) == TITLE_PIXEL, "title last word");
+	CHECK(word_at(fb, &g, g.x0 + g.cols * g.cw - 2, g.y0 + g.ch - 1) == TITLE_PIXEL, "title last word, last line");
+	CHECK(word_at(fb, &g, g.x0 + 4 * 16, g.y0 + g.ch) == BAR_PIXEL && word_at(fb, &g, g.x0 + g.cols * g.cw - 2, g.y0 + g.ch) == BAR_PIXEL, "green key bar");
 	/* 'A' row 0 is 0x0C: font pixels 2 and 3 are set, 2 pixels each (sx 2): pixels 4..7 are white, the others navy */
 	for (int px = 0; px < 16; px += 2) {
-		unsigned want = (px >= 4 && px < 8) ? 0xEB80EB80u : 0x209E2074u;
+		unsigned want = (px >= 4 && px < 8) ? 0xEB80EB80u : TITLE_PIXEL;
 		CHECK(word_at(fb, &g, g.x0 + px, g.y0) == want, "A row 0 pixel %d: %08X want %08X", px, word_at(fb, &g, g.x0 + px, g.y0), want);
 	}
 	/* 3 lines per font row, byte for byte equal (no flicker) */
@@ -224,7 +227,7 @@ static void test_codes(void)
 	CHECK(word_at(fb, &g, g.x0, g.y0 + 2 * g.ch + 12) == 0x7A437ABF, "orange glyph pixel %08X", word_at(fb, &g, g.x0, g.y0 + 2 * g.ch + 12));
 	/* bright: 37;1 is bright white, 1;37 is NOT (30..37 clears bright), 31;1 bright red, reset 0 */
 	tv_draw_row(fb, &g, 3, "\x1b[37;1m\x01\x1b[1;37m\x01\x1b[31;1m\x01\x1b[0m\x01\x1b[m\x01\x1b[1m\x01");
-	unsigned want[6] = { 0xEB80EB80u, 0xB580B580u, 0x515A51F0u, 0xB580B580u, 0xB580B580u, 0xEB80EB80u };
+	unsigned want[6] = { 0xEB80EB80u, 0xB580B580u, 0x886888C8u, 0xB580B580u, 0xB580B580u, 0xEB80EB80u };
 	for (int i = 0; i < 6; i++) CHECK(word_at(fb, &g, g.x0 + i * 16, g.y0 + 3 * g.ch + 12) == want[i], "colour sequence %d: %08X want %08X", i, word_at(fb, &g, g.x0 + i * 16, g.y0 + 3 * g.ch + 12), want[i]);
 	/* a row longer than the grid is cut at cols cells, a broken escape at the end of the text is harmless */
 	char longrow[200];
@@ -450,7 +453,7 @@ static void test_settings_alignment(void)
 			CHECK(lt >= 0 && lt == vt && lb == vb, "%s row %d: label lines %d..%d, value lines %d..%d (they must be the same)", modes[i].name, r, lt, lb, vt, vb);
 			rows_checked++;
 		}
-		CHECK(rows_checked >= 8, "%s: settings rows checked: %d", modes[i].name, rows_checked);
+		CHECK(rows_checked == (o.menu_rows < st.menu_n ? o.menu_rows : st.menu_n), "%s: settings rows checked: %d", modes[i].name, rows_checked);
 		free(fb);
 	}
 }
@@ -485,12 +488,12 @@ static void test_images(const char *dir)
 		CHECK(bad == 0, "%s: %d non black words outside the text box", name, bad);
 		/* title row navy at both ends, key line and Activity bar medium blue at the right end; the update notice light grey; blank line of the cell */
 		int right = g.x0 + g.cols * g.cw - 2, last = g.ch - 1;
-		CHECK(word_at(fb, &g, right, g.y0 + last) == 0x209E2074u && word_at(fb, &g, right, g.y0) == 0x209E2074u && word_at(fb, &g, g.x0 + 2 * g.cw - 2, g.y0) == 0x209E2074u, "%s: title row navy", name);
-		CHECK(word_at(fb, &g, right, g.y0 + g.ch) == 0x4FB54F63u && word_at(fb, &g, g.x0, g.y0 + g.ch + last) == 0x4FB54F63u, "%s: key line blue", name);
+		CHECK(word_at(fb, &g, right, g.y0 + last) == TITLE_PIXEL && word_at(fb, &g, right, g.y0) == TITLE_PIXEL && word_at(fb, &g, g.x0 + 2 * g.cw - 2, g.y0) == TITLE_PIXEL, "%s: dark mint title row", name);
+		CHECK(word_at(fb, &g, right, g.y0 + g.ch) == BAR_PIXEL && word_at(fb, &g, g.x0, g.y0 + g.ch + last) == BAR_PIXEL, "%s: green key bar", name);
 		CHECK(word_at(fb, &g, right, g.y0 + 2 * g.ch) == 0xBC80BC80u && word_at(fb, &g, g.x0, g.y0 + 2 * g.ch + last) == 0xBC80BC80u, "%s: update notice light grey", name);
 		int act = -1;
 		for (int r = 0; r < o.n; r++) if (strstr(o.row[r], "Activity")) act = r;
-		CHECK(act > 0 && word_at(fb, &g, right, g.y0 + act * g.ch) == 0x4FB54F63u, "%s: Activity bar blue", name);
+		CHECK(act > 0 && word_at(fb, &g, right, g.y0 + act * g.ch) == BAR_PIXEL, "%s: green Activity bar", name);
 		if (g.ch == 24) {                                       /* 480i and 576i: three lines per font row, byte for byte equal: no flicker */
 			int same = 1;
 			for (int r = 0; r < o.n && same; r++) for (int fr = 0; fr < 8; fr++) for (int k = 1; k < 3; k++)
@@ -510,7 +513,7 @@ static void test_images(const char *dir)
 			/* some pixel of the > cell has the marker colour: orange for a warning, red for an error */
 			int fe = 0, fw = 0;
 			for (int y = 0; y < g.ch; y++) for (int x = 0; x < g.cw; x += 2) {
-				if (word_at(fb, &g, g.x0 + g.cw + x, g.y0 + re * g.ch + y) == 0x515A51F0u) fe = 1;
+				if (word_at(fb, &g, g.x0 + g.cw + x, g.y0 + re * g.ch + y) == 0x886888C8u) fe = 1;
 				if (word_at(fb, &g, g.x0 + g.cw + x, g.y0 + rw * g.ch + y) == 0x7A437ABFu) fw = 1;
 			}
 			CHECK(fe && fw, "%s: > glyph colours (red %d orange %d)", name, fe, fw);
@@ -527,32 +530,24 @@ static void test_images(const char *dir)
 		fb = img_case(c[i].name, &modes[c[i].mode].v, NULL, c[i].mod, &g);
 		int last = g.ch - 1, right = g.x0 + g.cols * g.cw - 2;
 		if (!strncmp(c[i].name, "status", 6)) {
-			CHECK(word_at(fb, &g, right, g.y0 + last) == 0x209E2074u && word_at(fb, &g, right, g.y0) == 0x209E2074u, "%s: title row", c[i].name);
-			CHECK(word_at(fb, &g, right, g.y0 + g.ch) == 0x4FB54F63u && word_at(fb, &g, g.x0, g.y0 + g.ch + last) == 0x4FB54F63u, "%s: page bar", c[i].name);
+			CHECK(word_at(fb, &g, right, g.y0 + last) == TITLE_PIXEL && word_at(fb, &g, right, g.y0) == TITLE_PIXEL, "%s: title row", c[i].name);
+			CHECK(word_at(fb, &g, right, g.y0 + g.ch) == BAR_PIXEL && word_at(fb, &g, g.x0, g.y0 + g.ch + last) == BAR_PIXEL, "%s: page bar", c[i].name);
 		}
 		if (!strncmp(c[i].name, "frame-", 6)) {
 			unsigned want = strstr(c[i].name, "err") ? 0x316D31B8u : 0x7A437ABFu;
 			int bad = 0;
 			for (int cell = 0; cell < g.cols; cell++) {
 				unsigned w = word_at(fb, &g, g.x0 + cell * g.cw + g.cw - 2, g.y0 + g.ch + last);
-				unsigned exp = cell >= 2 && cell < 10 ? want : 0x4FB54F63u;
+				unsigned exp = cell < 8 ? want : BAR_PIXEL;
 				if (w != exp) bad++;
 			}
 			CHECK(bad == 0, "%s: %d cells of the key line have the wrong background", c[i].name, bad);
 			int glyph = 0;
-			for (int y = 0; y < g.ch; y++) for (int x = 0; x < 8 * g.cw; x += 2) if (word_at(fb, &g, g.x0 + 2 * g.cw + x, g.y0 + g.ch + y) == 0xEB80EB80u) glyph = 1;
+			for (int y = 0; y < g.ch; y++) for (int x = 0; x < 8 * g.cw; x += 2) if (word_at(fb, &g, g.x0 + x, g.y0 + g.ch + y) == 0xEB80EB80u) glyph = 1;
 			CHECK(glyph, "%s: white letters in the box", c[i].name);
 		}
 		if (!strncmp(c[i].name, "leave-xfer", 10) || !strncmp(c[i].name, "leave-both-480i", 15)) {
-			unsigned want = strstr(c[i].name, "both") ? 0x316D31B8u : 0x7A437ABFu;
-			int fill = 0, blue = 0;
-			for (int r = 2; r < g.rows; r++) for (int cell = 1; cell < g.cols - 1; cell++) {
-				unsigned w = word_at(fb, &g, g.x0 + cell * g.cw + g.cw - 2, g.y0 + r * g.ch + last);
-				if (w == want) fill++;
-				if (w == 0x4FB54F63u) blue++;
-			}
-			CHECK(fill == 12 && blue == 18, "%s: bar cells filled %d (want 12) blue %d (want 18)", c[i].name, fill, blue);
-			CHECK(word_at(fb, &g, right, g.y0 + last) == 0x209E2074u && word_at(fb, &g, right, g.y0 + g.ch + last) == 0x4FB54F63u, "%s: top bar", c[i].name);
+			CHECK(word_at(fb, &g, right, g.y0 + last) == TITLE_PIXEL && word_at(fb, &g, right, g.y0 + g.ch + last) == BAR_PIXEL, "%s: top bar", c[i].name);
 		}
 		free(fb);
 	}
@@ -570,8 +565,8 @@ static void test_images(const char *dir)
 			fprintf(imgf, "%s %dx%d cols=%d rows=%d crc=%08x\n", tp[i].name, g.width, g.height, g.cols, g.rows, crc32_of(fb, size));
 			write_ppm(tp[i].name, fb, &g);
 			/* the four corner markers are bright red, the green frame sits on the text box, the picture has no stray word outside the palette */
-			CHECK(word_at(fb, &g, 0, 0) == 0x515A51F0u && word_at(fb, &g, g.width - 2, 0) == 0x515A51F0u && word_at(fb, &g, 0, g.height - 1) == 0x515A51F0u &&
-			      word_at(fb, &g, g.width - 2, g.height - 1) == 0x515A51F0u, "%s: corner markers", tp[i].name);
+			CHECK(word_at(fb, &g, 0, 0) == 0x886888C8u && word_at(fb, &g, g.width - 2, 0) == 0x886888C8u && word_at(fb, &g, 0, g.height - 1) == 0x886888C8u &&
+			      word_at(fb, &g, g.width - 2, g.height - 1) == 0x886888C8u, "%s: corner markers", tp[i].name);
 			if (g.cols > 0) CHECK(word_at(fb, &g, g.x0, g.y0 + 2 * g.ch) == tv_colour[10] && word_at(fb, &g, g.x0 + g.cols * g.cw - 2, g.y0 + 2 * g.ch) == tv_colour[10], "%s: green frame on the text box edges", tp[i].name);
 			int bad = 0;
 			for (int line = 0; line < g.height; line++) for (int x = 0; x < g.width; x += 2) {

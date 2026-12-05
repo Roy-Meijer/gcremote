@@ -1,12 +1,10 @@
 # starting 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
-|
+{K}X:status{K}  Y:settings  START:exit|
 {D}Network {O}Looking for SD cards|
-{D}Devices {D}none|
-|
+{D}Devices|
 {K}Activity                        |
  {D}>{V} gcremote v0.1+ (a1b2c3d)|
    {V}started|
  {D}>{V} Looking for cards|
-# rows=10 log_rows=9 back=0 status=0/0 menu=0/0
+# rows=8 log_rows=11 back=0 status=0/0 menu=0/0

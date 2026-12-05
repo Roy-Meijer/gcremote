@@ -1,6 +1,6 @@
 # logcolours 32 32x60
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Log a1b2c3d 1-21/21       B:back|
+{K}                         B: back|
  {Q:s}1{D} {V}opened /games/a.iso|
  {Q:f}2{D} {V}STOR /x OK|
  {Q:h}1{D} {V}gamecube logged in|
@@ -32,7 +32,7 @@
 # rows=30 log_rows=46 back=0 status=0/0 menu=0/0
 # logcolours 64 64x40
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Log a1b2c3d  lines 1-21 of 21     D-pad:lines  L/R:pages  B:back|
+{K}Log                                                      B: back|
  {Q:s}1{D} {V}opened /games/a.iso|
  {Q:f}2{D} {V}STOR /x OK|
  {Q:h}1{D} {V}gamecube logged in|

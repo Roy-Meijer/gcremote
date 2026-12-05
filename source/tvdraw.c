@@ -4,13 +4,22 @@
 #include <string.h>
 #include "tvdraw.h"
 #include "tvfont.h"
+#include "theme.h"
 
-/* the 16 console colours of libogc2 (console.c color_table), then our four */
+/* BT.601 limited range RGB to a packed YCbCr pixel pair, rounded at compile time. */
+#define TV_Y(r,g,b) ((16000000u + 256788u*(r) + 504129u*(g) + 97906u*(b) + 500000u) / 1000000u)
+#define TV_CB(r,g,b) ((128000000u + 439216u*(b) - 148223u*(r) - 290993u*(g) + 500000u) / 1000000u)
+#define TV_CR(r,g,b) ((128000000u + 439216u*(r) - 367788u*(g) - 71427u*(b) + 500000u) / 1000000u)
+#define TV_RGB(rgb) TV_RGB_(rgb)
+#define TV_RGB_(r,g,b) ((TV_Y(r,g,b) << 24) | (TV_CB(r,g,b) << 16) | (TV_Y(r,g,b) << 8) | TV_CR(r,g,b))
+
+/* The console colours of libogc2, with the hero mint in the bright green slot. Bright red (errors) is lighter than
+ * the console's: the framebuffer keeps one colour per pixel pair, so thin strokes need their contrast in brightness. */
 const unsigned tv_colour[20] = {
 	0x10801080, 0x316D31B8, 0x515B5151, 0x71487189, 0x1DB81D77, 0x3DA53DAF, 0x5D935D48, 0xB580B580,
-	0x7E807E80, 0x515A51F0, 0x91369122, 0xD210D292, 0x29F0296E, 0x6ACA6ADE, 0xAAA6AA10, 0xEB80EB80,
-	0x209E2074,    /* 16 darkest navy (0,16,80): the title bar */
-	0x4FB54F63,    /* 17 medium dark blue (28,76,180): key line and Activity bar */
+	0x7E807E80, TV_RGB_(255, 90, 90), TV_RGB(THEME_MINT), 0xD210D292, 0x29F0296E, 0x6ACA6ADE, 0xAAA6AA10, 0xEB80EB80,
+	TV_RGB(THEME_TITLE), /* 16 title bar */
+	TV_RGB(THEME_BAR),   /* 17 key legend and Activity bar */
 	0xBC80BC80,    /* 18 light grey (200,200,200): the update notice */
 	0x7A437ABF,    /* 19 orange (224,96,0): warnings */
 };

@@ -1,58 +1,58 @@
 # worst-more 11 rows 32x11
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
+{K}X:status{K}  Y:settings  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {G}disc {G}gcloader {G}flippy|
-        {G}memcard-a {D}+4 more|
+        {G}memcard-a {G}fake-sdcard-x|
+        {G}fake-sdcard-y {D}+2 more|
 {K}Activity                        |
- {D}>{V} FTP: line 200|
    {V}abcdefghijklmnopqrstuvwxyz|
-# rows=11 log_rows=2 back=0 status=0/0 menu=0/0
+# rows=11 log_rows=1 back=0 status=0/0 menu=0/0
 # worst-more 12 rows 32x12
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
+{K}X:status{K}  Y:settings  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {G}disc {G}gcloader {G}flippy|
-        {G}memcard-a {D}+4 more|
+        {G}memcard-a {G}fake-sdcard-x|
+        {G}fake-sdcard-y {G}memcard-b|
+        {G}sdcard-sp2|
 {K}Activity                        |
    {V}abcdefghijklmnopqrstuvwxyz|
- {D}>{V} FTP: line 200|
-   {V}abcdefghijklmnopqrstuvwxyz|
-# rows=12 log_rows=3 back=0 status=0/0 menu=0/0
+# rows=12 log_rows=1 back=0 status=0/0 menu=0/0
 # worst-more 13 rows 32x13
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
+{K}X:status{K}  Y:settings  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {G}disc {G}gcloader {G}flippy|
-        {G}memcard-a {D}+4 more|
+        {G}memcard-a {G}fake-sdcard-x|
+        {G}fake-sdcard-y {G}memcard-b|
+        {G}sdcard-sp2|
 {K}Activity                        |
- {Q:f}1{D} {V}line 199|
-   {V}abcdefghijklmnopqrstuvwxyz|
  {D}>{V} FTP: line 200|
    {V}abcdefghijklmnopqrstuvwxyz|
-# rows=13 log_rows=4 back=0 status=0/0 menu=0/0
+# rows=13 log_rows=2 back=0 status=0/0 menu=0/0
 # worst-more 14 rows 32x14
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}  X:status Y:settings START:exit|
+{K}X:status{K}  Y:settings  START:exit|
 {N}Update v0.9.1 available         |
-{D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {G}disc {G}gcloader {G}flippy|
-        {G}memcard-a {D}+4 more|
+        {G}memcard-a {G}fake-sdcard-x|
+        {G}fake-sdcard-y {G}memcard-b|
+        {G}sdcard-sp2|
 {K}Activity                        |
- {Q:f}1{D} {V}line 199|
    {V}abcdefghijklmnopqrstuvwxyz|
  {D}>{V} FTP: line 200|
    {V}abcdefghijklmnopqrstuvwxyz|
-# rows=14 log_rows=4 back=0 status=0/0 menu=0/0
+# rows=14 log_rows=3 back=0 status=0/0 menu=0/0
