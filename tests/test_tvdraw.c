@@ -406,6 +406,55 @@ static void mod_worst(tv_state *st)
 	st->folders[3].busy = 1;
 }
 
+/* the same letter in the label and in the value of every settings row: both sit on the same lines (item 8: the value column must not be drawn at another row pitch than the labels) */
+static void mod_settings_hhh(tv_state *st)
+{
+	st->menu_open = 1; st->menu_n = 12; st->update_tag = NULL;
+	for (int i = 0; i < 12; i++) { st->menu[i].label = "HHHHHH"; st->menu[i].short_label = "HHHHHH"; st->menu[i].text = "HHHH"; st->menu[i].on = 1; st->menu[i].changed = 0; }
+}
+/* visible character index (colour codes skipped) of each 'H' of a row string */
+static int h_positions(const char *s, int *pos, int max)
+{
+	int n = 0, v = 0;
+	for (const char *p = s; *p; ) {
+		if (*p == 27 && p[1] == '[') { while (*p && *p != 'm') p++; if (*p) p++; continue; }
+		if (*p == 'H' && n < max) pos[n++] = v;
+		v++; p++;
+	}
+	return n;
+}
+static void lit_extent(const unsigned char *fb, const tv_geom *g, int x0, int x1, int y0, int y1, int *top, int *bottom)
+{
+	*top = -1; *bottom = -1;
+	for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x += 2)
+		if (word_at(fb, g, x, y) != 0x10801080u) { if (*top < 0) *top = y - y0; *bottom = y - y0; }
+}
+static void test_settings_alignment(void)
+{
+	static const struct { const char *name; tv_video v; } modes[] = {
+		{ "480i", { 640, 480, 640, 480, NTSC_INT, 10 } }, { "480p", { 640, 480, 640, 480, NTSC_PROG, 10 } }, { "576i", { 640, 576, 640, 576, PAL_INT, 10 } },
+		{ "576p", { 640, 576, 640, 576, PAL_PROG, 10 } }, { "240p", { 640, 240, 640, 480, NTSC_DS, 10 } }, { "288p", { 640, 288, 640, 576, PAL_DS, 10 } },
+		{ "480p auto", { 640, 480, 640, 480, NTSC_PROG, TV_MARGIN_AUTO } }, { "480i auto", { 640, 480, 640, 480, NTSC_INT, TV_MARGIN_AUTO } } };
+	for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+		tv_geom g; size_t size;
+		unsigned char *fb = draw_all(&modes[i].v, &g, NULL, mod_settings_hhh, &size);
+		tv_state st = picture(&g); st.cols = g.cols; st.rows = g.rows; mod_settings_hhh(&st);
+		static tv_screen o; tv_layout(&st, &o);
+		int rows_checked = 0;
+		for (int r = 0; r < o.n; r++) {
+			int pos[16], n = h_positions(o.row[r], pos, 16);
+			if (n != 10) continue;                                   /* a settings row: 6 H of the label and 4 of the value */
+			int lt, lb, vt, vb;
+			lit_extent(fb, &g, g.x0 + pos[0] * g.cw, g.x0 + (pos[5] + 1) * g.cw, g.y0 + r * g.ch, g.y0 + (r + 1) * g.ch, &lt, &lb);
+			lit_extent(fb, &g, g.x0 + pos[6] * g.cw, g.x0 + (pos[9] + 1) * g.cw, g.y0 + r * g.ch, g.y0 + (r + 1) * g.ch, &vt, &vb);
+			CHECK(lt >= 0 && lt == vt && lb == vb, "%s row %d: label lines %d..%d, value lines %d..%d (they must be the same)", modes[i].name, r, lt, lb, vt, vb);
+			rows_checked++;
+		}
+		CHECK(rows_checked >= 8, "%s: settings rows checked: %d", modes[i].name, rows_checked);
+		free(fb);
+	}
+}
+
 static void test_images(const char *dir)
 {
 	char path[512];
@@ -543,7 +592,7 @@ static void test_images(const char *dir)
 
 int main(int argc, char **argv)
 {
-	test_geometry(); test_font(); test_colours(); test_draw_480i(); test_draw_480p(); test_codes(); test_text_at(); test_clear_all_modes();
+	test_geometry(); test_font(); test_colours(); test_draw_480i(); test_draw_480p(); test_codes(); test_text_at(); test_clear_all_modes(); test_settings_alignment();
 	if (argc > 1) test_images(argv[1]);
 	printf("test_tvdraw: %s\n", fails ? "FAILED" : "all ok");
 	return fails ? 1 : 0;
