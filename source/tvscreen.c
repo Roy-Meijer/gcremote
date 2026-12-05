@@ -1029,7 +1029,7 @@ static void settings_body(const tv_state *st, sink *s, int blanks)
 		else snprintf(t, sizeof(t), "%s " C_LABEL "%-24.24s " "%s%s", mark, label, val, m->changed ? C_WARN " *" : "");
 		sput(s, t);
 	}
-	sputf(s, "%s " C_VALUE "Save and restart", sel == row ? C_TITLE ">" C_RESET : " ");
+	sputf(s, "%s " C_VALUE "%s", sel == row ? C_TITLE ">" C_RESET : " ", st->menu_restart ? "Save and restart" : "Save");       /* says what will happen with the changes made now */
 	blank_row(s, blanks);
 	const char *ver = st->version ? st->version : "", *mark = st->build_mark ? st->build_mark : "", *build = st->git_hash ? st->git_hash : "";
 	int room = w - 12 - (int)strlen(ver) - (int)strlen(mark);
@@ -1058,8 +1058,12 @@ static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 	char left[48], bar[TEXT_BYTES], t[TEXT_BYTES];
 	if (T > A) snprintf(left, sizeof(left), "Settings %d-%d/%d", top + 1, top + A, T);
 	else snprintf(left, sizeof(left), "Settings");
-	static const char *const tail[4] = { "A:change START:save and restart B:back", "A:change START:save B:back", "A:change B:back", "B:back" },
-	                         *const tail_wide[4] = { "A:change  START:save and restart  B:back", "A:change  START:save  B:back", "A:change  B:back", "B:back" };
+	/* the START item is as wide as its longest form, so B:back never moves when the text changes between `save` and `save and restart` (item 11) */
+	char t0[96], t0w[96];
+	snprintf(t0, sizeof(t0), "A:change %-22s B:back", st->menu_restart ? "START:save and restart" : "START:save");
+	snprintf(t0w, sizeof(t0w), "A:change  %-22s  B:back", st->menu_restart ? "START:save and restart" : "START:save");
+	const char *const tail[4] = { t0, "A:change START:save B:back", "A:change B:back", "B:back" },
+	           *const tail_wide[4] = { t0w, "A:change  START:save  B:back", "A:change  B:back", "B:back" };
 	page_bar(bar, sizeof(bar), w, left, w >= 64 ? tail_wide : tail, 4);
 	tv_title_row(t, sizeof(t), st, w);
 	put_raw(o, rows, w, t);

@@ -1172,6 +1172,7 @@ int main(int argc, char **argv)
 			st = base(sz[s].cols, sz[s].rows); st.menu_open = 1; st.menu_n = 12; st.log = "";
 			for (int i = 0; i < 12; i++) { st.menu[i].label = labels[i]; st.menu[i].short_label = shorts[i]; st.menu[i].on = i % 2 == 0; st.menu[i].changed = i == 5; }
 			st.menu[11].text = upd ? "10%" : "auto"; st.menu[11].on = 0;
+			st.menu_restart = 1;                                                       /* item 5 is a changed restart setting */
 			st.update_tag = upd ? "v0.2" : NULL; st.menu_sel = 0;
 			char nm[64]; snprintf(nm, sizeof(nm), "menu %dx%d update %d", sz[s].cols, sz[s].rows, upd);
 			run_to(f, nm, &st);
@@ -1196,6 +1197,26 @@ int main(int argc, char **argv)
 		CHECK(lay(&st)->menu_sel0 == -1, "an update is offered: the first selectable row is the Install row above the body");
 		{ const tv_screen *o = lay(&st); CHECK(row_has(o, 4, C_NOTICE "A again to install, B cancels") && visible(o->row[4]) == 31, "confirm row: %d", visible(o->row[4])); }
 		st.update_ask = 0; st.menu_sel = 12; st.menu_top = 3; run_to(f, "menu cursor on the margin row", &st);
+		/* item 11: the page bar and the last row say what saving does now, and nothing moves between the two texts */
+		{
+			static const int cols[] = { 32, 40, 64 };
+			for (unsigned ci = 0; ci < 3; ci++) {
+				tv_state q = base(cols[ci], 32); q.menu_open = 1; q.menu_n = 12; q.log = "";
+				for (int i = 0; i < 12; i++) { q.menu[i].label = labels[i]; q.menu[i].short_label = shorts[i]; q.menu[i].on = i % 2; q.menu[i].changed = 0; }
+				q.menu_sel = 12; q.menu_restart = 0;
+				static tv_screen a0; a0 = *lay(&q);
+				q.menu[3].changed = 1; q.menu_restart = 1;
+				const tv_screen *b0 = lay(&q);
+				int ra = -1, rb = -1;
+				for (int r = 0; r < a0.n; r++) { if (strstr(a0.row[r], "Save")) ra = r; }
+				for (int r = 0; r < b0->n; r++) { if (strstr(b0->row[r], "Save and restart")) rb = r; }
+				CHECK(ra > 0 && ra == rb && strstr(a0.row[ra], "Save") && !strstr(a0.row[ra], "restart") && strstr(b0->row[rb], "Save and restart"), "%d columns: the last row says Save, or Save and restart: %s | %s", cols[ci], ra > 0 ? a0.row[ra] : "-", rb > 0 ? b0->row[rb] : "-");
+				char t1[512], t2[512]; tagged(a0.row[1], t1); tagged(b0->row[1], t2);
+				const char *b1 = strstr(t1, "B:back"), *b2 = strstr(t2, "B:back");
+				CHECK(b1 && b2 && (b1 - t1) == (b2 - t2) && strlen(t1) == strlen(t2), "%d columns: B:back stays where it is: %s | %s", cols[ci], t1, t2);
+				if (cols[ci] >= 64) CHECK(strstr(t1, "START:save ") && !strstr(t1, "and restart") && strstr(t2, "START:save and restart"), "%d columns: START:save or START:save and restart in the bar: %s | %s", cols[ci], t1, t2);
+			}
+		}
 		/* nothing moves (item 10): the same page with and without the message, the update offer and the ask differs only in the message rows and the Install slot */
 		for (unsigned si = 0; si < sizeof(sz) / sizeof(sz[0]); si++) {
 			tv_state q = base(sz[si].cols, sz[si].rows); q.menu_open = 1; q.menu_n = 12; q.log = "";

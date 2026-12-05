@@ -184,7 +184,7 @@
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
   {L}Screen margin (X: test)  {G}on|
-  {V}Save and restart|
+  {V}Save|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|
 # rows=16 log_rows=0 back=0 status=0/0 menu=11/17
@@ -200,7 +200,7 @@
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
   {L}Screen margin (X: test)  {G}on|
-  {V}Save and restart|
+  {V}Save|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 {L} SSH key|
  {D}SHA256:abcdef0123456789abcdef01|
@@ -275,6 +275,6 @@
   {L}Uploads replace saves    {G}on|
   {L}GBA on the link cable    {G}on|
 {T}>{D} {L}Screen margin (X: test)  {G}on|
-  {V}Save and restart|
+  {V}Save|
 {L} Version   {V}v0.1+{D} (a1b2c3d)|
 # rows=16 log_rows=0 back=0 status=0/0 menu=11/17

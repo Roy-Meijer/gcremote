@@ -2199,6 +2199,14 @@ static int tv_refuse_busy(void)
 	return 1;
 }
 static int test_open, test_dirty;               /* the test picture is on the screen / has to be drawn again */
+static const char menu_saved_msg[] = "Saved";   /* shown for 3 seconds after a save that did not restart (the margin is live) */
+#define MENU_SAVED_MS 3000
+/* saving the changes made now restarts gcremote: a changed setting that is not live (the margin works at once) */
+static int menu_needs_restart(void)
+{
+	for (int i = 0; i < MENU_N; i++) if (menu_val[i] != *menu_items[i].val && menu_items[i].kind != MENU_MARGIN) return 1;
+	return 0;
+}
 
 /* the margin in percent per side: the value being changed while the settings page is open, else the saved one */
 static int margin_in_use(void)
@@ -2271,8 +2279,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		else menu_val[it] = !menu_val[it];
 	}
 	if ((down & PAD_BUTTON_START) || ((down & PAD_BUTTON_A) && it == MENU_N)) {
-		int restart = 0;
-		for (int i = 0; i < MENU_N; i++) if (menu_val[i] != *menu_items[i].val && menu_items[i].kind != MENU_MARGIN) restart = 1;
+		int restart = menu_needs_restart();
 		if (restart && tv_refuse_busy()) return;                            /* the restart would cut a transfer: nothing is saved either */
 		restart = 0;
 		for (int i = 0; i < MENU_N; i++) {
@@ -2287,7 +2294,11 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		}
 		for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) cfg.margin = menu_val[i];     /* the margin works without a restart */
 		say("Settings saved\n");
-		if (!restart) { menu_open = 0; tv_update_ask = 0; return; }
+		if (!restart) {                                                     /* only live settings (the margin) changed, or none: the page stays, the message row says it is saved */
+			menu_msg = menu_saved_msg;
+			menu_notice_until = now_ms() + MENU_SAVED_MS;
+			return;
+		}
 		static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
 		const char *why = restart_self(&fi, NULL);
 		if (why) { say("Restart: %s\n", why); menu_msg = "Saved. Start gcremote again to use them"; }
@@ -2462,6 +2473,7 @@ static void draw_screen(void)
 		}
 		st->up_bps = up_bps; st->down_bps = down_bps;
 	}
+	st->menu_restart = menu_open && menu_needs_restart();
 	st->menu_open = menu_open; st->menu_sel = menu_pos; st->menu_top = menu_top; st->menu_msg = menu_msg;
 	st->menu_n = MENU_N < TV_MENU_MAX ? MENU_N : TV_MENU_MAX;
 	static char margin_text[8];             /* "auto" or "10%" */
@@ -2831,7 +2843,7 @@ int main(int argc, char **argv)
 		}
 		if (menu_notice_until && (s32)(now_ms() - menu_notice_until) >= 0) {      /* the "Transfers running" line has been shown for 5 seconds */
 			menu_notice_until = 0;
-			if (menu_msg == menu_busy_msg) { menu_msg = ""; draw_screen(); }
+			if (menu_msg == menu_busy_msg || menu_msg == menu_saved_msg) { menu_msg = ""; draw_screen(); }
 		}
 		if (tv_update_ask && now_ms() - tv_update_ask_since >= 10000) { tv_update_ask = 0; draw_screen(); }      /* 10 seconds without the second A cancel the ask */
 #endif
