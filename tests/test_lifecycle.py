@@ -205,7 +205,15 @@ a = connect(); info = a.sendcmd("SITE INFO"); a.sendcmd("SITE EXIT"); s2.wait()
 skey = os.path.join(s.run, "sda:", ".gcremote", "ssh_host_ed25519_key.der")
 check("settings: started from SD card A, settings copied there with the same key",
       os.path.exists(skey) and open(skey, "rb").read() == open(fkey, "rb").read(), info)
+check("settings: the log says the settings are on the start card, and that they were copied from the other card",
+      ("Settings: on %s, the card gcremote was started from" % D.SDCARD_A) in s2.text() and ("Settings: copied from /%s/.gcremote to /%s/.gcremote" % (D.FLIPPY, D.SDCARD_A)) in s2.text(), s2.text()[:600])
+check("settings: started without a card name, the log says which card it took", ("Settings: gcremote was started without a card name (network, or a loader that gives none), using %s" % D.FLIPPY) in s.text(), s.text()[:600])
 s2.clean("settings on the start card")
+# started from the Flippy card by name: the settings stay there, even though SD card A has an older config.ini of its own, which is NOT used (and the log says so)
+s3 = Server((D.FLIPPY + ":/Apps/good.dol"), s.run)
+a = connect(); a.sendcmd("SITE EXIT"); s3.wait()
+check("settings: started from the Flippy card by name: its settings are used", ("Settings: on %s, the card gcremote was started from" % D.FLIPPY) in s3.text() and "copied from" not in s3.text() and ("Settings: %s has settings of its own, they are not used" % D.SDCARD_A) in s3.text(), s3.text()[:600])
+s3.clean("settings on the Flippy start card")
 
 # --- GC Loader and MMCE ---------------------------------------------------------------
 def root(f):

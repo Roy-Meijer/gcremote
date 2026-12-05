@@ -494,8 +494,22 @@ static void conf_init(void)
 	int home = home_dev();
 	if (home < 0) { say("Settings: no card, using the defaults\n"); return; }
 	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].folder);
+	/* the settings card is the card gcremote was started from (the one the `*` marks on the TV); the first card only when that is not known or cannot be used: the log says which */
+	if (launch_dev >= 0 && home == launch_dev) say("Settings: on %s, the card gcremote was started from\n", conf_card);
+	else if (launch_dev < 0) say("Settings: gcremote was started without a card name (network, or a loader that gives none), using %s\n", conf_card);
+	else say("Settings: the card gcremote was started from (%s) cannot be used, using %s\n", devices[launch_dev].folder, conf_card);
 	conf_migrate();
 	conf_adopt();
+	{                                                            /* settings of another card are never used behind the user's back: the log names them */
+		char other[64];
+		ST_LOCK();
+		for (int i = 0; i < NDEV; i++) {
+			if (!devices[i].mounted || devices[i].kind > DEV_FAT || !strcmp(devices[i].folder, conf_card)) continue;
+			snprintf(other, sizeof(other), "/%s/%s", devices[i].folder, conf_dir);
+			if (x_isdir(other)) say("Settings: %s has settings of its own, they are not used\n", devices[i].folder);
+		}
+		ST_UNLOCK();
+	}
 	conf_recover();
 	char *text = malloc(CONF_MAX);
 	if (!text) return;
