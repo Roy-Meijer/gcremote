@@ -1,12 +1,13 @@
 # status pal 4 devices 32x19
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log Y:settings B:back|
+{K}Status 1-17/18      X:log B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Saves    {V}none pending|
 {D}Devices  {G}disc       {V}ok|
 {D}         {G}flippy     {V}ok|
 {D}         {G}memcard-a  {V}ok|
 {D}         {G}sdcard-sp2 {V}ok|
+|
 |
 |
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
@@ -17,5 +18,4 @@
 {D}Gateway  {V}192.168.1.1|
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
-{D}Config   {V}on sdcard-sp2|
-# rows=19 log_rows=0 back=0 status=17/17 menu=0/0
+# rows=19 log_rows=0 back=0 status=17/18 menu=0/0

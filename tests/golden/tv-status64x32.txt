@@ -11,6 +11,7 @@
 {D}         {G}sdcard-sp2 {V}ok 29.7 GB free|
 {D}         {G}gbplayer   {V}ok Metroid Fusion [AMTE01]|
 |
+|
 {D}Services {L}FTP on 2/3{D}  {S}SSH/SFTP/SCP on 1/2{D}  {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
 |
@@ -21,4 +22,4 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}config.ini on sdcard-sp2|
-# rows=22 log_rows=0 back=0 status=30/20 menu=0/0
+# rows=23 log_rows=0 back=0 status=30/21 menu=0/0

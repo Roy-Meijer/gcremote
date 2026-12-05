@@ -22,6 +22,7 @@
 |
 |
 |
+|
 {D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
 {D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
@@ -31,7 +32,7 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}0:00:00|
 {D}Config   {O}defaults, no card|
-# rows=19 log_rows=0 back=0 status=18/17 menu=0/0
+# rows=20 log_rows=0 back=0 status=18/18 menu=0/0
 # legend log 32 32x20
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Log empty                 B:back|
@@ -82,6 +83,7 @@
 |
 |
 |
+|
 {D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
 {D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
@@ -91,7 +93,7 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}0:00:00|
 {D}Config   {O}defaults, no card|
-# rows=19 log_rows=0 back=0 status=18/17 menu=0/0
+# rows=20 log_rows=0 back=0 status=18/18 menu=0/0
 # legend log 36 36x20
 {T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
 {K}Log empty                     B:back|
@@ -142,6 +144,7 @@
 |
 |
 |
+|
 {D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
 {D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
@@ -151,7 +154,7 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}0:00:00|
 {D}Config   {O}defaults, no card|
-# rows=19 log_rows=0 back=0 status=18/17 menu=0/0
+# rows=20 log_rows=0 back=0 status=18/18 menu=0/0
 # legend log 40 40x20
 {T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
 {K}Log empty                         B:back|
@@ -201,6 +204,7 @@
 |
 |
 |
+|
 {D}Services {L}FTP on 0/3{D}  {S}SSH/SFTP/SCP on 0/2{D}  {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
 {D}Network  {V}Network adapter|
@@ -209,7 +213,7 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}0:00:00|
 {D}Config   {O}defaults, no card|
-# rows=18 log_rows=0 back=0 status=18/16 menu=0/0
+# rows=19 log_rows=0 back=0 status=18/17 menu=0/0
 # legend log 64 64x20
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
 {K}Log empty                                                 B:back|

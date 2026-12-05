@@ -2440,6 +2440,7 @@ static void draw_screen(void)
 		if (!dev_shown(i) && !un) continue;
 		tv_folder *f = &st->folders[st->nfolders++];
 		f->name = devices[i].folder; f->unformatted = un;
+		f->start = launch_dev >= 0 && i == launch_dev && !strcmp(devices[i].folder, conf_card);          /* the card gcremote was started from and keeps its settings on */
 		int fmb = atomic_load(&dev_free_mb1[i]);
 		f->free_bytes = (devices[i].kind == DEV_FAT && !un && fmb > 0) ? ((long long)(fmb - 1) << 20) : -1;
 		if (devices[i].kind == DEV_GBA && gba_now.cart && gba_now.name[0]) f->note = gba_now.name;
