@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include <ogc/timesupp.h>
 #include "gbplink.h"
+#include "logfmt.h"
 #include "gbpsio.h"
 #include "gbdecode.h"
 #include "gbkeys.h"
@@ -63,6 +64,8 @@ static struct { int known; u8 hdr[0xC0]; s32 rom; u32 save; } kept;   /* the las
 static int mode = GBPL_GB, gb_running, gb_tries;
 static u8 av[4096] ATTRIBUTE_ALIGN(32);
 char gbpl_note[96];
+int gbpl_note_level;                                               /* how bad it is: 0 plain, 1 warning, 2 error (set with the note, the log line takes it) */
+#define NOTE(level, ...) do { snprintf(gbpl_note, sizeof(gbpl_note), __VA_ARGS__); gbpl_note_level = (level); } while (0)
 
 static u32 ms_since(u64 t0) { return (u32)ticks_to_millisecs(diff_ticks(t0, gettime())); }
 
@@ -129,6 +132,7 @@ static int present(void)
 	}
 	return 0;
 }
+int gbpl_present(void) { return present(); }
 
 /* waits until the GBA offers SIO_READY */
 static int gba_sync(u32 ms)
@@ -178,17 +182,17 @@ static int multiboot(void)
 		if ((r >> 16) == 0x7202) { ok++; continue; }
 		ok = 0;
 		if (stopping) return -1;
-		if (ms_since(t0) > 8000) { snprintf(gbpl_note, sizeof(gbpl_note), "no multiboot answer (last %08x)", (unsigned)r); return -1; }
+		if (ms_since(t0) > 8000) { char hx[12]; NOTE(2, "no multiboot answer (last %s)", fmt_hex(hx, (unsigned)r, 8)); return -1; }
 		usleep(20000);
 	}
-	if ((xchg(0x6102) >> 16) != 0x7202) { snprintf(gbpl_note, sizeof(gbpl_note), "no recognition"); return -1; }
+	if ((xchg(0x6102) >> 16) != 0x7202) { NOTE(2, "no recognition"); return -1; }
 	for (i = 0; i < 0xC0; i += 2) xchg(byte_at(i) | byte_at(i + 1) << 8);
 	xchg(0x6200);
 	xchg(0x6202);
 	const u32 pp = 0xD1;                                            /* palette: fixed colour */
 	t0 = gettime();
 	do r = xchg(0x6300 | pp); while ((r >> 24) != 0x73 && ms_since(t0) < 1000);
-	if ((r >> 24) != 0x73) { snprintf(gbpl_note, sizeof(gbpl_note), "no client data (%08x)", (unsigned)r); return -1; }
+	if ((r >> 24) != 0x73) { char hx[12]; NOTE(2, "no client data (%s)", fmt_hex(hx, (unsigned)r, 8)); return -1; }
 	u32 cc = (r >> 16) & 0xFF, hh = (0x11 + cc + 0xFF + 0xFF) & 0xFF;
 	xchg(0x6400 | hh);
 	usleep(62500);
@@ -207,7 +211,7 @@ static int multiboot(void)
 	c = crc_round(c, f, 0xC37B);
 	r = xchg(c & 0xFFFF);
 	handshake = 1;
-	if (gba_sync(8000))                                             /* the BIOS finishes its logo first */ { snprintf(gbpl_note, sizeof(gbpl_note), "program did not start (crc %04x, got %08x)", (unsigned)(c & 0xFFFF), (unsigned)r); return -1; }
+	if (gba_sync(8000))                                             /* the BIOS finishes its logo first */ { char h1[12], h2[12]; NOTE(2, "program did not start (crc %s, got %s)", fmt_hex(h1, (unsigned)(c & 0xFFFF), 4), fmt_hex(h2, (unsigned)r, 8)); return -1; }
 	return 0;
 }
 
@@ -269,7 +273,7 @@ static int wake(void)
 	booted = 0;
 	for (int i = 0; i < 3 && !booted && !gb_cart && !stopping; i++) if (!boot()) booted = 1;
 	if (!booted) { boot_failed = 1; zone_off(); return -1; }
-	snprintf(gbpl_note, sizeof(gbpl_note), restarted ? "program stopped answering, started again" : "program running");
+	NOTE(restarted ? 1 : 0, restarted ? "program stopped answering, started again" : "program running");
 	restarted = 0;
 	return 0;
 }
@@ -287,7 +291,7 @@ int gbpl_find(void)
 	if (mode == GBPL_OFF) {
 		if (powered || (ctl & (CTL_POWER | CTL_RUN))) zone_off();
 		gb_running = 0;
-		snprintf(gbpl_note, sizeof(gbpl_note), "off ([gameboy] player = off)");
+		NOTE(0, "off ([gameboy] player = off)");
 		return -1;
 	}
 	if (!powered && (ctl & (CTL_POWER | CTL_RUN))) zone_off();      /* left on by the program before us */
@@ -297,7 +301,7 @@ int gbpl_find(void)
 			gb_running = 0;
 			kept.known = 0;
 		} else {
-			snprintf(gbpl_note, sizeof(gbpl_note), ctl & CTL_CART ? "reading the Game Boy cartridge" : "waiting for a Game Boy cartridge");
+			NOTE(0, ctl & CTL_CART ? "reading the " LW_GB_CART : "waiting for a " LW_GB_CART);
 			return 1;
 		}
 	}
@@ -309,14 +313,14 @@ int gbpl_find(void)
 			gb_tries++;
 			if (!gb_begin()) { gb_tries = 0; return 1; }
 		}
-		snprintf(gbpl_note, sizeof(gbpl_note), "no cartridge");
+		NOTE(0, "no cartridge");
 		return -1;
 	}
 	gb_tries = 0;
 	if (powered && ms_since(last_use) > IDLE_MS) zone_off();
 	int r = gb_cart ? -1 : kept.known ? 0 : wake();
-	if (gb_cart) snprintf(gbpl_note, sizeof(gbpl_note), mode == GBPL_GB ? "a Game Boy cartridge: take it out and put it in again, then it is read"
-	                                                                 : "a Game Boy cartridge: read only with [gameboy] player = gb");
+	if (gb_cart) NOTE(0, mode == GBPL_GB ? "a " LW_GB_CART ": take it out and put it in again, then it is read"
+	                                      : "a " LW_GB_CART ": read only with [gameboy] player = gb");
 	return r;
 }
 
@@ -492,7 +496,7 @@ static int gb_begin(void)
 	kept.known = 0;
 	gb_running = 1;
 	gbd_reset(&gb.dec);
-	snprintf(gbpl_note, sizeof(gbpl_note), "waiting for a Game Boy cartridge");
+	NOTE(0, "waiting for a " LW_GB_CART);
 	return 0;
 }
 
@@ -580,7 +584,7 @@ int gbpl_gb_save_write(const u8 *save, u32 size)
 {
 	if (!gb_running || stopping || !gb.got || !size || size != gb.st.savesize || size % 16) return -1;
 	if (!gb_type_ok(gb.st.hdr[0x47])) {
-		snprintf(gbpl_note, sizeof(gbpl_note), "this cartridge type ($%02x) cannot be written, only read", gb.st.hdr[0x47]);
+		char hx[12]; NOTE(0, "this cartridge type (%s) cannot be written, only read", fmt_hex(hx, gb.st.hdr[0x47], 2));
 		return 2;
 	}
 	u32 nblocks = (size + 2047) / 2048;
@@ -588,7 +592,7 @@ int gbpl_gb_save_write(const u8 *save, u32 size)
 		u32 len = size - b * 2048 > 2048 ? 2048 : size - b * 2048;
 		int ok = 0;
 		for (int t = 0; t < 4 && !ok && !stopping; t++) ok = !gb_write_block(b, save + b * 2048, len);
-		if (!ok) { snprintf(gbpl_note, sizeof(gbpl_note), "the Game Boy did not take block %u of the save", (unsigned)b); return -1; }
+		if (!ok) { NOTE(2, "the Game Boy did not take block %u of the save", (unsigned)b); return -1; }
 	}
 	return 0;
 }

@@ -221,6 +221,8 @@ int gbal_bios(int chn, u8 *buf)
 /* no Game Boy Player in the Linux build */
 #include "../source/gbplink.h"
 char gbpl_note[96];
+int gbpl_note_level;
+int gbpl_present(void) { return fsize("gbp.present") >= 0 || fsize("gb.rom") >= 0; }          /* a Player is there while a Game Boy cartridge is in it, or when the test says so */
 int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize) { return -1; }
 int gbpl_dump_begin(const u8 *hdr) { return -1; }
 int gbpl_dump_next(u8 *buf, u32 n) { return -1; }

@@ -76,15 +76,68 @@ check("the start line is plain", level_of("started") == [" "], level_of("started
 found = [(lv, l) for lv, l in ls if NAME in l and ("found" in l or "KB" in l or "MB" in l) and "save" not in l.split(NAME)[0]]
 check("the cartridge title FAIL ERROR does not turn its found line red", found and all(lv == " " for lv, _ in found), found)
 check("a title with the words error and fail: no plain line of the run is a warning or an error by accident", all(lv == " " for lv, l in ls if "found" in l), [x for x in ls if "found" in x[1]])
-put_back = [(lv, l) for lv, l in ls if "put back" in l and "could not be put back" not in l]
+put_back = [(lv, l) for lv, l in ls if "old save is back" in l]
 check("a failed write that went back is one warning", put_back and all(lv == "W" for lv, _ in put_back), put_back)
 mix = [(lv, l) for lv, l in ls if "mix" in l]
 check("a write that could not go back is an error", mix and all(lv == "E" for lv, _ in mix), mix)
-written = [(lv, l) for lv, l in ls if NAME in l and "written" in l and "mix" not in l]
+written = [(lv, l) for lv, l in ls if NAME in l and "written" in l and "not written" not in l]
 check("a written save is plain", written and all(lv == " " for lv, _ in written), written)
 
 p.terminate()
 try: p.wait(10)
 except Exception: p.kill()
+
+# ---- run 2: one cartridge, the same words on the cable and in the Player (only the subject differs) ----
+def server(files, ini=""):
+    r = tempfile.mkdtemp(prefix="logstyle.", dir=PARENT)
+    os.makedirs(os.path.join(r, "flippyroot", ".gcremote")); os.mkdir(os.path.join(r, "sda:"))
+    open(os.path.join(r, "flippyroot", ".gcremote", "config.ini"), "w").write(ini)
+    for n, d in files.items(): open(os.path.join(r, n), "wb").write(d)
+    lf = open(os.path.join(r, "server.log"), "wb")
+    pr = subprocess.Popen([BIN], cwd=r, stdout=lf, stderr=subprocess.STDOUT,
+                          env=dict(os.environ, TZ="UTC", GCREMOTE_TEST_LOG_LEVELS="1", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+    time.sleep(4)
+    return r, pr, lf
+def finish(r, pr, lf):
+    pr.terminate()
+    try: pr.wait(10)
+    except Exception: pr.kill()
+    lf.flush()
+    return lines_of(open(os.path.join(r, "server.log"), errors="replace").read())
+
+cable_label = D.L_GBALINK_FMT % 2
+r2, p2, lf2 = server({"gba.rom": rom, "gba.sav": save}, "[backup]\ncache_roms = on\n")
+g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
+names = g.nlst("/" + D.GBALINK_FMT % 2)
+stem = [n for n in names if n.endswith(".gba")][0][:-4]
+b = io.BytesIO(); g.retrbinary("RETR /" + D.GBALINK_FMT % 2 + "/" + stem + ".gba", b.write)      # a copy: the ROM is read from the cartridge
+g.quit(); time.sleep(1)
+ls2 = finish(r2, p2, lf2)
+msgs = [l for _, l in ls2]
+check("the cable line: label, kind, name, sizes", ("%s: %s %s found, %s, save %s" % (cable_label, L.LW_GBA_CART, stem, L.size(len(rom)), L.size(len(save)))) in msgs, msgs[-12:])
+check("reading is called reading, with the size and the time", any(re.fullmatch(re.escape("%s: reading %s (%s, about " % (cable_label, stem, L.size(len(rom)))) + r"[0-9a-z ]+\)", m) for m in msgs), msgs[-12:])
+check("kept in the full folder path", ("%s: %s read, kept in /%s/.gcremote/gba" % (cable_label, stem, D.FLIPPY)) in msgs, msgs[-12:])
+own = [m for m in msgs if not m.startswith("FTP: ")]          # a client line carries the file name the client typed
+check("no line holds .gba, 'dump', 'GBA (', or a size in KB of a whole ROM", not [m for m in own if ".gba" in m or "dump" in m.lower() or "GBA (" in m or "16384 KB" in m or "1024 KB" in m], [m for m in msgs if "dump" in m.lower()])
+check("no line starts with the cartridge kind as subject", not [m for m in msgs if m.startswith(L.LW_GBA + ": ") or m.startswith(L.LW_GB + ": ")], msgs[:5])
+check("every line of the cartridge has the cable as subject", all(m.startswith(cable_label + ": ") for m in own if stem in m), [m for m in own if stem in m])
+
+GBH = bytearray(0x150); GBH[0x134:0x134 + 11] = b"POKEMON RED"; GBH[0x147] = 3
+r3, p3, lf3 = server({"gb.rom": bytes(GBH) + bytes(0x8000 - 0x150), "gb.sav": save}, "[gba]\nenabled = off\n")
+g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
+gl = g.nlst("/" + D.GBPLAYER)
+check("the Game Boy cartridge is listed with its name", "POKEMON RED.gb" in gl and "POKEMON RED.sav" in gl, gl)
+g.quit(); time.sleep(1)
+ls3 = finish(r3, p3, lf3)
+m3 = [l for _, l in ls3]
+check("the Player line: label, kind, name, sizes", ("%s: %s POKEMON RED found, %s, save %s" % (L.LW_GBP, L.LW_GB_CART, L.size(0x8000), L.size(len(save)))) in m3, m3[-10:])
+check("no line holds .gb, 'Game Boy:' or 'GBA:' as subject", not [m for m in m3 if (".gb" in m and not m.startswith("FTP: ")) or m.startswith("Game Boy: ") or m.startswith("GBA: ")], m3)
+
+# ---- run 3: a GBA on the cable and a Player: the log says which is used ----
+r4, p4, lf4 = server({"gba.rom": rom, "gba.sav": save, "gb.rom": bytes(GBH) + bytes(0x8000 - 0x150), "gbp.present": b""}, "[backup]\ncache_roms = on\n")
+time.sleep(1)
+m4 = [l for _, l in finish(r4, p4, lf4)]
+check("the Player is named as ignored when a GBA is on the cable", ("%s: ignored: a GBA is on the link cable" % L.LW_GBP) in m4, m4)
+
 print("logstyle: %d passed, %d failed" % (passes, len(fails)))
 sys.exit(1 if fails else 0)

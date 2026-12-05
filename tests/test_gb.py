@@ -195,7 +195,7 @@ except ftplib.error_perm as e:
 check("the cartridge holds the old save again, whole", sav(run) == save)
 check("the old save is in the backups", any(open(os.path.join(run, "flippyroot", ".gcremote", "backups", "gb", b), "rb").read() == save for b in backups(run)), backups(run))
 check("the restore was read back", cable(run).count("gb save verify") >= 1, cable(run))
-check("the log says what happened", "old one was put back and checked" in open(os.path.join(run, "server.log"), errors="replace").read())
+check("the log says what happened", "the old save is back and checked" in open(os.path.join(run, "server.log"), errors="replace").read())
 check("the folder still gives the old save", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == save)
 stop(p, f, run)
 

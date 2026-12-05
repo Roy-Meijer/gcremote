@@ -1438,9 +1438,9 @@ static const char *refusal_text(int r)
 	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card and replacing is off (config.ini): delete it first";
 	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
 	case GBA_RESULT_INUSE: return "Another transfer is changing this save, try again when it is done";
-	case GBA_RESULT_BUSY: return "The GBA is busy dumping the game, try again when that is done";
+	case GBA_RESULT_BUSY: return "The cartridge is being read, try again when that is done";
 	case GBA_RESULT_SIZE: return "Wrong size: a save must be exactly as big as the cartridge's save";
-	case GBA_RESULT_LINK: return "The GBA did not answer";
+	case GBA_RESULT_LINK: return gba_gbp ? "The " LW_GBP " did not answer" : "The " LW_LINK " did not answer";
 	case GBA_RESULT_TYPE: return "This Game Boy cartridge type can only be read: its save sits behind special chip registers";
 	case GBA_RESULT_VERIFY: return "The save did not read back right, so the old one was put back";
 	case GBA_RESULT_WRITE: return "The save could not be written to the cartridge, the old one was put back and checked";
@@ -1757,7 +1757,13 @@ static void site_cards(session *s)
 		int i = dev_order[k];
 		if (devices[i].kind == DEV_FLIPPY) { reply(s, " %s: %s", devices[i].folder, devices[i].mounted ? "mounted" : "not found"); continue; }
 		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? dvd_state : "not found"); continue; }
-		if (devices[i].kind == DEV_GBA) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "connected" : "not found"); continue; }
+		if (devices[i].kind == DEV_GBA) {
+			gba_info_t g;
+			gba_snapshot(&g);
+			if (devices[i].mounted && g.cart) reply(s, " %s (%s): connected, %s %s", devices[i].folder, devices[i].label, cart_kind(g.hdr, g.gb), g.name);
+			else reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "connected" : "not found");
+			continue;
+		}
 		if (devices[i].kind == DEV_MEMCARD) {
 			reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "MOUNTED" :
 			      probe_block(i) ? probe_block(i) : "not found");

@@ -25,8 +25,8 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   | `/mmce-b` | like `/mmce-a`, in slot B (its virtual card shows as `/memcard-b`) |
   | `/sdcard-sp2` | SD2SP2 (serial port 2) |
   | `/mmce-sp2` | an MMCE in serial port 2 |
-  | `/gbplayer` | the GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (no cable, no Player disc), see below |
-  | `/gbalink-2` to `/gbalink-4` | a GBA on the link cable in controller port 2 to 4 |
+  | `/gbplayer` | a GBA, Game Boy or Game Boy Color cartridge in a Game Boy Player (no cable, no Player disc), see below |
+  | `/gbalink-2` to `/gbalink-4` | a GBA on the GBA link cable in controller port 2 to 4 |
 
   This is also the order they are listed in (TV screen, `ls /`, FTP, SMB, `cards`). Only these names work in paths:
   there are no short names or older spellings.

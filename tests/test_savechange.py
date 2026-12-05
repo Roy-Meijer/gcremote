@@ -79,7 +79,7 @@ check("nothing was written to the cartridge (and no restore write)", "save write
 f.storbinary("STOR " + SAV, io.BytesIO(new))
 check("the next write works", sav(run) == new)
 t = stop(p, run)
-check("the log says nothing was written", "was not written" in t, t[-300:])
+check("the log says nothing was written", " not written: " in t, t[-300:])
 
 # ---- the first write reached the cartridge but read back wrong, the second try is not taken: the old save goes back ----
 run, p, f = start({"GCREMOTE_TEST_DROP_WRITE": "2"})

@@ -14,6 +14,7 @@ run = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
 os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
 open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[backup]\ncache_roms = on\nsave_backups_kept = 2\n")
 import gbahdr
+import devnames as D
 hdr = gbahdr.make()
 rom = bytes(hdr) + bytes((i * 13) & 0xFF for i in range((1 << 20) - 0xC0))
 save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
@@ -216,7 +217,7 @@ time.sleep(5)
 check("watch: contact bouncing at every check: nothing measured or reported", clog(r) == before and folder(ff) == ["gba_bios.bin"], (clog(r), folder(ff)))
 check("watch: then it settles and is reported", until(lambda: folder(ff) == NAMES, 12), folder(ff))
 t = stop(r, pr, ff)
-check("watch: the console log says removed", "GBA: cartridge removed" in t, t[-800:])
+check("watch: the console log says removed", (D.L_GBALINK_FMT % 2) + ": cartridge removed" in t, t[-800:])
 
 # the GBA is measuring a new cartridge for a long time: the console keeps the link and asks again later
 r, pr, ff = start(200, 5000)
@@ -230,7 +231,7 @@ while time.time() - t0 < 4.5:
 check("watch: while measuring the link stays up and the cartridge is not shown yet", all(l == ["gba_bios.bin"] for l, _ in seen) and all(u for _, u in seen) and "cart found" not in clog(r), (seen, clog(r)))
 check("watch: after measuring the cartridge appears", until(lambda: folder(ff) == NAMES, 12), folder(ff))
 t = stop(r, pr, ff)
-check("watch: a busy GBA is not a lost GBA", "GBA: not found" not in t, t[-800:])
+check("watch: a busy GBA is not a lost GBA", (D.L_GBALINK_FMT % 2) + ": not found" not in t, t[-800:])
 
 print("\ngba: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
