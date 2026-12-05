@@ -113,7 +113,7 @@ f.quit(); s.stop()
 
 # 4. SD read size from config.ini
 s = Server(ini="[cards]\nsd_sectors = 32\n")
-check("SD cards remounted with the read size from config.ini", "SD cards read 32 sectors at a time" in s.text() and "fatUnmount sda" in s.text(), s.text()[-400:])
+check("SD cards remounted with the read size from config.ini", "SD card: reads 32 sectors at a time" in s.text() and "fatUnmount sda" in s.text(), s.text()[-400:])
 f = ftp(); check("SD card still there after the remount", D.SDCARD_A in f.nlst("/"), f.nlst("/")); f.quit()
 s.stop()
 
@@ -167,7 +167,7 @@ check("a deleted setting is not put back", "sd_sectors" not in s.ini() and "new 
 s.stop()
 # an old config.ini that still has fast_driver loads, the key is ignored and not re-added when it is removed from the defaults
 s = Server(ini="[network]\nname = cube8\nfast_driver = on\n[security]\npassword = secret55\n")
-check("an old fast_driver key is ignored: the program starts and the password still counts", "Network up" in s.text() and "faster adapter driver" not in s.text() and "password = secret55" in s.ini(), s.text()[-300:])
+check("an old fast_driver key is ignored: the program starts and the password still counts", "Network: up" in s.text() and "faster adapter driver" not in s.text() and "password = secret55" in s.ini(), s.text()[-300:])
 s.stop()
 
 # a setting that is new since the last default is added, once, with its explanation and without blank lines between
@@ -203,10 +203,10 @@ time.sleep(4)
 f = ftp(); f.nlst("/")
 check("the network came up after the retries: FTP answers", D.FLIPPY in f.nlst("/"))
 t = s.text()
-check("the log says it waited and then came up", "No network adapter found, try 1" in t and "Network up" in t, t[-400:])
+check("the log says it waited and then came up", "No network adapter found, try 1" in t and "Network: up" in t, t[-400:])
 check("the network is really set up: the address is not empty (if_config is called once, a second call would return 0 without setting anything up)",
-      "Network up: 127.0.0.1, gateway 127.0.0.1" in t, t[-400:])
-check("the services started once", t.count("Ready for FTP clients") == 1 and t.count("Services: FTP") == 1, t[-400:])
+      "Network: up, address 127.0.0.1, gateway 127.0.0.1" in t, t[-400:])
+check("the services started once", t.count("FTP: ready for clients") == 1 and t.count("Services: FTP") == 1, t[-400:])
 f.quit(); s.stop()
 
 # config.ini is replaced as a whole: .new written and compared, the old one kept as .bak

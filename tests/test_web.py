@@ -243,7 +243,7 @@ out = ssh("update install force")
 code = sb.p.wait(20) if sb.p.poll() is None else sb.p.returncode
 t = open(os.path.join(sb.run, "server.log"), errors="replace").read()
 check("update install force goes ahead and installs", os.path.exists(nxt) and code == 77, (out, code))
-check("... with the warning about the cut transfer", re.search(r"Left gcremote on purpose by a FORCE command from \S+ while 1 transfer was running", t) is not None, t[-400:])
+check("... with the warning about the cut transfer", re.search(r"gcremote: left on purpose by a FORCE command from \S+ while 1 transfer was running", t) is not None, t[-400:])
 tdata.close()
 sb.stop()
 

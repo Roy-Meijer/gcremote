@@ -152,7 +152,7 @@ except subprocess.TimeoutExpired: rc = None
 el = time.time() - t0
 t = open(os.path.join(run, "server.log"), errors="replace").read()
 check("FORCE leaves without waiting for the write", rc == 0 and el < 15 and "FORCE: " in reply, (rc, el, reply))
-check("the log says it was on purpose", "Left gcremote on purpose by a FORCE command" in t, t[-400:])
+check("the log says it was on purpose", "gcremote: left on purpose by a FORCE command" in t, t[-400:])
 if rc is None: p.kill()
 th.join(5)
 # ---- a FORCE command that fails must leave nothing behind: no flag, no false warning (review finding 1) ----
@@ -173,7 +173,7 @@ check("START later still waits for the save write", p.poll() is None, p.poll())
 try: rc = p.wait(30)
 except subprocess.TimeoutExpired: rc = None
 t = open(os.path.join(run, "server.log"), errors="replace").read()
-check("... and leaves once the write is done", rc == 0 and "Waiting for a save write to finish first" in t, (rc, t[-400:]))
+check("... and leaves once the write is done", rc == 0 and "waiting for a save write to finish first" in t, (rc, t[-400:]))
 check("... the write reached the cartridge", sav(run) == new and cable(run).count("save write") == 1, cable(run))
 check("... and no warning was logged", "WARNING" not in t and "on purpose" not in t, t[-300:])
 if rc is None: p.kill()
@@ -191,8 +191,8 @@ except subprocess.TimeoutExpired: rc = None
 el = time.time() - t0
 t = open(os.path.join(run, "server.log"), errors="replace").read()
 check("holding START leaves after about 5 s, not after the write", rc == 0 and 4 < el < 15, (rc, el))
-check("... it said it was waiting first", "Waiting for a save write to finish first (hold START for 5 seconds to leave anyway)" in t, t[-400:])
-check("the log warns that a save write was cut", "WARNING: leaving while a save write" in t, t[-400:])
+check("... it said it was waiting first", "waiting for a save write to finish first (hold START for 5 seconds to leave anyway)" in t, t[-400:])
+check("the log warns that a save write was cut", "leaving while a save write" in t, t[-400:])
 if rc is None: p.kill()
 th.join(5)
 

@@ -281,29 +281,7 @@ static void test_pure(void)
 	tv_busy_text(b, sizeof(b), 2, 1); CHECK(!strcmp(b, "2 transfers and 1 save write are running"), "%s", b);
 	tv_busy_text(b, sizeof(b), 150, 120); CHECK(!strcmp(b, "99+ transfers and 99+ save writes are running") && strlen(b) <= 60, "%s", b);
 	tv_busy_text(b, sizeof(b), -4, -2); CHECK(b[0] == 0, "negative counts");
-	/* log levels (5.1) */
-	static const char *const err[] = { "write failed", "card taken out during a transfer", "could not open", "cannot read", "can't write", "does not work", "transfer aborted", "refused", "half written save", "an error", "FAIL" };
-	static const char *const warn[] = { "password rejected for x", "save write retried", "config recovered from backup", "config restored from backup", "card nearly full", "warning: x", "unfinished save write", "wrong password" };
-	static const char *const info[] = { "card taken out", "card remounted", "SD card inserted", "Update v0.2 available", "not supported", "too big", "waiting for a save", "mounted", "swapped", "card found, but it is not formatted", "Update: could not check (no connection)", "Update: no release found", "Update: could not check (HTTP 403)", "" };
-	for (unsigned i = 0; i < sizeof(err) / sizeof(err[0]); i++) CHECK(tv_log_level(err[i]) == TV_LV_ERR, "error word: %s", err[i]);
-	for (unsigned i = 0; i < sizeof(warn) / sizeof(warn[0]); i++) CHECK(tv_log_level(warn[i]) == TV_LV_WARN, "warning word: %s", warn[i]);
-	for (unsigned i = 0; i < sizeof(info) / sizeof(info[0]); i++) CHECK(tv_log_level(info[i]) == TV_LV_INFO, "info line: %s", info[i]);
-	CHECK(tv_log_level("Write FAILED, password rejected") == TV_LV_ERR, "error wins over warning");
-	CHECK(tv_log_level(NULL) == TV_LV_INFO, "NULL");
-	/* the level of a new line (finding 10): words only for lines without a client; a client line is plain unless the site says warn or error */
-	{
-		static const char *const words[] = { "FTP: RETR /sda:/error log.txt", "FTP: STOR /flippy/fail.bin", "SMB: login cannot (guest)", "Shell: 192.168.1.5 runs: cat warning.txt", "SFTP: open for writing: /x/password rejected.txt", "SSH: wrong password from x" };
-		for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
-			CHECK(tv_line_level(0, FTPC(1), words[i]) == TV_LV_INFO && tv_line_level(0, SMBC(2), words[i]) == TV_LV_INFO && tv_line_level(0, SSHC(1), words[i]) == TV_LV_INFO, "client line stays plain: %s", words[i]);
-			CHECK(tv_line_level(TV_LV_ERR, FTPC(1), words[i]) == TV_LV_ERR && tv_line_level(TV_LV_WARN, SSHC(2), words[i]) == TV_LV_WARN && tv_line_level(TV_LV_INFO, NOC, words[i]) == TV_LV_INFO, "an explicit level always wins: %s", words[i]);
-		}
-		/* a client that cancels or drops its own transfer, or sends a packet that is refused, is not an error and not a warning: plain, so no band, no blink, not counted (item 5) */
-		static const char *const theirs[] = { "FTP: transfer cancelled by the client after 1048576 bytes", "SFTP: packet of 99999999 bytes refused" };
-		for (unsigned i = 0; i < sizeof(theirs) / sizeof(theirs[0]); i++)
-			CHECK(tv_line_level(0, FTPC(1), theirs[i]) == TV_LV_INFO && tv_line_level(0, SSHC(2), theirs[i]) == TV_LV_INFO && tv_line_level(0, SMBC(1), theirs[i]) == TV_LV_INFO, "client's own cancel is plain: %s", theirs[i]);
-		CHECK(tv_line_level(0, NOC, "write failed") == TV_LV_ERR && tv_line_level(0, NOC, "wrong password") == TV_LV_WARN && tv_line_level(0, NOC, "card remounted") == TV_LV_INFO &&
-		      tv_line_level(0, NOC, "Update: could not check") == TV_LV_INFO, "a line without a client keeps the word rule");
-	}
+	/* log levels: always chosen at the call (log_info, log_warn, log_err in main.c); the words of a line never decide, so there is nothing to test here (tests/test_logstyle.py reads the levels of a real run) */
 	/* the Install row appears or goes while the settings page is open (finding 11): the cursor keeps its item, the ask is reset */
 	{
 		for (int item = 0; item <= 13; item++) {                       /* items 0..11, 12 = Save and restart; rows you can stop on: Install row (if any), items, Save */

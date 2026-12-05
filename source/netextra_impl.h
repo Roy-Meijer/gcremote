@@ -104,7 +104,7 @@ static void clock_set_local(u32 local_unix, const char *source)
 	time_t t = local_unix;
 	struct tm m;
 	gmtime_r(&t, &m);
-	say("Clock set to %04d-%02d-%02d %02d:%02d:%02d (%s)\n", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, m.tm_hour, m.tm_min, m.tm_sec, source);
+	log_info(LS_CLOCK, "set to %04d-%02d-%02d %02d:%02d:%02d (%s)", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, m.tm_hour, m.tm_min, m.tm_sec, source);
 }
 
 /* ---------- tiny UDP helpers ---------- */
@@ -222,7 +222,7 @@ static int clock_sync(void)
 	for (unsigned i = 0; i < 2 && !used; i++)
 		if (!ntp_query(inet_addr(fixed[i]), NTP_PORT, &utc)) used = fixed[i];
 #endif
-	if (!used) { say("Clock: no time server answered\n"); return -1; }
+	if (!used) { log_warn(LS_CLOCK, "no time server answered"); return -1; }
 	if (tz_auto) tz_lookup();
 	char src[48];
 	snprintf(src, sizeof(src), "internet, %s", used);
@@ -280,7 +280,7 @@ static void nbns_poll(s32 s)
 static void netextra_start(const char *gateway)
 {
 	dns_server = inet_addr(cfg.dns[0] ? cfg.dns : gateway);
-	if (cfg.netbios) say("Name: %s (Windows: \\\\%s)\n", host_name, host_name);
+	if (cfg.netbios) log_info(LS_HOSTNAME, "%s (Windows: \\\\%s)", host_name, host_name);
 }
 
 /* ---------- shell commands: date, hostname ---------- */

@@ -49,9 +49,9 @@ static void make_fingerprint(const u8 pub[32])
 
 static int ssh_load_keys(void)
 {
-	if (!conf_card[0]) { say("SSH: no card to keep its key on\n"); return -1; }
+	if (!conf_card[0]) { log_err(LS_SSH, "no card to keep its key on"); return -1; }
 	WC_RNG rng;
-	if (wc_InitRng(&rng)) { say("SSH: random generator failed\n"); return -1; }
+	if (wc_InitRng(&rng)) { log_err(LS_SSH, "random generator failed"); return -1; }
 
 	ed25519_key key;
 	u8 der[256];
@@ -62,11 +62,11 @@ static int ssh_load_keys(void)
 		u64 t0 = gettime();
 		wc_ed25519_free(&key);
 		wc_ed25519_init(&key);
-		if (wc_ed25519_make_key(&rng, ED25519_KEY_SIZE, &key)) { wc_FreeRng(&rng); say("SSH: making a key failed\n"); return -1; }
+		if (wc_ed25519_make_key(&rng, ED25519_KEY_SIZE, &key)) { wc_FreeRng(&rng); log_err(LS_SSH, "making a key failed"); return -1; }
 		dlen = wc_Ed25519KeyToDer(&key, der, sizeof(der));
-		if (dlen <= 0) { wc_FreeRng(&rng); say("SSH: key export failed\n"); return -1; }
-		if (conf_write("ssh_host_ed25519_key.der", der, dlen)) say("SSH: could not save the host key (it changes at every start)\n");
-		else say("SSH: new host key made in %u ms\n", diff_msec(t0, gettime()));
+		if (dlen <= 0) { wc_FreeRng(&rng); log_err(LS_SSH, "key export failed"); return -1; }
+		if (conf_write("ssh_host_ed25519_key.der", der, dlen)) log_warn(LS_SSH, "could not save the host key (it changes at every start)");
+		else log_info(LS_SSH, "new host key made in %u ms", diff_msec(t0, gettime()));
 	}
 	u8 pub[32];
 	word32 publen = sizeof(pub);
@@ -75,7 +75,7 @@ static int ssh_load_keys(void)
 	wc_FreeRng(&rng);
 
 	if (wolfSSH_CTX_UsePrivateKey_buffer(ssh_ctx, der, dlen, WOLFSSH_FORMAT_ASN1) != WS_SUCCESS) {
-		say("SSH: host key not accepted\n");
+		log_err(LS_SSH, "host key not accepted");
 		return -1;
 	}
 	return 0;
@@ -121,7 +121,7 @@ static int ssh_userauth(byte type, WS_UserAuthData *d, void *ctx)
 	for (word32 i = 0; i < want; i++) diff |= (i < n ? pw[i] : 0) ^ (u8)ssh_password[i];   /* same time for every guess */
 	if (diff) {
 		session *s = ctx;
-		say_c_warn(s, "%s: wrong password from %s\n", svc(s), s ? s->peer : "?");
+		log_c_warn(s, "wrong password from %s", s ? s->peer : "?");
 		return WOLFSSH_USERAUTH_INVALID_PASSWORD;
 	}
 	return WOLFSSH_USERAUTH_SUCCESS;
@@ -198,7 +198,7 @@ static void ssh_session(session *s)
 	term *t = calloc(1, sizeof(term));
 	if (!t) return;
 	WOLFSSH *ssh = wolfSSH_new(ssh_ctx);
-	if (!ssh) { free(t); say_c(s, "%s: out of memory\n", svc(s)); return; }
+	if (!ssh) { free(t); log_c_err(s, "out of memory"); return; }
 	t->s = s;
 	t->sock = s->ctrl;
 	t->cols = 80;
@@ -219,7 +219,7 @@ static void ssh_session(session *s)
 	while ((r = wolfSSH_accept(ssh)) != WS_SUCCESS) {
 		int err = wolfSSH_get_error(ssh);
 		if ((err == WS_WANT_READ || err == WS_WANT_WRITE) && diff_msec(t0, gettime()) < 60000 && !quitting) continue;
-		say_c(s, "%s: handshake ended: %s\n", svc(s), wolfSSH_get_error_name(ssh));
+		log_c(s, "handshake ended: %s", wolfSSH_get_error_name(ssh));
 		wolfSSH_free(ssh);
 		free(t);
 		return;
@@ -235,7 +235,7 @@ static void ssh_session(session *s)
 		snprintf(cmd, sizeof(cmd), "%s", c ? c : "");
 		t->crlf = 0;                              /* plain "\n": output may go to a file or a pipe */
 		s->svc = !strncmp(cmd, "scp ", 4) ? "SCP" : "Shell";
-		say_c(s, "%s: %s runs: %s\n", svc(s), s->peer, cmd);
+		log_c(s, "%s runs: %s", s->peer, cmd);
 		s->in_cmd = 1;
 		if (!strncmp(cmd, "scp ", 4)) scp_serve(t, cmd + 4);       /* the classic SCP protocol */
 		else shell_run(t, cmd);
@@ -243,12 +243,12 @@ static void ssh_session(session *s)
 		ssh_finish(t, 0);
 	} else if (type == WOLFSSH_SESSION_SHELL || type == WOLFSSH_SESSION_TERMINAL) {
 		s->svc = "Shell";
-		say_c(s, "%s: %s opened a shell (handshake %u ms)\n", svc(s), s->peer, hs_ms);
+		log_c(s, "%s opened a shell (handshake %u ms)", s->peer, hs_ms);
 		shell_loop(t);
 		ssh_finish(t, 0);
 	} else if (type == WOLFSSH_SESSION_SUBSYSTEM && wolfSSH_GetSessionCommand(ssh) && !strcmp(wolfSSH_GetSessionCommand(ssh), "sftp")) {
 		s->svc = "SFTP";
-		say_c(s, "%s: %s opened SFTP\n", svc(s), s->peer);
+		log_c(s, "%s opened SFTP", s->peer);
 		sftp_serve(t);
 		ssh_finish(t, 0);
 	} else {
@@ -267,10 +267,10 @@ static void *ssh_thread(void *arg)
 	for (;;) {
 		LWP_SemWait(s->wake);
 		s->svc = "SSH";
-		say_c(s, "%s: %s connected\n", svc(s), s->peer);
+		log_c(s, "%s connected", s->peer);
 		ssh_session(s);
 		close_gently(s->ctrl);
-		say_c(s, "%s: closed\n", svc(s));
+		log_c(s, "closed");
 		LWP_MutexLock(sess_lock);
 		s->active = 0;
 		LWP_MutexUnlock(sess_lock);
@@ -287,7 +287,7 @@ static void *ssh_accept_thread(void *arg)
 	a.sin_port = htons(SSH_PORT);
 	a.sin_addr.s_addr = INADDR_ANY;
 	if (lsock < 0 || net_bind(lsock, (struct sockaddr *)&a, sizeof(a)) || net_listen(lsock, 2)) {
-		say("Could not listen on port %d\n", SSH_PORT);
+		log_err(LS_SSH, "could not listen on port %d", SSH_PORT);
 		return NULL;
 	}
 	for (;;) {
@@ -325,13 +325,13 @@ static void *ssh_accept_thread(void *arg)
 
 static int ssh_start_now(void)
 {
-	if (wolfSSH_Init() != WS_SUCCESS) { say("SSH: init failed\n"); return -1; }
+	if (wolfSSH_Init() != WS_SUCCESS) { log_err(LS_SSH, "init failed"); return -1; }
 	ssh_ctx = wolfSSH_CTX_new(WOLFSSH_ENDPOINT_SERVER, NULL);
-	if (!ssh_ctx) { say_err("SSH: out of memory\n"); return -1; }
+	if (!ssh_ctx) { log_err(LS_SSH, "out of memory"); return -1; }
 	wolfSSH_SetIORecv(ssh_ctx, ssh_io_recv);
 	wolfSSH_SetIOSend(ssh_ctx, ssh_io_send);
 	wolfSSH_SetUserAuth(ssh_ctx, ssh_userauth);
-	if (ssh_load_keys()) { say("SSH is off\n"); return -1; }
+	if (ssh_load_keys()) { log_info(LS_SSH, "off, no host key"); return -1; }
 	for (int i = 0; i < MAX_SSH; i++) {
 		session *s = &sshs[i];
 		s->id = MAX_SESSIONS + 1 + i;
@@ -345,7 +345,7 @@ static int ssh_start_now(void)
 	}
 	lwp_t th;
 	if (start_thread(&th, ssh_accept_thread, NULL, 32 * 1024, "the SSH listener")) return -1;
-	say("SSH ready\n");                                  /* the key is on the settings page and in SITE INFO */
+	log_info(LS_SSH, "ready");                                  /* the key is on the settings page and in SITE INFO */
 	return 0;
 }
 
@@ -372,6 +372,6 @@ static void cmd_passwd(term *t)
 	}
 	if (strcmp(a, b)) { term_err(t, "%s", "They differ, nothing changed.\n"); return; }
 	if (set_password(a)) term_err(t, "%s", "Not changed: use 4 to 62 characters (and a card must be in).\n");
-	else if (!a[0]) { term_puts(t, "Password removed: FTP and SSH need none now, SMB uses \"" SMB_DEFAULT_PW "\".\n"); say("Password removed\n"); }
-	else { term_puts(t, "Password set for FTP, SSH, SFTP and SMB. It is also on the TV.\n"); say("Password set\n"); }
+	else if (!a[0]) { term_puts(t, "Password removed: FTP and SSH need none now, SMB uses \"" SMB_DEFAULT_PW "\".\n"); log_info(LS_GCREMOTE, "password removed"); }
+	else { term_puts(t, "Password set for FTP, SSH, SFTP and SMB. It is also on the TV.\n"); log_info(LS_GCREMOTE, "password set"); }
 }

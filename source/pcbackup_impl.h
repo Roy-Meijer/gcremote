@@ -151,7 +151,7 @@ static int pcb_run(void)
 	int k = 0, waiting = 0, done = 0;
 	for (char *line = strtok(list, "\n"); line && keep; line = strtok(NULL, "\n")) {
 		const char *e = err ? err : pcb_copy(smb2, &t, line);
-		if (e) { k += snprintf(keep + k, CONF_MAX - k, "%s\n", line); waiting++; if (!err) say("PC backup of %s failed: %s\n", line, e); }
+		if (e) { k += snprintf(keep + k, CONF_MAX - k, "%s\n", line); waiting++; if (!err) log_warn(LS_PCBACKUP, "%s failed: %s", line, e); }
 		else done++;
 		if (k >= CONF_MAX - 300) break;
 	}
@@ -164,7 +164,7 @@ static int pcb_run(void)
 	free(list);
 	if (err) snprintf(pcb_last, sizeof(pcb_last), "%.60s: %d waiting", err, waiting);
 	else snprintf(pcb_last, sizeof(pcb_last), "copied %d%s", done, waiting ? ", some failed" : "");
-	if (done) say("PC backup: %d copied to %s\n", done, t.server);
+	if (done) log_info(LS_PCBACKUP, "%d copied to %s", done, t.server);
 	return waiting;
 }
 

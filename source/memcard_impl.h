@@ -220,7 +220,7 @@ static int bk_same(const char *path, const u8 *data, u32 n)
 static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 {
 	int b = home_dev();
-	if (b < 0) { say("Backup: no SD card to keep it on\n"); return -1; }
+	if (b < 0) { log_warn(LS_BACKUP, "no SD card to keep it on"); return -1; }
 	char dir[96], path[PATH_MAX_LEN];
 	snprintf(dir, sizeof(dir), "/%s/%s", devices[b].folder, conf_dir);
 	int fresh = !x_isdir(dir);
@@ -234,7 +234,7 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 	bk_list(dir, name, &old);
 	if (old.n) {                                  /* the same as the newest backup: no new copy */
 		snprintf(path, sizeof(path), "%s/%s", dir, old.e[old.n - 1].name);
-		if (bk_same(path, data, n)) { say("Backup: %s unchanged since %s, no new copy\n", name, old.e[old.n - 1].name); free(old.e); return 0; }
+		if (bk_same(path, data, n)) { log_info(LS_BACKUP, "%s unchanged since %s, no new copy", name, old.e[old.n - 1].name); free(old.e); return 0; }
 	}
 	time_t now = time(NULL);                     /* the console's clock runs on local time */
 	struct tm tmv;
@@ -254,15 +254,15 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 		r = x_write(&vf, data + off, n - off > 65536 ? 65536 : n - off, off);
 	if (x_close(&vf)) r = -1;
 	if (!r && x_filesize(path) != (s64)n) r = -1;
-	if (r) { x_delete(path); free(old.e); say("Backup: could not write %s\n", path); return -1; }
-	say("Backup saved: %s\n", path);
+	if (r) { x_delete(path); free(old.e); log_err(LS_BACKUP, "could not write %s", path); return -1; }
+	log_info(LS_BACKUP, "saved %s", path);
 	int own = 0;                                  /* old-style names ("<title>.sav") only count for "unchanged since the newest": a hack and its original can share a title, so they are never deleted here */
 	for (int i = 0; i < old.n; i++) own += bk_number_of(old.e[i].name + 16, name) > 0;
 	for (int i = 0, excess = own + 1 - cfg.save_keep; cfg.save_keep > 0 && i < old.n && excess > 0; i++) {   /* only the newest ones are kept */
 		if (!bk_number_of(old.e[i].name + 16, name)) continue;
 		char p2[PATH_MAX_LEN];
 		snprintf(p2, sizeof(p2), "%s/%s", dir, old.e[i].name);
-		if (!x_delete(p2)) say("Backup: removed the old %s\n", old.e[i].name);
+		if (!x_delete(p2)) log_info(LS_BACKUP, "removed the old %s", old.e[i].name);
 		excess--;
 	}
 	free(old.e);
@@ -436,7 +436,7 @@ static int mc_write_gci(int chn, const u8 *h, u32 n, const char *nm)
 	d.showall = true;
 	card_file f;
 	int r = CARD_CreateEntry(chn, &d, &f);
-	if (r == CARD_ERROR_INSSPACE || r == CARD_ERROR_NOENT) { say("Memory card: not enough room for %s\n", nm); return FLIPPY_RESULT_DENIED; }
+	if (r == CARD_ERROR_INSSPACE || r == CARD_ERROR_NOENT) { log_info(LW_MEMCARD, "not enough room for %s", nm); return FLIPPY_RESULT_DENIED; }
 	if (r != CARD_ERROR_READY) return FLIPPY_RESULT_DISK_ERR;
 	for (u32 off = 0; off < d.filelen && !r; off += MC_BLOCK)
 		if (CARD_Write(&f, h + 64 + off, MC_BLOCK, off) != CARD_ERROR_READY) r = 1;
@@ -476,7 +476,7 @@ static int mc_write_checked(int dev, const u8 *h, u32 n, const char *nm)
 		int r = mc_write_gci(chn, h, n, nm);
 		if (r) return r;
 		if (mc_verify(dev, nm, h, n)) return 0;
-		(t ? say_err : say_warn)("Memory card %c: %s did not read back right%s\n", chn ? 'B' : 'A', nm, t ? "" : ", writing it again");
+		(t ? log_err : log_warn)(chn ? DEVL_MEMCARD_B : DEVL_MEMCARD_A, "%s did not read back right%s", nm, t ? "" : ", writing it again");
 		card_dir d;
 		if (!mc_find(dev, nm, &d)) CARD_DeleteEntry(chn, &d);
 	}
@@ -495,7 +495,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 {
 	int chn = mc_chan(dev);
 	if (n < 64 + MC_BLOCK || (n - 64) % MC_BLOCK || get16(h + 0x38) != (n - 64) / MC_BLOCK) {
-		say("Memory card: not a .gci file (%u bytes)\n", n);
+		log_info(LW_MEMCARD, "not a .gci file (%u bytes)", n);
 		return FLIPPY_RESULT_INVALID_PARAMETER;
 	}
 	char nm[80];
@@ -507,7 +507,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	mc_name(&d, nm, sizeof(nm));
 	if (mc_find(dev, nm, &existing)) {
 		int r = mc_write_checked(dev, h, n, nm);
-		if (!r) say("Memory card %c: imported %s\n", chn ? 'B' : 'A', nm);
+		if (!r) log_info(chn ? DEVL_MEMCARD_B : DEVL_MEMCARD_A, "imported %s", nm);
 		return r;
 	}
 	if (!cfg.mc_replace) return FLIPPY_RESULT_EXIST;
@@ -516,7 +516,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	int r = mc_open_read(dev, nm, &old);
 	if (r) return r;
 	if (old.size == n && !memcmp(old.mem + 64, h + 64, n - 64)) {      /* the same save: nothing to do */
-		say("Memory card %c: %s is already on the card, unchanged\n", chn ? 'B' : 'A', nm);
+		log_info(chn ? DEVL_MEMCARD_B : DEVL_MEMCARD_A, "%s is already on the card, unchanged", nm);
 		free(old.mem);
 		return 0;
 	}
@@ -526,8 +526,8 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	r = mc_write_checked(dev, h, n, nm);
 	if (r) {
 		int r2 = mc_write_checked(dev, old.mem, (u32)old.size, nm);
-		say("Memory card %c: replacing %s failed, old save %s\n", chn ? 'B' : 'A', nm, r2 ? "NOT put back (it is in the backups folder)" : "put back");
-	} else say("Memory card %c: replaced %s%s\n", chn ? 'B' : 'A', nm, cfg.save_backup ? " (old one in the backups folder)" : "");
+		(r2 ? log_err : log_warn)(chn ? DEVL_MEMCARD_B : DEVL_MEMCARD_A, "replacing %s failed, old save %s", nm, r2 ? "NOT put back (it is in the backups folder)" : "put back");
+	} else log_info(chn ? DEVL_MEMCARD_B : DEVL_MEMCARD_A, "replaced %s%s", nm, cfg.save_backup ? " (old one in the backups folder)" : "");
 	free(old.mem);
 	return r;
 }
@@ -540,7 +540,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 	u32 blocks = size / MC_BLOCK;
 	if (size % MC_BLOCK || blocks < 64 || blocks > 2048 || (blocks & (blocks - 1)) ||
 	    get16(img + 0x22) * 16 != blocks || !mc_sum_ok(img, 0x1FC, img + 0x1FC)) {
-		say("Memory card: not a raw card image (%u bytes)\n", size);
+		log_info(LW_MEMCARD, "not a raw card image (%u bytes)", size);
 		return FLIPPY_RESULT_INVALID_PARAMETER;
 	}
 	/* directory: checksum over 0..0x1FFC, counter at 0x1FFA; BAT: checksum over 4..end, counter at 4 */
@@ -552,7 +552,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 	int b1 = mc_sum_ok(bat + 4, MC_BLOCK - 4, bat), b2 = mc_sum_ok(bat2 + 4, MC_BLOCK - 4, bat2);
 	if (b1 && b2) bat = (s16)get16(bat + 4) >= (s16)get16(bat2 + 4) ? bat : bat2;
 	else if (!b1) bat = b2 ? bat2 : NULL;
-	if (!dir || !bat) { say("Memory card: raw image has a broken directory or allocation table\n"); return FLIPPY_RESULT_INVALID_PARAMETER; }
+	if (!dir || !bat) { log_info(LW_MEMCARD, "raw image has a broken directory or allocation table"); return FLIPPY_RESULT_INVALID_PARAMETER; }
 
 	/* check every save's block chain, and that the card has room for what is new */
 	u32 card_blocks = mc_card_blocks(dev), used = 0, count = 0, nnew = 0;
@@ -566,7 +566,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 		if (!nb || nb > blocks - 5) return FLIPPY_RESULT_INVALID_PARAMETER;
 		for (u32 k = 0; k < nb; k++) {
 			u32 nx = b >= 5 && b < blocks ? get16(bat + 10 + 2 * (b - 5)) : 0;
-			if (!nx || (k + 1 < nb) != (nx != 0xFFFF)) { say("Memory card: raw image save %d has a broken block chain\n", i); return FLIPPY_RESULT_INVALID_PARAMETER; }
+			if (!nx || (k + 1 < nb) != (nx != 0xFFFF)) { log_info(LW_MEMCARD, "raw image save %d has a broken block chain", i); return FLIPPY_RESULT_INVALID_PARAMETER; }
 			b = nx;
 		}
 		char nm[80];
@@ -580,7 +580,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 		else nnew++;
 	}
 	if (!card_blocks || (s32)used + need > (s32)card_blocks - 5 || count + nnew > MC_DIRLEN) {
-		say("Memory card: not enough room for the saves in the raw image\n");
+		log_info(LW_MEMCARD, "not enough room for the saves in the raw image");
 		return FLIPPY_RESULT_DENIED;
 	}
 
@@ -620,10 +620,10 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 			mc_name(&cd, nm, sizeof(nm));
 			if (!mc_find(dev, nm, &ex)) CARD_DeleteEntry(chn, &ex);
 		}
-		say("Memory card %c: raw import stopped, the saves it added were taken off again\n", chn ? 'B' : 'A');
+		log_warn(chn ? DEVL_MEMCARD_B : DEVL_MEMCARD_A, "raw import stopped, the saves it added were taken off again");
 		return r;
 	}
-	say("Memory card %c: imported %d saves from a raw image\n", chn ? 'B' : 'A', done);
+	log_info(chn ? DEVL_MEMCARD_B : DEVL_MEMCARD_A, "imported %d saves from a raw image", done);
 	return 0;
 }
 

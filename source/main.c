@@ -53,6 +53,7 @@ static void di_take_back(void);
 #include "tvscreen.h"
 #include "tvdraw.h"
 #include "devnames.h"
+#include "logfmt.h"
 
 #define BUILD         "2026-12-05a"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
@@ -159,11 +160,14 @@ static unsigned log_last_err_s, log_last_warn_s;
 
 /* One log line. The ring stores TWO prefix bytes in front of every line (they can not occur in the text: control characters become '?'):
  * the level (TV_LV_INFO / WARN / ERR) and the client (TV_CL_NONE, or tv_client_byte(): protocol and client number). Only the TV reads them. */
-static void say_level(int level, int client, const char *fmt, va_list ap)
+static void say_level(int level, int client, const char *subject, const char *fmt, va_list ap)
 {
 	char line[320];
-	int n = vsnprintf(line, sizeof(line), fmt, ap);
-	if (n <= 0) return;
+	int n = snprintf(line, sizeof(line), "%s: ", subject);          /* every line is "<subject>: <text>" (logfmt.h) */
+	if (n <= 0 || n >= (int)sizeof(line) - 2) return;
+	int m = vsnprintf(line + n, sizeof(line) - n, fmt, ap);
+	if (m <= 0) return;
+	n += m;
 	if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
 	if (line[n - 1] != '\n') {                           /* an entry always ends with its newline, also a truncated one: the next entry's two prefix bytes must never land inside it */
 		if (n < (int)sizeof(line) - 1) line[n++] = '\n';
@@ -175,7 +179,7 @@ static void say_level(int level, int client, const char *fmt, va_list ap)
 		else if ((ch < 0x20 && !(ch == '\n' && i == n - 1)) || ch == 0x7f) line[i] = '?';
 	}
 	line[n] = 0;
-	level = tv_line_level(level, client, line);          /* words only for lines without a client; a client line is plain unless the site says warn or error */
+	if (!level) level = TV_LV_INFO;                       /* the level is chosen at the call (log_info, log_warn, log_err), never from the words of the text */
 	if (level == TV_LV_ERR) atomic_fetch_add(&log_err_count, 1);
 	else if (level == TV_LV_WARN) atomic_fetch_add(&log_warn_count, 1);
 	LWP_MutexLock(log_lock);
@@ -185,6 +189,9 @@ static void say_level(int level, int client, const char *fmt, va_list ap)
 		*(level == TV_LV_ERR ? &log_last_err_s : &log_last_warn_s) = (unsigned)(diff_msec(boot_time, gettime()) / 1000);
 	}
 #ifdef GCREMOTE_HOST
+	static int show_levels = -1;                          /* tests: GCREMOTE_TEST_LOG_LEVELS=1 puts the level in front of every line ("E ", "W " or two spaces) */
+	if (show_levels < 0) show_levels = getenv("GCREMOTE_TEST_LOG_LEVELS") != NULL;
+	if (show_levels) fputs(level == TV_LV_ERR ? "E " : level == TV_LV_WARN ? "W " : "  ", stdout);
 	fputs(line, stdout);
 #endif
 	log_dirty = 1;
@@ -207,12 +214,11 @@ static u32 log_plain(char *copy, u32 n)
 	return k;
 }
 
-static void say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(0, TV_CL_NONE, fmt, ap); va_end(ap); }
-/* a line that is plain whatever words it holds (it carries a file name from a client) */
-static void say_plain(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_INFO, TV_CL_NONE, fmt, ap); va_end(ap); }
-/* for the sites the hot-swap work adds (save write retried, card nearly full ...) */
-__attribute__((unused)) static void say_warn(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, TV_CL_NONE, fmt, ap); va_end(ap); }
-static void say_err(const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, TV_CL_NONE, fmt, ap); va_end(ap); }
+/* the three levels (logfmt.h): plain for everything that is normal or a refusal of a client, warning when something went wrong and gcremote recovered or fell back, error when
+ * what the user wanted did not happen or data is at risk. The words of a line never decide: a file name or a cartridge title may hold "error". */
+void log_info(const char *subject, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_INFO, TV_CL_NONE, subject, fmt, ap); va_end(ap); }
+void log_warn(const char *subject, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, TV_CL_NONE, subject, fmt, ap); va_end(ap); }
+void log_err(const char *subject, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, TV_CL_NONE, subject, fmt, ap); va_end(ap); }
 
 /* ======================================================================
  * Storage devices
@@ -343,8 +349,8 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 	int n = 0;
 
 	DCInvalidateRange(sec, sizeof(sec));
-	if (!io->readSectors(io, 0, 1, sec)) { say("%s: manual: read sector 0 failed\n", devices[dev].label); return 0; }
-	if (sec[510] != 0x55 || sec[511] != 0xAA) { say("%s: manual: no boot signature\n", devices[dev].label); return 0; }
+	if (!io->readSectors(io, 0, 1, sec)) { log_info(devices[dev].label, "manual: read sector 0 failed"); return 0; }
+	if (sec[510] != 0x55 || sec[511] != 0xAA) { log_info(devices[dev].label, "manual: no boot signature"); return 0; }
 	if (sec[0] == 0xEB || sec[0] == 0xE9) cand[n++] = 0;           /* no partition table, volume starts at 0 */
 	for (int p = 0; p < 4; p++) {
 		const u8 *e = sec + 446 + 16 * p;
@@ -357,23 +363,23 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 	for (int c = 0; c < n; c++) {
 		DCInvalidateRange(sec, sizeof(sec));
 		if (!io->readSectors(io, cand[c], 1, sec) || sec[510] != 0x55 || sec[511] != 0xAA) {
-			say("%s: manual: sector %u unreadable or unsigned\n", devices[dev].label, (u32)cand[c]);
+			log_info(devices[dev].label, "manual: sector %u unreadable or unsigned", (u32)cand[c]);
 			continue;
 		}
 		const char *fstype = !memcmp(sec + 3, "EXFAT   ", 8) ? "exfat" : "vfat";
 		DvmDisc *disc = dvmDiscCreate(io);
-		if (!disc) { say("%s: manual: dvmDiscCreate failed\n", devices[dev].label); return 0; }
+		if (!disc) { log_info(devices[dev].label, "manual: dvmDiscCreate failed"); return 0; }
 		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, sd_page_sectors);
-		if (!cached) { say("%s: manual: cache create failed\n", devices[dev].label); disc->vt->destroy(disc); return 0; }
+		if (!cached) { log_info(devices[dev].label, "manual: cache create failed"); disc->vt->destroy(disc); return 0; }
 		if (dvmMountVolume(devices[dev].name, cached, cand[c], fstype)) {
 			if (root_opens(dev)) {
-				say("%s: mounted %s volume at sector %u\n", devices[dev].label, fstype, (u32)cand[c]);
+				log_info(devices[dev].label, "mounted %s volume at sector %u", fstype, (u32)cand[c]);
 				return 1;
 			}
-			say("%s: manual: mounted but root does not open (errno %d)\n", devices[dev].label, errno);
+			log_info(devices[dev].label, "manual: mounted but root does not open (errno %d)", errno);
 			fat_unmount_all(dev);
 		} else {
-			say("%s: manual: dvmMountVolume(%s, %u) failed\n", devices[dev].label, fstype, (u32)cand[c]);
+			log_info(devices[dev].label, "manual: dvmMountVolume(%s, %u) failed", fstype, (u32)cand[c]);
 			cached->vt->destroy(cached);
 		}
 	}
@@ -425,8 +431,8 @@ static void x_rescan(int force)
 		if (devices[i].kind == DEV_DVD || devices[i].kind == DEV_GBA) continue;   /* the disc is read on listing; the GBA worker looks after the GBA */
 		if (devices[i].kind == DEV_MEMCARD) {
 			int present = !probe_block(i) && CARD_Probe(i == 4 ? 0 : 1) > 0;
-			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; say("%s: removed\n", devices[i].label); }
-			else if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; say("%s: found\n", devices[i].label); }
+			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; log_info(devices[i].label, "removed"); }
+			else if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].label, "found"); }
 			continue;
 		}
 		DISC_INTERFACE *io = devices[i].iface();
@@ -434,22 +440,22 @@ static void x_rescan(int force)
 			if (io && !io->isInserted(io)) {
 				fat_unmount_all(i);
 				devices[i].mounted = 0;
-				say("%s: card removed\n", devices[i].label);
+				log_info(devices[i].label, "card removed");
 			} else if (fat_sick[i] || (force && !root_opens(i))) {   /* stuck after an error: start the card again */
 				fat_unmount_all(i);
 #ifndef GCREMOTE_HOST
 				if (io) io->shutdown(io);
 #endif
 				devices[i].mounted = fat_try_mount(i);
-				say("%s: card gave an error, started again: %s\n", devices[i].label, devices[i].mounted ? "works" : "still not readable");
+				(devices[i].mounted ? log_warn : log_err)(devices[i].label, "card gave an error, started again: %s", devices[i].mounted ? "works" : "still not readable");
 			}
 			fat_sick[i] = 0;
 		} else if (!probe_block(i)) {
 			u8 was = fat_unformatted[i];
 			if (fat_try_mount(i)) {
 				devices[i].mounted = 1;
-				say("%s: card found\n", devices[i].label);
-			} else if (!was && fat_unformatted[i]) say("%s: card found, but it is not formatted\n", devices[i].label);
+				log_info(devices[i].label, "card found");
+			} else if (!was && fat_unformatted[i]) log_info(devices[i].label, "card found, but it is not formatted");
 		}
 	}
 }
@@ -913,11 +919,10 @@ static int client_byte(const session *s)
 	}
 	return client;
 }
-/* a plain line of a client: its words never make it a warning or an error (a file name may hold "error" or "fail") */
-static void say_c(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(0, client_byte(s), fmt, ap); va_end(ap); }
-/* a line of a client that is a real problem of gcremote: the site says so (red or orange band, counted) */
-static void say_c_err(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, client_byte(s), fmt, ap); va_end(ap); }
-static void say_c_warn(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, client_byte(s), fmt, ap); va_end(ap); }
+/* a line of a client: the subject is its service tag (FTP, SSH, SFTP, SCP, Shell); plain, a warning or an error as the site says (red or orange band, counted) */
+static void log_c(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_INFO, client_byte(s), svc(s), fmt, ap); va_end(ap); }
+static void log_c_err(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, client_byte(s), svc(s), fmt, ap); va_end(ap); }
+static void log_c_warn(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, client_byte(s), svc(s), fmt, ap); va_end(ap); }
 static mutex_t sess_lock;
 static int pasv_next;
 static atomic_int quitting;
@@ -949,7 +954,7 @@ static int start_thread_prio(lwp_t *th, void *(*fn)(void *), void *arg, u32 stac
 {
 	void *mem = memalign(32, stack);
 	if (!mem || LWP_CreateThread(th, fn, arg, mem, stack, prio) != 0) {    /* it returns EAGAIN etc., not negative */
-		say("Could not start %s (%s)\n", what, mem ? "thread" : "out of memory");
+		log_err(LS_GCREMOTE, "could not start %s (%s)", what, mem ? "thread" : "out of memory");
 		free(mem);
 		return -1;
 	}
@@ -1029,7 +1034,7 @@ static int request_action_f(int act, u8 *img, u32 len, const char *name, const e
 		pending_action = act;
 	}
 	LWP_MutexUnlock(sess_lock);
-	if (ok && ef && ef->on) say_warn("%s", ef->warn);
+	if (ok && ef && ef->on) log_warn(LS_GCREMOTE, "%s", ef->warn);
 	return ok;
 }
 static int request_action(int act, u8 *img, u32 len, const char *name) { return request_action_f(act, img, len, name, NULL); }
@@ -1117,10 +1122,10 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
 		if (v_read(&in, s->buf, n, (u32)off)) {
-			say_c_err(s, "%s: copy: reading %s at %llu failed (%d)\n", svc(s), from, (unsigned long long)off, x_last);
+			log_c_err(s, "copy: reading %s at %llu failed (%d)", from, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		} else if (v_write(&out, s->buf, n, (u32)off)) {
-			say_c_err(s, "%s: copy: writing %s at %llu failed (%d)\n", svc(s), to, (unsigned long long)off, x_last);
+			log_c_err(s, "copy: writing %s at %llu failed (%d)", to, (unsigned long long)off, x_last);
 			r = FLIPPY_RESULT_DISK_ERR;
 		}
 		xfer_touch(xf);
@@ -1149,7 +1154,7 @@ static int copy_tree(session *s, const char *from, const char *to, int depth, in
 {
 	if (depth > 16) return FLIPPY_RESULT_DENIED;
 	if (!v_isdir(from)) {
-		say_c(s, "%s: %s %s -> %s\n", svc(s), del ? "MOVE" : "COPY", from, to);
+		log_c(s, "%s %s -> %s", del ? "MOVE" : "COPY", from, to);
 		int r = copy_file(s, from, to);
 		return r || !del ? r : v_delete(from);
 	}
@@ -1451,8 +1456,8 @@ static const char *refusal_text(int r)
 static void transfer_done(session *s, int fail, const char *what, u64 bytes, u64 t0, u32 card_ms)
 {
 	u32 ms = diff_msec(t0, gettime());
-	if (fail == 2) say_c_err(s, "%s: %s error on card after %llu bytes (%d)\n", svc(s), what, (unsigned long long)bytes, x_last);
-	else if (fail) say_c(s, "%s: transfer cancelled by the client after %llu bytes\n", svc(s), (unsigned long long)bytes);       /* the client dropped its data connection: its own doing, a plain line (no band, no blink, not counted) */
+	if (fail == 2) log_c_err(s, "%s error on card after %llu bytes (%d)", what, (unsigned long long)bytes, x_last);
+	else if (fail) log_c(s, "transfer cancelled by the client after %llu bytes", (unsigned long long)bytes);       /* the client dropped its data connection: its own doing, a plain line (no band, no blink, not counted) */
 	if (fail == 2) reply(s, "451 %s error on card", what);
 	else if (fail) reply(s, "426 Transfer aborted");
 	else reply(s, "226 Transfer complete: %llu bytes in %u ms (card %u ms), %u KB/s",
@@ -1472,7 +1477,7 @@ static void cmd_retr(session *s, const char *arg)
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
-	say_c(s, "%s: RETR %s\n", svc(s), path);
+	log_c(s, "RETR %s", path);
 	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
@@ -1527,7 +1532,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
-	say_c(s, "%s: STOR %s\n", svc(s), path);
+	log_c(s, "STOR %s", path);
 	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u32 fill = 0, start = off, card_ms = 0, done_to = off;
@@ -1703,7 +1708,7 @@ static int exit_gate(const char *peer, const char *cmd, int force, int upper, ch
 	if (!busy[0]) return 0;
 	if (!force) {
 		snprintf(msg, n, "busy: %s; add %s to do it anyway (%s %s)", busy, upper ? "FORCE" : "force", cmd, upper ? "FORCE" : "force");
-		say("Exit request from %s not done: %s\n", peer, busy);
+		log_info(LS_GCREMOTE, "exit request from %s not done: %s", peer, busy);
 		return 1;
 	}
 	char cut[96], was[96];
@@ -1716,7 +1721,7 @@ static int exit_gate(const char *peer, const char *cmd, int force, int upper, ch
 	if (p) strcpy(p, " was running");
 	else if ((p = strstr(was, " are running"))) strcpy(p, " were running");
 	snprintf(note, nn, " (FORCE: %s)", cut);
-	snprintf(ef->warn, sizeof(ef->warn), "Left gcremote on purpose by a FORCE command from %s while %s\n", peer, was);
+	snprintf(ef->warn, sizeof(ef->warn), "left on purpose by a FORCE command from %s while %s", peer, was);
 	ef->on = 1;
 	return 0;
 }
@@ -1841,7 +1846,7 @@ static void fmt_progress(void *c, u32 sector)
 {
 	fmt_ctx *f = c;
 	u32 pct = (u32)((u64)sector * 100 / f->total);
-	if (pct >= f->last_pct + 10) { f->last_pct = pct - pct % 10; say("%s: formatting, %u%%\n", f->label, f->last_pct); }
+	if (pct >= f->last_pct + 10) { f->last_pct = pct - pct % 10; log_info(f->label, "formatting, %u%%", f->last_pct); }
 }
 #endif
 
@@ -1877,7 +1882,7 @@ static void site_format(session *s, char *arg)
 	fmt_plan plan;
 	const char *why = fat32_plan(total, &plan);
 	if (why) { devices[dev].mounted = fat_try_mount(dev); ST_UNLOCK(); reply(s, "550 %s", why); return; }
-	say("%s: formatting %u MB as FAT32, %u KB clusters\n", devices[dev].label, total >> 11, plan.sec_per_clus / 2);
+	log_info(devices[dev].label, "formatting %u MB as FAT32, %u KB clusters", total >> 11, plan.sec_per_clus / 2);
 	u8 *buf = memalign(32, 64 * 512);
 	fmt_ctx ctx = { io, total, 0, devices[dev].label };
 	fmt_disk disk = { &ctx, fmt_write, fmt_flush, fmt_progress };
@@ -1886,8 +1891,8 @@ static void site_format(session *s, char *arg)
 	devices[dev].mounted = fat_try_mount(dev);
 	int mounted = devices[dev].mounted;
 	ST_UNLOCK();
-	if (r) { say("%s: format failed: %s\n", devices[dev].label, why ? why : "out of memory"); reply(s, "451 Format failed: %s", why ? why : "out of memory"); return; }
-	say("%s: formatted%s\n", devices[dev].label, mounted ? ", mounted again" : ", but it does not mount");
+	if (r) { log_err(devices[dev].label, "format failed: %s", why ? why : "out of memory"); reply(s, "451 Format failed: %s", why ? why : "out of memory"); return; }
+	(mounted ? log_info : log_warn)(devices[dev].label, "formatted%s", mounted ? ", mounted again" : ", but it does not mount");
 	reply(s, "200 %s formatted: FAT32, %u MB, %u KB clusters, label GAMECUBE%s", devices[dev].label, total >> 11,
 	      plan.sec_per_clus / 2, mounted ? "" : " (WARNING: it did not mount afterwards)");
 #endif
@@ -1992,7 +1997,7 @@ static void handle_session(session *s)
 		else if (!strcmp(line, "PASS")) {
 			s->authed = !ssh_password[0] || !strcmp(arg, ssh_password);
 			if (s->authed) reply(s, "230 Logged in");
-			else { say_c_warn(s, "%s: wrong password from %s\n", svc(s), s->peer); reply(s, "530 Wrong password"); }
+			else { log_c_warn(s, "wrong password from %s", s->peer); reply(s, "530 Wrong password"); }
 		}
 		else if (!strcmp(line, "SYST")) reply(s, "215 UNIX Type: L8");
 		else if (!strcmp(line, "QUIT")) { reply(s, "221 Bye"); s->in_cmd = 0; close_pasv(s); return; }
@@ -2043,13 +2048,13 @@ static void handle_session(session *s)
 		}
 		else if (!strcmp(line, "MKD") || !strcmp(line, "XMKD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_mkdir(path) : FLIPPY_RESULT_INVALID_NAME;
-			say_c(s, "%s: MKD %s -> %d\n", svc(s), r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			log_c(s, "MKD %s -> %d", r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
 			if (r == 0) reply(s, "257 \"%s\" created", path);
 			else reply(s, "550 mkdir failed (%d)", r);
 		}
 		else if (!strcmp(line, "DELE") || !strcmp(line, "RMD") || !strcmp(line, "XRMD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_delete(path) : FLIPPY_RESULT_INVALID_NAME;
-			say_c(s, "%s: %s %s -> %d\n", svc(s), line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			log_c(s, "%s %s -> %d", line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
 			if (r == 0) reply(s, "250 Deleted");
 			else if (r == MC_RESULT_NO_BACKUP) reply(s, "550 Could not make a backup of the save, so it was not deleted");
 			else if (r >= GBA_RESULT_INUSE && r <= SAVE_RESULT_STOPPING) reply(s, "550 %s", refusal_text(r));   /* a save change that was refused or failed */
@@ -2084,7 +2089,7 @@ static void *session_thread(void *arg)
 		LWP_SemWait(s->wake);
 		handle_session(s);
 		net_close(s->ctrl);
-		say_c(s, "%s: %s disconnected\n", svc(s), s->peer);
+		log_c(s, "%s disconnected", s->peer);
 		LWP_MutexLock(sess_lock);
 		s->active = 0;
 		LWP_MutexUnlock(sess_lock);
@@ -2110,10 +2115,10 @@ static void *accept_thread(void *arg)
 	a.sin_port = htons(CTRL_PORT);
 	a.sin_addr.s_addr = INADDR_ANY;
 	if (lsock < 0 || net_bind(lsock, (struct sockaddr *)&a, sizeof(a)) || net_listen(lsock, 4)) {
-		say("Could not listen on port %d\n", CTRL_PORT);
+		log_err(LS_FTP, "could not listen on port %d", CTRL_PORT);
 		return NULL;
 	}
-	say("Ready for FTP clients\n");
+	log_info(LS_FTP, "ready for clients");
 	server_ready = 1;
 
 	for (;;) {
@@ -2161,7 +2166,7 @@ static void *accept_thread(void *arg)
 		LWP_MutexUnlock(sess_lock);
 
 		if (slot) {
-			say_c(slot, "%s: %s connected\n", svc(slot), slot->peer);
+			log_c(slot, "%s connected", slot->peer);
 			LWP_SemPost(slot->wake);
 		} else {
 			static const char full[] = "421 All connections are in use, try again in a moment\r\n";
@@ -2307,7 +2312,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 			}
 		}
 		for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) cfg.margin = menu_val[i];     /* the margin works without a restart */
-		say("Settings saved\n");
+		log_info(LS_SETTINGS, "saved");
 		if (!restart) {                                                     /* only live settings (the margin) changed, or none: the page stays, the message row says it is saved */
 			menu_msg = menu_saved_msg;
 			menu_notice_until = now_ms() + MENU_SAVED_MS;
@@ -2315,7 +2320,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		}
 		static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
 		const char *why = restart_self(&fi, NULL);
-		if (why) { say("Restart: %s\n", why); menu_msg = "Saved. Start gcremote again to use them"; }
+		if (why) { log_err(LS_GCREMOTE, "restart failed: %s", why); menu_msg = "Saved. Start gcremote again to use them"; }
 		else menu_open = 0;
 	}
 }
@@ -2361,7 +2366,7 @@ static void leave_key(u32 down, u32 held)
 		exit_force ef;
 		leave_counts_text(c, sizeof(c));
 		ef.on = 1;
-		snprintf(ef.warn, sizeof(ef.warn), "Left gcremote on purpose while %s\n", c);
+		snprintf(ef.warn, sizeof(ef.warn), "left on purpose while %s", c);
 		request_action_f(ACT_EXIT, NULL, 0, NULL, &ef);                   /* the flag and the warning only when the request is accepted */
 		break;
 	}
@@ -2607,13 +2612,13 @@ static void stop_cards(void)
 
 static void do_action(int act)
 {
-	if (act == ACT_RUN) say("Starting %s\n", run_name);
-	else say(act == ACT_REBOOT ? "Resetting the console\n" : "Leaving gcremote\n");
+	if (act == ACT_RUN) log_info(LS_GCREMOTE, "starting %s", run_name);
+	else log_info(LS_GCREMOTE, act == ACT_REBOOT ? "resetting the console" : "leaving");
 
 	status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
 	server_ready = 0;
 	if (saves_writing > 0 && !leave_force) {      /* never cut a save write short: the cartridge or card could be left half written (a hold or FORCE says it is meant) */
-		say("Waiting for a save write to finish first (hold START for 5 seconds to leave anyway)\n");
+		log_info(LS_GCREMOTE, "waiting for a save write to finish first (hold START for 5 seconds to leave anyway)");
 		status_text = "Finishing a save write...";
 		u32 held_since = 0;
 		while (saves_writing > 0) {   /* no fixed limit: a Game Boy save change can take far more than 10 minutes */
@@ -2623,7 +2628,7 @@ static void do_action(int act)
 			if (PAD_ButtonsHeld(0) & PAD_BUTTON_START) {
 				if (!held_since) held_since = now_ms() ? now_ms() : 1;
 				else if (now_ms() - held_since >= 5000) {
-					say("WARNING: leaving while a save write was running: the save may be cut short or half written\n");
+					log_err(LS_GCREMOTE, "leaving while a save write was running: the save may be cut short or half written");
 					break;
 				}
 			} else held_since = 0;
@@ -2704,7 +2709,7 @@ static void network_up(char *netmask, char *gateway)
 		snprintf(status, sizeof(status), "%s, try %d%s", r == -2 ? "No answer from the router (cable?)" : "No network adapter found", attempt,
 		         called && r != -2 ? " (restart gcremote with it plugged in)" : "");
 		status_text = status;
-		if (attempt == 1 || attempt % 60 == 0 || fresh) say("Network: %s\n", status);
+		if (attempt == 1 || attempt % 60 == 0 || fresh) log_warn(LS_NETWORK, "%s", status);
 		draw_screen();
 #ifndef GCREMOTE_HOST
 		if (r == -2) {
@@ -2723,7 +2728,7 @@ static void network_up(char *netmask, char *gateway)
 static void *background_thread(void *arg)
 {
 	s32 nb = cfg.netbios ? udp_open(NBNS_PORT) : -1;
-	if (cfg.netbios && nb < 0) say("Name service: port 137 not available\n");
+	if (cfg.netbios && nb < 0) log_warn(LS_NETBIOS, "port 137 not available");
 	nbns_state = !cfg.netbios ? 0 : nb < 0 ? -1 : 1;
 	u32 next_clock = 0, next_pcb = now_ms() + 600000;
 	while (!quitting) {
@@ -2755,7 +2760,7 @@ int main(int argc, char **argv)
 	LWP_SemInit(&aio_wake, 0, 64);
 	{ lwp_t th; start_thread(&th, aio_thread, NULL, 64 * 1024, "the card worker"); }
 	init_video();
-	say("gcremote v%s%s (%s) started\n", VERSION, BUILD_MARK, GIT_HASH);
+	log_info(LS_GCREMOTE, "v%s%s (%s) started", VERSION, BUILD_MARK, GIT_HASH);
 	boot_time = gettime();
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
@@ -2776,7 +2781,7 @@ int main(int argc, char **argv)
 	status_text = "Looking for SD cards";
 	draw_screen();
 	probe_devices();
-	say("Cards checked\n");
+	log_info(LS_GCREMOTE, "cards checked");
 
 	conf_init();
 	update_startup();
@@ -2790,13 +2795,13 @@ int main(int argc, char **argv)
 			fat_unmount_all(i);
 			devices[i].mounted = fat_try_mount(i);
 			if (!devices[i].mounted) {                         /* the adapter does not manage it: back to the safe size */
-				say("%s: does not work with %d sectors, using 8\n", devices[i].label, sd_page_sectors);
+				log_warn(devices[i].label, "does not work with %d sectors, using 8", sd_page_sectors);
 				sd_page_sectors = 8;
 				devices[i].mounted = fat_try_mount(i);
 			}
 		}
 		ST_UNLOCK();
-		say("SD cards read %d sectors at a time\n", sd_page_sectors);
+		log_info(LW_SDCARD, "reads %d sectors at a time", sd_page_sectors);
 	}
 
 	status_text = cfg.dhcp ? "Starting network adapter (DHCP)" : "Starting network adapter (fixed address)";
@@ -2813,9 +2818,9 @@ int main(int argc, char **argv)
 		if (if_indextoname(i, nm) && strncmp(nm, "lo", 2)) { snprintf(net_adapter, sizeof(net_adapter), "%s", tv_adapter_name(nm)); break; }
 	}
 	snprintf(net_gateway, sizeof(net_gateway), "%s", gateway);
-	say("Network up: %s, gateway %s\n", localip, gateway);
-	say("Network: %s\n", net_adapter);
-	say("Started from: %s\n", launch_path);
+	log_info(LS_NETWORK, "up, address %s, gateway %s", localip, gateway);
+	log_info(LS_NETWORK, "adapter %s", net_adapter);
+	log_info(LS_GCREMOTE, "started from %s", launch_path);
 
 	for (int i = 0; i < MAX_SESSIONS && cfg.ftp; i++) {
 		session *s = &sessions[i];
@@ -2836,8 +2841,8 @@ int main(int argc, char **argv)
 	start_thread(&th, background_thread, NULL, 64 * 1024, "the background work");
 	if (cfg.gba || cfg.gb_player) gba_start();
 	netextra_start(gateway);
-	say("Services: FTP %s, SSH %s, SMB %s\n", cfg.ftp ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
-	if (cfg.remote_pad) say("Remote pad is on\n");
+	log_info(LS_SERVICES, "FTP %s, SSH %s, SMB %s", cfg.ftp ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
+	if (cfg.remote_pad) log_info(LS_REMOTE_PAD, "on");
 
 	for (;;) {
 		VIDEO_WaitVSync();

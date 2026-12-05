@@ -107,9 +107,6 @@ void tv_fmt_bits(char *out, unsigned long long bps, int spaced);     /* "880Kbps
 void tv_fmt_uptime(char *out, unsigned secs);                        /* "3d 03:12:09" or "1:01:01"; out at least 16 */
 void tv_fmt_size(char *out, long long bytes);                        /* "830 MB", "12.4 GB", "" when unknown; out at least 16 */
 const char *tv_adapter_name(const char *ifname);
-int tv_log_level(const char *line);                                  /* TV_LV_*, from the words of 5.1 */
-int tv_line_level(int level, int client, const char *line);          /* the level of a new log line: `level` when the caller gave one (say_warn, say_err), else plain for
-                                                                         a line of a client (a file name or user name must not make a red band), else the words */
 int tv_service(const char *line, int *tag_len);                      /* 0 system, TV_PROTO_*; tag_len = bytes of "TAG: " */
 int tv_client_byte(int proto, int num);                              /* proto 1..3, num 1..4 */
 int tv_client_decode(int byte, int *proto, int *num);                /* 1 when it names a client */
