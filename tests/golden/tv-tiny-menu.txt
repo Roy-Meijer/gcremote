@@ -1,10 +1,10 @@
 # tiny-menu 32x8
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-3/8   A:change B:back|
+{K}Settings 1-0/8   A:change B:back|
 |
 |
 |
-{T}>{D} {L}x                        {D}off|
-  {L}x                        {D}off|
-  {L}x                        {D}off|
-# rows=8 log_rows=0 back=0 status=0/0 menu=3/8
+|
+|
+{D} More settings: config.ini|
+# rows=8 log_rows=0 back=0 status=0/0 menu=0/8

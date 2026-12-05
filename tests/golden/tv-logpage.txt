@@ -121,4 +121,8 @@
 {L} SSH key|
  {D}SHA256:abcdef0123456789abcdef01|
  {D}23456789abcdef01234|
-# rows=12 log_rows=0 back=0 status=0/0 menu=11/8
+|
+|
+|
+{D} More settings: config.ini|
+# rows=16 log_rows=0 back=0 status=0/0 menu=8/8
