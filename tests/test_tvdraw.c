@@ -374,9 +374,9 @@ static unsigned char *img_case(const char *name, const tv_video *v, const tv_sta
 
 static void mod_menu(tv_state *st)
 {
-	static const char *const labels[12] = { "FTP", "SSH and SFTP", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
+	static const char *const labels[12] = { "FTP", "SSH", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
 		"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test picture)" };
-	static const char *const shorts[12] = { "FTP", "SSH and SFTP", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
+	static const char *const shorts[12] = { "FTP", "SSH", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
 		"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test)" };
 	st->menu_open = 1; st->menu_n = 12;
 	for (int i = 0; i < 12; i++) { st->menu[i].label = labels[i]; st->menu[i].short_label = shorts[i]; st->menu[i].on = i % 2 == 0; st->menu[i].changed = i == 5; }

@@ -1103,9 +1103,9 @@ int main(int argc, char **argv)
 
 	/* ---- settings page (7.2) ---- */
 	{
-		static const char *const labels[12] = { "FTP", "SSH and SFTP", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
+		static const char *const labels[12] = { "FTP", "SSH", "SMB (Windows file sharing)", "SMB guests", "Network name (NetBIOS)", "Clock from the internet", "DHCP (off: address in config.ini)",
 			"Back up saves before a change", "Keep cartridge ROMs on the card", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test picture)" };
-		static const char *const shorts[12] = { "FTP", "SSH and SFTP", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
+		static const char *const shorts[12] = { "FTP", "SSH", "SMB (Windows sharing)", "SMB guests", "NetBIOS name", "Clock from the internet", "DHCP (off: fixed IP)",
 			"Back up saves first", "Keep cartridge ROMs", "Uploads replace saves", "GBA on the link cable", "Screen margin (X: test)" };
 		static const struct { int cols, rows; } sz[] = { { 32, 16 }, { 32, 14 }, { 32, 19 }, { 64, 32 } };
 		f = open_case(dir, "menu");
