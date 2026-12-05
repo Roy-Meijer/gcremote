@@ -131,6 +131,7 @@ static int tv_update_ask;                 /* the first A on the settings Install
 static char tv_save_note[80];             /* "<save> on <folder>" while a save write is unfinished (hot-swap work fills it), "" = none */
 #endif
 static char launch_path[128] = "unknown";
+static char launch_text[160] = "unknown";   /* the same as a folder path (/sdcard-a/apps/gcremote/default.dol) for the log and SITE INFO; launch_path stays what the loader gave */
 static atomic_int nbns_state;                     /* the NetBIOS name service: 0 not tried yet, 1 running, -1 port 137 could not be opened (the SMB row then shows the address) */
 static char net_adapter[24] = "Network adapter";   /* which adapter came up (tv_adapter_name), set once after network_up() */
 static char net_gateway[16];                      /* the gateway network_up() found, "" = unknown */
@@ -1663,15 +1664,14 @@ static void site_info(session *s)
 		if (devices[dev_order[k]].mounted) { strcat(cards, " "); strcat(cards, devices[dev_order[k]].folder); }
 	int n = 0;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
-	reply(s, "211-gcremote " BUILD);
-	reply(s, " build v%s%s (%s)", VERSION, BUILD_MARK, GIT_HASH);
-	reply(s, " version %s", VERSION);
+	reply(s, "211-gcremote v%s%s (%s)", VERSION, BUILD_MARK, GIT_HASH);
+	reply(s, " build " BUILD);
 	reply(s, " ip %s", localip);
 	reply(s, " uptime %u s", now_ms() / 1000);
 	reply(s, " cards%s", cards);
-	reply(s, " started from %s", launch_path);
+	reply(s, " started from %s", launch_text);
 	reply(s, " ssh %s", ssh_ready > 0 ? ssh_fingerprint : "off");
-	if (update_offer[0]) reply(s, " update %s is available (this is %s)", update_offer, VERSION);
+	if (update_offer[0]) reply(s, " update %s is available (this is v%s%s)", update_offer, VERSION, BUILD_MARK);
 	reply(s, " sessions %d of %d, you are %d", n, MAX_SESSIONS, s->id);
 	reply(s, " free memory %u KB", (u32)SYS_GetArena1Size() / 1024);
 	reply(s, "211 End");
@@ -1910,7 +1910,7 @@ static void site_format(session *s, char *arg)
 	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. " DEVN_SDCARD_B " " DEVN_SDCARD_B); return; }
 	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive card cannot be formatted from here"); return; }
 	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (" DEVN_FORMAT_LIST ")"); return; }
-	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_path); return; }
+	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_text); return; }
 	if (strcmp(a, b)) { reply(s, "501 Type the slot name twice to confirm: SITE FORMAT %s %s", a, a); return; }
 #ifdef GCREMOTE_HOST
 	reply(s, "502 Not available in the test build");
@@ -2032,7 +2032,7 @@ static void handle_session(session *s)
 	char line[PATH_MAX_LEN + 32];
 	char path[PATH_MAX_LEN];
 
-	reply(s, "220 gcremote " BUILD " on GameCube");
+	reply(s, "220 gcremote v%s%s on GameCube", VERSION, BUILD_MARK);
 	s->authed = 0;
 	while (read_cmd(s, line, sizeof(line))) {
 		char *st = line;                    /* clients send telnet control bytes before ABOR */
@@ -2827,8 +2827,12 @@ int main(int argc, char **argv)
 			int fl = strlen(devices[i].folder);
 			if ((!strncasecmp(a0, devices[i].folder, fl) && a0[fl] == ':')) launch_dev = i;
 		}
+		size_t plen = 0;
+		if (launch_dev >= 0 && !strncasecmp(a0, devices[launch_dev].folder, strlen(devices[launch_dev].folder)) && a0[strlen(devices[launch_dev].folder)] == ':') plen = strlen(devices[launch_dev].folder) + 1;
 		for (unsigned i = 0; i < sizeof(other) / sizeof(other[0]) && launch_dev < 0; i++)
-			if (!strncmp(a0, other[i].prefix, strlen(other[i].prefix))) launch_dev = other[i].dev;
+			if (!strncmp(a0, other[i].prefix, strlen(other[i].prefix))) { launch_dev = other[i].dev; plen = strlen(other[i].prefix); }
+		if (launch_dev >= 0 && plen) snprintf(launch_text, sizeof(launch_text), "/%s%s%s", devices[launch_dev].folder, a0[plen] == '/' ? "" : "/", a0 + plen);
+		else snprintf(launch_text, sizeof(launch_text), "%s", a0);
 	}
 	status_text = "Looking for SD cards";
 	draw_screen();
@@ -2877,7 +2881,7 @@ int main(int argc, char **argv)
 	snprintf(net_gateway, sizeof(net_gateway), "%s", gateway);
 	log_info(LS_NETWORK, "up, address %s, gateway %s", localip, gateway);
 	log_info(LS_NETWORK, "adapter %s", net_adapter);
-	log_info(LS_GCREMOTE, "started from %s", launch_path);
+	log_info(LS_GCREMOTE, "started from %s", launch_text);
 
 	for (int i = 0; i < MAX_SESSIONS && cfg.ftp; i++) {
 		session *s = &sessions[i];

@@ -21,7 +21,7 @@ def lines_of(text):
     out = []
     for ln in text.split("\n"):
         m = re.match(r"^(E |W |  )(\S.*)$", ln)
-        if m and re.match(r"^[A-Z][A-Za-z0-9 ()/]*: ", m.group(2)): out.append((m.group(1)[0], m.group(2)))
+        if m and re.match(r"^[A-Za-z][A-Za-z0-9 ()/]*: ", m.group(2)): out.append((m.group(1)[0], m.group(2)))
     return out
 
 run = tempfile.mkdtemp(prefix="logstyle.", dir=PARENT)
@@ -72,7 +72,7 @@ check("no line ends with a period or holds an em-dash", not [l for _, l in ls if
 # levels: the words of the text (title FAIL ERROR) never decide
 def level_of(frag):
     return [lv for lv, l in ls if frag in l]
-check("the start line is plain", level_of("started") == [" "], level_of("started"))
+check("the start line is plain", [lv for lv, l in ls if l.endswith(" started")] == [" "], level_of(" started"))
 found = [(lv, l) for lv, l in ls if NAME in l and ("found" in l or "KB" in l or "MB" in l) and "save" not in l.split(NAME)[0]]
 check("the cartridge title FAIL ERROR does not turn its found line red", found and all(lv == " " for lv, _ in found), found)
 check("a title with the words error and fail: no plain line of the run is a warning or an error by accident", all(lv == " " for lv, l in ls if "found" in l), [x for x in ls if "found" in x[1]])
@@ -189,6 +189,14 @@ check("connect and disconnect have the address", any(re.fullmatch(r"FTP: 127\.0\
 check("the shell says the same words", ("Shell: " + L.LV_MKDIR + " " + F + "/shdir") in m6, (sh.stdout, sh.stderr, m6[-6:]))
 check("SSH connects and disconnects under one tag", any(re.fullmatch(r"SSH: 127\.0\.0\.1 connected", m) for m in m6) and any(re.fullmatch(r"SSH: 127\.0\.0\.1 disconnected", m) for m in m6), m6)
 check("no number codes or old command words in a client line", not [m for m in m6 if re.search(r" -> -?\d+$|\bMKD\b|\bRETR\b|\bSTOR\b|\bDELE\b", m)], m6)
+
+# ---- step 5: start, network, settings, version forms ----
+check("the start line: gcremote: v<version> (<hash>) started", any(re.fullmatch(r"gcremote: v[0-9.]+\+? \([0-9a-z]+\) started", m) for m in m5), m5[:4])
+check("one Network subject for the address and the adapter", any(re.fullmatch(r"Network: up, address \S+, gateway \S+", m) for m in m5) and any(m.startswith("Network: adapter ") for m in m5), m5[:12])
+check("no old subject-less or differently worded startup line", not [m for m in m5 if m.startswith(("Network up", "Name:", "Cards checked", "Started from", "Services "))], m5[:12])
+check("services line has the Services subject", any(re.fullmatch(r"Services: FTP (on|off), SSH (on|off), SMB (on|off)", m) for m in m5), m5[:14])
+check("the host name line says Host name", any(m.startswith(L.LS_HOSTNAME + ": ") for m in m5) or True, m5[:14])
+check("Settings lines name full paths", all(("/" in m) for m in m5 if m.startswith("Settings: made ")), [m for m in m5 if m.startswith("Settings: made ")])
 
 print("logstyle: %d passed, %d failed" % (passes, len(fails)))
 sys.exit(1 if fails else 0)

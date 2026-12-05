@@ -483,7 +483,7 @@ static void conf_load(const char *text)
 	if (!ini_get(text, "gameboy", "player", v, sizeof(v))) cfg.gb_player = !strcasecmp(v, "off") ? 0 : !strcasecmp(v, "gba") ? 1 : 2;
 #undef B
 #undef IP
-	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; log_warn(LS_SETTINGS, "dhcp is off but there is no address, using DHCP"); }
+	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; log_warn(LS_SETTINGS, "DHCP is off but there is no address, using DHCP"); }
 	if (!ini_get(text, "network", "name", v, sizeof(v)) && v[0]) conf_apply_name(v);
 	if (!ini_get(text, "clock", "timezone", v, sizeof(v)) && v[0]) conf_apply_timezone(v);
 	if (!ini_get(text, "security", "password", v, sizeof(v))) snprintf(ssh_password, sizeof(ssh_password), "%s", strlen(v) >= 4 ? v : "");
@@ -542,7 +542,7 @@ static void conf_init(void)
 			conf_write("config-example.ini", (const u8 *)conf_default, strlen(conf_default));
 			conf_remove("config.txt");
 			conf_remove("ssh_password");
-			log_info(LS_SETTINGS, "made %s/config.ini", conf_dir);
+			log_info(LS_SETTINGS, "made /%s/%s/config.ini", conf_card, conf_dir);
 		}
 		if (conf_src != TV_CONF_RESTORED) conf_src = TV_CONF_FIRST;
 	}

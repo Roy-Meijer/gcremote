@@ -1399,7 +1399,7 @@ static int shell_readline(term *t, const char *prompt, char *buf)
 static void shell_loop(term *t)
 {
 	session *s = t->s;
-	term_printf(t, "gcremote " BUILD " shell on GameCube %s. Type help for commands.\n", localip);
+	term_printf(t, "gcremote v%s%s shell on GameCube %s. Type help for commands.\n", VERSION, BUILD_MARK, localip);
 	update_ask(t);
 	char line[LINE_MAX_LEN], prompt[PATH_MAX_LEN + 64];
 	for (;;) {
