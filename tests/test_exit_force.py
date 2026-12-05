@@ -155,8 +155,7 @@ s = Server(env={"GCREMOTE_TEST_XFER_MS": "2500"}); g = s.ftp()
 f = s.ftp(); f.voidcmd("TYPE I")
 c = f.transfercmd("STOR /" + D.FLIPPY + "/idle.bin")                # the data connection is open and nothing is ever sent: a client that vanished
 s.socks.append((f, c))
-deadline = time.time() + 10
-while time.time() < deadline and "STOR /" not in s.text(): time.sleep(0.1)
+time.sleep(0.5)                                                       # transfercmd returned: the 150 came, the transfer has begun
 r = refused(g, "SITE EXIT")
 check("a transfer that just began counts", r is not None and r.startswith("450 busy: 1 transfer is running"), r)
 time.sleep(3.5)

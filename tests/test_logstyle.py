@@ -78,7 +78,7 @@ check("the cartridge title FAIL ERROR does not turn its found line red", found a
 check("a title with the words error and fail: no plain line of the run is a warning or an error by accident", all(lv == " " for lv, l in ls if "found" in l), [x for x in ls if "found" in x[1]])
 put_back = [(lv, l) for lv, l in ls if "old save is back" in l]
 check("a failed write that went back is one warning", put_back and all(lv == "W" for lv, _ in put_back), put_back)
-mix = [(lv, l) for lv, l in ls if "mix" in l]
+mix = [(lv, l) for lv, l in ls if "mix" in l and not l.startswith("FTP: ")]
 check("a write that could not go back is an error", mix and all(lv == "E" for lv, _ in mix), mix)
 written = [(lv, l) for lv, l in ls if NAME in l and "written" in l and "not written" not in l]
 check("a written save is plain", written and all(lv == " " for lv, _ in written), written)
@@ -159,6 +159,36 @@ check("no line says 'Cards checked'", not [m for m in m5 if "ards checked" in m]
 check("an SD card put in and taken out: found, removed", m5.count(D.L_SDCARD_B + ": found") == 1 and m5.count(D.L_SDCARD_B + ": removed") == 1, m5)
 check("a memory card put in and taken out: the same words", m5.count(D.L_MEMCARD_B + ": found") == 1 and m5.count(D.L_MEMCARD_B + ": removed") == 1, m5)
 check("the labels say 'SD card in slot', never 'SD in Slot'", not [m for m in m5 if "Slot" in m or "SD in" in m], m5)
+
+# ---- run 5 (step 4): what clients do: one canonical line per action, same verbs on every protocol ----
+r6, p6, lf6 = server({}, "")
+g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
+data = bytes(range(256)) * 4096
+g.storbinary("STOR /%s/up.bin" % D.FLIPPY, io.BytesIO(data))
+bb = io.BytesIO(); g.retrbinary("RETR /%s/up.bin" % D.FLIPPY, bb.write)
+g.mkd("/%s/folder1" % D.FLIPPY)
+g.rename("/%s/up.bin" % D.FLIPPY, "/%s/folder1/up2.bin" % D.FLIPPY)
+g.delete("/%s/folder1/up2.bin" % D.FLIPPY)
+try: g.delete("/%s/nothing-here" % D.FLIPPY)
+except ftplib.error_perm: pass
+g.quit()
+sh = subprocess.run(["ssh", "-p", str(PORT + 1), "-o", "UserKnownHostsFile=" + os.path.join(r6, "kh"), "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes",
+                     "-o", "PubkeyAuthentication=no", "gc@127.0.0.1", "mkdir /%s/shdir" % D.FLIPPY], capture_output=True, timeout=60)
+time.sleep(1)
+l6 = finish(r6, p6, lf6)
+m6 = [l for _, l in l6]
+F = "/" + D.FLIPPY
+size = L.size(len(data))
+check("FTP upload: verb, path, size, time and speed", any(re.fullmatch("FTP: " + L.LV_UPLOAD + " " + re.escape(F + "/up.bin") + " \\(" + re.escape(size) + r" in [0-9a-z ]+, [0-9.]+ [KMG]?B/s\)", m) for m in m6), m6)
+check("FTP download: verb, path, size, time and speed", any(re.fullmatch("FTP: " + L.LV_DOWNLOAD + " " + re.escape(F + "/up.bin") + " \\(" + re.escape(size) + r" in [0-9a-z ]+, [0-9.]+ [KMG]?B/s\)", m) for m in m6), m6)
+check("FTP make folder, rename, delete", ("FTP: " + L.LV_MKDIR + " " + F + "/folder1") in m6 and ("FTP: " + L.LV_RENAME + " " + F + "/up.bin -> " + F + "/folder1/up2.bin") in m6
+      and ("FTP: " + L.LV_DELETE + " " + F + "/folder1/up2.bin") in m6, m6)
+nf = [(lv, l) for lv, l in l6 if "nothing-here" in l]
+check("a delete of a file that is not there fails with the reason, as a plain line", nf and nf[0][1] == "FTP: " + L.LV_DELETE + " " + F + "/nothing-here failed: no such file" and nf[0][0] == " ", nf)
+check("connect and disconnect have the address", any(re.fullmatch(r"FTP: 127\.0\.0\.1 connected", m) for m in m6) and any(re.fullmatch(r"FTP: 127\.0\.0\.1 disconnected", m) for m in m6), m6)
+check("the shell says the same words", ("Shell: " + L.LV_MKDIR + " " + F + "/shdir") in m6, (sh.stdout, sh.stderr, m6[-6:]))
+check("SSH connects and disconnects under one tag", any(re.fullmatch(r"SSH: 127\.0\.0\.1 connected", m) for m in m6) and any(re.fullmatch(r"SSH: 127\.0\.0\.1 disconnected", m) for m in m6), m6)
+check("no number codes or old command words in a client line", not [m for m in m6 if re.search(r" -> -?\d+$|\bMKD\b|\bRETR\b|\bSTOR\b|\bDELE\b", m)], m6)
 
 print("logstyle: %d passed, %d failed" % (passes, len(fails)))
 sys.exit(1 if fails else 0)

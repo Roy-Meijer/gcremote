@@ -163,27 +163,7 @@ static int term_interrupted(term *t)
 
 /* ---------- small helpers ---------- */
 
-static const char *errtext(int r)
-{
-	static char buf[64];
-	switch (r) {
-	case FLIPPY_RESULT_DISK_ERR: return "card error";
-	case FLIPPY_RESULT_NOT_READY: return "card not ready";
-	case FLIPPY_RESULT_NO_FILE: return "no such file";
-	case FLIPPY_RESULT_NO_PATH: return "no such folder";
-	case FLIPPY_RESULT_INVALID_NAME: return "invalid name";
-	case FLIPPY_RESULT_DENIED: return "not allowed";
-	case FLIPPY_RESULT_EXIST: return "already exists";
-	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return "out of memory";
-	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
-	case FLIPPY_RESULT_LOCKED: return "busy: the FlippyDrive and the disc share one bus, each is free again 20 s after the other was last used";
-	case MC_RESULT_NO_BACKUP: return "could not make a backup of the save, so nothing was changed";
-	case GBA_RESULT_INUSE: case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: case GBA_RESULT_TYPE: case GBA_RESULT_VERIFY: case GBA_RESULT_WRITE: case GBA_RESULT_HALF: case GBA_RESULT_HALF_LOST: case SAVE_RESULT_STOPPING: return refusal_text(r);
-	}
-	if (r >= 100) return strerror(r - 100);
-	snprintf(buf, sizeof(buf), "error %d", r);
-	return buf;
-}
+static const char *errtext(int r) { return reason_text(r); }          /* the one table of reasons in main.c */
 
 static const char *base_name(const char *path)
 {
@@ -506,7 +486,7 @@ static void cmd_rm(cmdctx *c, int dirs_only)
 		if (dirs_only && !isdir) { term_err(c->t, "%s: not a folder\n", c->argv[i]); continue; }
 		if (!dirs_only && isdir && !recursive) { term_err(c->t, "%s: is a folder (use rm -r or rmdir)\n", c->argv[i]); continue; }
 		int r = recursive ? remove_tree(c, path, 0) : v_delete(path);
-		log_c(c->s, "rm%s %s -> %d", recursive ? " -r" : "", path, r);
+		log_c_done(c->s, LV_DELETE, path, NULL, r);
 		if (r) term_err(c->t, "%s: %s\n", c->argv[i], r == FLIPPY_RESULT_DENIED && isdir ? "folder is not empty" : errtext(r));
 	}
 	if (!n) term_puts(c->t, dirs_only ? "usage: rmdir <folder>...\n" : "usage: rm [-r] <file or folder>...\n");
@@ -522,20 +502,24 @@ static void cmd_mkdir(cmdctx *c)
 		if (resolve(c, c->argv[i], path)) continue;
 		n++;
 		if (parents) {
+			int pr = 0;
+			char whole[PATH_MAX_LEN];
+			snprintf(whole, sizeof(whole), "%s", path);
 			for (char *p = strchr(path + 1, '/'); ; p = strchr(p + 1, '/')) {
 				if (p) *p = 0;
 				if (!v_isdir(path)) {
 					int r = v_mkdir(path);
-					if (r && !v_isdir(path)) { term_err(c->t, "mkdir: %s: %s\n", path, errtext(r)); break; }
+					if (r && !v_isdir(path)) { term_err(c->t, "mkdir: %s: %s\n", path, errtext(r)); pr = r; break; }
 				}
 				if (!p) break;
 				*p = '/';
 			}
+			log_c_done(c->s, LV_MKDIR, whole, NULL, pr);
 		} else {
 			int r = v_mkdir(path);
 			if (r) term_err(c->t, "mkdir: %s: %s\n", c->argv[i], errtext(r));
+			log_c_done(c->s, LV_MKDIR, path, NULL, r);
 		}
-		log_c(c->s, "mkdir %s", path);
 	}
 	if (!n) term_err(c->t, "%s", "usage: mkdir [-p] <folder>...\n");
 }
@@ -564,7 +548,7 @@ static void cmd_cpmv(cmdctx *c, int move)
 		if (is_card_root(src)) { term_err(c->t, "%s: %s is a whole card\n", name, args[i]); continue; }
 		u64 t0 = gettime();
 		int r = move ? do_rename(c->s, src, to) : do_copy(c->s, src, to);
-		log_c(c->s, "%s %s -> %s: %d", name, src, to, r);
+		log_c_done(c->s, move ? LV_MOVE : LV_COPY, src, to, r);
 		if (r) term_err(c->t, "%s: %s -> %s: %s\n", name, args[i], to, errtext(r));
 		else if (diff_msec(t0, gettime()) > 3000) term_printf(c->t, "%s: %s done in %u s\n", name, base_name(src), diff_msec(t0, gettime()) / 1000);
 	}

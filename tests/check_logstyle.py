@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-ACTIVE_STEP = 3
+ACTIVE_STEP = 4
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 SKIP = ("flippy.c", "flippy.h", "sidestep.c", "cacerts.h")          # vendored or not ours
@@ -106,6 +106,7 @@ def check_calls(f, text, fail):
         if lit.endswith("."): fail("source/" + f, line, "no ending period", fmt)
         if "..." in lit: fail("source/" + f, line, "no '...' in a log line", fmt)
         if re.match(r"[A-Z]", lit) and not lit.startswith(CAPS_OK): fail("source/" + f, line, "lower case after the colon (names keep their capital)", fmt)
+        if ACTIVE_STEP >= 4 and re.search(r"\b(RETR|STOR|MKD|DELE|RMD|RNTO|MOVE|COPY)\b|-> %d|: %d\"?$", lit): fail("source/" + f, line, "client actions use the LV_ verbs and a reason, not command words or result numbers", fmt)
         if re.search(r"\b(NOT|WARNING|FAILED|WORKED|MOUNTED)\b", lit): fail("source/" + f, line, "no capitals for emphasis: the level colours the line", fmt)
 
 

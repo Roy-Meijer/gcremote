@@ -193,11 +193,12 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 static void smb_release(smb_open *h)
 {
 	int r = smb_io_close(h);
-	if (r > 0 && devices[h->vf.dev].kind == DEV_MEMCARD) log_info(LS_SMB, "%s not imported: %s", h->path, refusal_text(r));
+	if (r > 0 && devices[h->vf.dev].kind == DEV_MEMCARD) log_info(LS_SMB, "%s not imported: %s", h->path, upload_reason(r));
 	if (h->delete_on_close) {
 		smb_dc_forget();
 		int d = v_delete(h->path);
-		log_info(LS_SMB, "delete %s -> %d", h->path, d);
+		if (d) log_info(LS_SMB, LV_DELETE " %s failed: %s", h->path, reason_text(d));
+		else log_info(LS_SMB, LV_DELETE " %s", h->path);
 	}
 	free(h->fi);
 	free(h->dl.e);
@@ -257,7 +258,7 @@ static int smb_authorize(struct smb2_server *srv, struct smb2_context *smb2, con
 {
 	srv->allow_anonymous = !ssh_password[0] && cfg.smb_guest;    /* guests only while no password is set */
 	smb2_set_password(smb2, smb_password());
-	log_smb(smb2, "login %s%s%s", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
+	log_smb(smb2, "connected as %s%s%s", user && *user ? user : "(guest)", ws && *ws ? " from " : "", ws ? ws : "");
 	return 0;
 }
 
@@ -488,7 +489,7 @@ static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, st
 		} else r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
 		action = SMB_CREATED;
-		log_info(LS_SMB, "create %s", path);
+		log_info(LS_SMB, "%s %s", want_dir ? LV_MKDIR : LV_CREATE, path);
 	} else if (!isdir && (disp == SMB2_FILE_SUPERSEDE || disp == SMB2_FILE_OVERWRITE || disp == SMB2_FILE_OVERWRITE_IF)) {
 		int r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
@@ -887,7 +888,8 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		}
 		smb_dc_forget();
 		int r = do_rename(&smb_sess, h->path, to);
-		log_info(LS_SMB, "rename %s -> %s: %d", h->path, to, r);
+		if (r) log_info(LS_SMB, LV_RENAME " %s -> %s failed: %s", h->path, to, reason_text(r));
+		else log_info(LS_SMB, LV_RENAME " %s -> %s", h->path, to);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
 		snprintf(h->path, sizeof(h->path), "%s", to);
 		return 0;
@@ -1018,7 +1020,7 @@ static void smb_start(void)
 	memcpy(smb_srv.guid, "gcremote-smb-srv", 16);
 	snprintf(smb_srv.hostname, sizeof(smb_srv.hostname), "%s", host_name);
 	lwp_t th;
-	start_thread(&th, smb_thread, NULL, 128 * 1024, "the SMB server");
+	if (!start_thread(&th, smb_thread, NULL, 128 * 1024, "the SMB server")) log_info(LS_SMB, "ready");
 }
 
 static void smb_stop(void)

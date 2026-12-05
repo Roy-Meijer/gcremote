@@ -84,7 +84,7 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 	term *t = c->t;
 	vfile vf;
 	int r = v_open(path, &vf, t->s->fi, 1, 0);
-	if (r) { scp_error(t, r == GBA_RESULT_INUSE ? refusal_text(r) : "cannot create that file"); return 1; }
+	if (r) { { char rb[200]; scp_error(t, r == GBA_RESULT_INUSE ? refusal_text(rb, r) : "cannot create that file"); }; return 1; }
 	scp_ok(t);                                           /* the go-ahead only now that the file is open */
 	int xf = xfer_begin();
 	u64 off = 0;
@@ -100,8 +100,8 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 	xfer_end(xf);
 	if (scp_byte(t) != 0) return -1;                     /* the 0 behind the data */
 	if (bad || r < 0) { scp_error(t, "write error on card"); return 1; }
-	if (r > 0) { scp_error(t, refusal_text(r)); return 1; }
-	log_c(t->s, "received %s (%llu bytes)", path, (unsigned long long)size);
+	if (r > 0) { char rb[200]; scp_error(t, refusal_text(rb, r)); return 1; }
+	{ char sz[24]; log_c(t->s, "%s %s (%s)", LV_UPLOAD, path, fmt_size(sz, size)); }
 	return 0;
 }
 
@@ -197,7 +197,7 @@ static int scp_send_path(scp_ctx *c, const char *path, const char *name, int top
 	if (r || t->closed) return -1;
 	scp_ok(t);
 	if (scp_ack(t)) return -1;
-	log_c(t->s, "sent %s (%llu bytes)", path, (unsigned long long)vf.size);
+	{ char sz[24]; log_c(t->s, "%s %s (%s)", LV_DOWNLOAD, path, fmt_size(sz, vf.size)); }
 	return 0;
 }
 
