@@ -18,12 +18,12 @@ extern const u32 gba_mb_gba_size;
 #define CART_BUSY  0x10          /* JOYSTAT flag of our payload (RUNNING is set too): it is reading a new cartridge, ask again later */
 
 static u8 cmd[32] ATTRIBUTE_ALIGN(32), res[32] ATTRIBUTE_ALIGN(32);
-static volatile u32 done, type_val;
+static volatile u32 done, type_val[4];
 
 static u32 ms_since(u64 t0) { return (u32)ticks_to_millisecs(diff_ticks(t0, gettime())); }
 
 static void xfer_cb(s32 chan, u32 ret) { done = 1; }
-static void type_cb(s32 chan, u32 val) { type_val = val | 0x80000000; }
+static void type_cb(s32 chan, u32 val) { type_val[chan] = val | 0x80000000; }
 
 static int xfer(int chn, int out, int in)
 {
@@ -144,20 +144,18 @@ static int send_payload(int chn)
 	return -1;
 }
 
-int gbal_find(void)
+int gbal_find(int *seen)
 {
+	*seen = -1;
 	for (int chn = 1; chn < 4; chn++) {
-		u32 t = 0;
-		for (int tries = 0; tries < 5; tries++) {
-			type_val = 0;
-			SI_GetTypeAsync(chn, type_cb);
-			u64 t0 = gettime();
-			while (!type_val && ms_since(t0) < 100);
-			t = type_val & 0x7FFFFFFF;
-			if (type_val && t != 0x80 && !(t & 8)) break;
-			t = 0;
-		}
+		type_val[chn] = 0;
+		SI_GetTypeAsync(chn, type_cb);
+		u64 check = gettime();
+		while (!type_val[chn] && ms_since(check) < 100) usleep(1000);
+		u32 t = type_val[chn] & 0x7FFFFFFF;
+		if (t & (SI_ERROR_BUSY | SI_ERROR_NO_RESPONSE)) continue;
 		if (!(t & SI_GBA)) continue;
+		if (*seen < 0) *seen = chn;
 		int st = status(chn);
 		if (st >= 0 && (st & RUNNING)) return chn;
 		u64 t0 = gettime();

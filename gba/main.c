@@ -24,11 +24,16 @@ static watch_t w;
 static s32 gamesize = -1;
 static u32 savesize;
 static int shown = -1;
+static unsigned painted, target;
+static unsigned completed;
+static char info[UI_INFO_LEN + 1], drawn[UI_INFO_LEN + 1];
+static unsigned info_pct, xfer_total, step_mask;
+static int cell, cell_row;                                 /* the status line character being drawn, a row at a time */
 
 static void show(void)
 {
 	int s = ui_shown(w.state);
-	if (s != shown) { shown = s; ui_draw(VRAM, s); }
+	if (s != shown) { shown = s; completed = 0; ui_draw(VRAM, s, w.hdr, savesize); }
 }
 
 static void wait_frame(void) { while (REG_VCOUNT >= 160); while (REG_VCOUNT < 160); }
@@ -43,8 +48,8 @@ static void tick(void)
 	u32 a[WATCH_LEN / 4], b[WATCH_LEN / 4];
 	read_pair(a, b);
 	if (watch_tick(&w, (u8 *)a, (u8 *)b) == WE_READING) {
-		show();
 		REG_JOYSTAT = ST_RUNNING | ST_BUSY;
+		show();
 		gamesize = game_size();
 		savesize = gamesize < 0 ? 0 : SaveSize(save_data, gamesize);
 		read_pair(a, b);                                       /* still the same one after the measuring? */
@@ -56,6 +61,76 @@ static void tick(void)
 
 static void wait_write(void) { while (!(REG_HS_CTRL & JOY_WRITE)); REG_HS_CTRL |= JOY_RW; }
 static void wait_read(void) { while (!(REG_HS_CTRL & JOY_READ)); REG_HS_CTRL |= JOY_RW; }
+
+/* timers 0 and 1 together: 16384 ticks a second, and they run with interrupts off */
+static u32 ticks(void)
+{
+	u32 hi, lo;
+	do { hi = REG_TM1CNT_L; lo = REG_TM0CNT_L; } while (hi != REG_TM1CNT_L);
+	return hi << 16 | lo;
+}
+
+static void transfer_start(int mode, u32 total)
+{
+	completed = painted = target = 0;
+	ui_footer(VRAM, mode, shown);
+	REG_TM0CNT_H = 0;
+	REG_TM1CNT_H = 0;
+	REG_TM0CNT_L = 0;
+	REG_TM1CNT_L = 0;
+	REG_TM1CNT_H = 0x84;                                   /* on, counting timer 0's overflows */
+	REG_TM0CNT_H = 0x83;                                   /* on, 1024 cycles a tick */
+	memset(drawn, ' ', UI_INFO_LEN);
+	drawn[UI_INFO_LEN] = 0;
+	cell = cell_row = 0;
+	info_pct = 101;
+	xfer_total = mode == UI_SAVE_CLEAR ? 0 : total;
+	step_mask = total >= 0x10000 ? 4095 : 127;
+	if (xfer_total) ui_status_text(info, 0, 0, 0);
+	else memcpy(info, drawn, sizeof(info));
+}
+
+/* The next word is already in JOYTR (or the next write is armed), and the GameCube takes
+ * the following one about 100 us after this one is taken, without waiting for us. So
+ * between flag checks only one 8-pixel row of the status line or one bar column is drawn,
+ * and the step work (a few 32-bit divisions every 4 KB, done while this word is still
+ * waiting) stays well inside one word's time. */
+static inline void transfer_wait(u16 flag, u32 bytes, u32 total)
+{
+	if (!(bytes & step_mask)) {
+		target = ui_progress(bytes, total);
+		unsigned pct = ui_percent(bytes, total);
+		if (pct != info_pct) {
+			info_pct = pct;
+			ui_status_text(info, pct, ticks(), 0);
+			if (cell_row) drawn[cell] = 0;                     /* half drawn: all of it again */
+			cell = cell_row = 0;
+		}
+	}
+	while (!(REG_HS_CTRL & flag)) {
+		if (cell < UI_INFO_LEN) {
+			if (!cell_row && info[cell] == drawn[cell]) cell++;
+			else {
+				ui_info_row(VRAM, cell, info[cell], cell_row);
+				if (++cell_row == 8) { drawn[cell] = info[cell]; cell_row = 0; cell++; }
+			}
+		} else if (painted < target) ui_bar_column(VRAM, painted++);
+	}
+	REG_HS_CTRL |= JOY_RW;
+}
+
+static void transfer_done(void)
+{
+	u32 took = ticks();
+	ui_footer(VRAM, UI_DONE, shown);
+	if (xfer_total) {
+		ui_status_text(info, 100, took, 1);
+		for (int i = 0; i < UI_INFO_LEN; i++) ui_info_char(VRAM, i, info[i]);
+	}
+	REG_TM0CNT_H = 0;
+	REG_TM1CNT_H = 0;
+	completed = 120;
+}
 
 int main(void)
 {
@@ -94,13 +169,17 @@ int main(void)
 			u32 cmd = REG_JOYRE;
 			u32 ime = REG_IME;
 			if (cmd == 1) {                                    /* the whole ROM */
+				transfer_start(UI_ROM, gamesize);
 				REG_IME = 0;
 				for (i = 0; i < (u32)gamesize; i += 4) {
 					REG_JOYTR = *(vu32 *)(0x08000000 + i);
-					wait_read();
+					transfer_wait(JOY_READ, i, gamesize);
 				}
 				REG_IME = ime;
+				REG_JOYTR = 0;
+				transfer_done();
 			} else if (cmd == 2) {                             /* read the save */
+				transfer_start(UI_SAVE_OUT, savesize);
 				REG_IME = 0;
 				get_save(savesize);
 				REG_IME = ime;
@@ -108,13 +187,16 @@ int main(void)
 				wait_write();
 				for (i = 0; i < savesize; i += 4) {
 					REG_JOYTR = *(vu32 *)(save_data + i);
-					wait_read();
+					transfer_wait(JOY_READ, i, savesize);
 				}
+				REG_JOYTR = 0;
+				transfer_done();
 			} else if (cmd == 3 || cmd == 4) {                 /* write or clear the save */
+				transfer_start(cmd == 3 ? UI_SAVE_IN : UI_SAVE_CLEAR, savesize);
 				REG_JOYTR = savesize;
 				if (cmd == 3) {
 					for (i = 0; i < savesize; i += 4) {
-						wait_write();
+						transfer_wait(JOY_WRITE, i, savesize);
 						*(vu32 *)(save_data + i) = REG_JOYRE;
 					}
 				} else memset(save_data, 0, savesize);
@@ -123,24 +205,29 @@ int main(void)
 				REG_IME = ime;
 				REG_JOYTR = 0;
 				wait_write();
+				transfer_done();
 			}
 			REG_JOYTR = 0;
 		} else if (REG_HS_CTRL & JOY_WRITE) {
 			REG_HS_CTRL |= JOY_RW;
 			if (REG_JOYRE == 5) {                              /* the BIOS, 16 KB */
 				u32 ime = REG_IME;
+				transfer_start(UI_BIOS, 0x4000);
 				REG_IME = 0;
 				for (i = 0; i < 0x4000; i += 4) {
 					REG_JOYTR = bios_word(i);
-					wait_read();
+					transfer_wait(JOY_READ, i, 0x4000);
 				}
 				REG_IME = ime;
+				REG_JOYTR = 0;
+				transfer_done();
 			}
 			REG_JOYTR = 0;
 		} else {                                           /* idle: the cartridge slot is checked about once a second */
 			if (REG_VCOUNT >= 160) {
 				if (!in_vblank) {
 					in_vblank = 1;
+					if (completed && !--completed) ui_footer(VRAM, UI_IDLE, shown);
 					if (++frames >= TICK_FRAMES) { frames = 0; tick(); }
 				}
 			} else in_vblank = 0;

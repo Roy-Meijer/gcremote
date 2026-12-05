@@ -21,7 +21,12 @@ static void make(uint8_t *h, int variant)
 static uint8_t A[WATCH_LEN], B[WATCH_LEN], BAD[WATCH_LEN], EMPTY[WATCH_LEN];
 static uint16_t vram[UI_W * UI_H_PX];
 
-static int pixels(uint16_t col) { int n = 0; for (int i = 0; i < UI_W * UI_H_PX; i++) n += vram[i] == col; return n; }
+static int pixels(int y, int h, uint16_t col)
+{
+	int n = 0;
+	for (int i = y * UI_W; i < (y + h) * UI_W; i++) n += vram[i] == col;
+	return n;
+}
 
 int main(int argc, char **argv)
 {
@@ -89,28 +94,60 @@ int main(int argc, char **argv)
 	CHECK(w.state == WS_WAIT);
 	CHECK(watch_verify(&w, B, B) == 0);
 
-	/* the screen: every letter exists, every line fits, each state has its own picture */
-	const char *lines[] = { "gcremote", "Insert a cartridge", "waiting", "reading", "cartridge found", "removed" };
-	for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
-		for (const char *c = lines[i]; *c; c++) {
-			int have = *c == ' ';
-			for (unsigned g = 0; g < sizeof(ui_font) / sizeof(ui_font[0]); g++) have |= ui_font[g].c == *c;
-			CHECK(have);
-		}
-		CHECK(ui_text_w(lines[i], i == 0 ? 3 : 2) <= UI_W - 16);
+	memcpy(C + 0xA0, "FULL12/TITLETEST01", 18); /* twelve title characters and the six-byte ID */
+	char filename[27];
+	ui_filename(filename, C, ".gba");
+	CHECK(!strcmp(filename, "FULL12_TITLE [TEST01].gba"));
+	ui_filename(filename, C, ".sav");
+	CHECK(!strcmp(filename, "FULL12_TITLE [TEST01].sav"));
+	ui_draw(vram, WS_FOUND, C, 512);
+	CHECK(vram[0] == UI_BG && pixels(12, 8, UI_MINT) > 0);
+	CHECK(pixels(72, 8, UI_TEXT) > 100 && pixels(88, 8, UI_TEXT) > 100);
+	ui_draw(vram, WS_FOUND, C, 0);
+	CHECK(pixels(88, 8, UI_TEXT) == 0 && pixels(88, 8, UI_DIM) > 0);
+	ui_draw(vram, WS_REMOVED, C, 512);
+	CHECK(pixels(88, 8, UI_TEXT) == 0 && pixels(55, 8, UI_AMBER) > 0);
+
+	ui_footer(vram, UI_ROM, WS_FOUND);
+	CHECK(pixels(UI_BAR_Y, UI_BAR_H, UI_TRACK) == UI_BAR_W * UI_BAR_H);
+	unsigned halfway = ui_progress(16u << 20, 32u << 20);
+	CHECK(halfway == 100 && ui_progress(0, 512) == 0 && ui_progress(512, 512) == 200);
+	for (unsigned i = 0; i < halfway; i++) ui_bar_column(vram, i);
+	CHECK(pixels(UI_BAR_Y, UI_BAR_H, UI_MINT) == 500 && pixels(UI_BAR_Y, UI_BAR_H, UI_TRACK) == 500);
+	ui_footer(vram, UI_DONE, WS_FOUND);
+	CHECK(pixels(UI_BAR_Y, UI_BAR_H, UI_MINT) == 1000 && pixels(UI_BAR_Y, UI_BAR_H, UI_TRACK) == 0);
+	ui_footer(vram, UI_IDLE, WS_FOUND);
+	CHECK(pixels(UI_BAR_Y, UI_BAR_H, UI_MINT) == 0);
+	char status[UI_INFO_LEN + 1];
+	ui_status_text(status, 0, 0, 0);
+	CHECK(!strcmp(status, "0%                       "));
+	ui_status_text(status, ui_percent(1u << 20, 8u << 20), UI_TICKS / 2, 0); /* 12 percent, but under a second */
+	CHECK(!strcmp(status, "12%                      "));
+	ui_status_text(status, ui_percent(2u << 20, 8u << 20), 4 * UI_TICKS, 0); /* a quarter in 4 s: 12 s to go */
+	CHECK(!strcmp(status, "25%             0:12 left"));
+	ui_status_text(status, 2, 10000 * UI_TICKS, 0);                          /* absurd estimates are capped */
+	CHECK(!strcmp(status, "2%             99:59 left"));
+	ui_status_text(status, 100, 74 * UI_TICKS, 1);
+	CHECK(!strcmp(status, "100%            took 1:14"));
+	CHECK(ui_percent(0, 512) == 0 && ui_percent(508, 512) == 99 && ui_percent(512, 512) == 100 && ui_percent(16u << 20, 32u << 20) == 50);
+	int same = 1;                                                              /* digits without division: as printf has them */
+	for (unsigned s = 0; s <= 5999; s++) {
+		char mine[16], ref[16];
+		*ui_put_time(mine, s) = 0;
+		snprintf(ref, sizeof(ref), "%u:%02u", s / 60, s % 60);
+		if (strcmp(mine, ref)) same = 0;
 	}
-	CHECK(!strcmp(ui_state_text(WS_WAIT), "waiting") && !strcmp(ui_state_text(WS_SEEN), "waiting"));
-	CHECK(!strcmp(ui_state_text(WS_READING), "reading") && !strcmp(ui_state_text(WS_FOUND), "cartridge found") && !strcmp(ui_state_text(WS_REMOVED), "removed"));
-	uint16_t bgs[5];
-	for (int s = 0; s < 5; s++) {
-		ui_draw((volatile uint16_t *)vram, s);
-		bgs[s] = vram[0];
-		CHECK(pixels(UI_COL(31, 31, 31)) > 300 && pixels(UI_COL(31, 31, 0)) > 100);          /* the title and the state were drawn */
-		CHECK(vram[UI_W * UI_H_PX - 1] == vram[0]);
-	}
-	CHECK(bgs[WS_WAIT] == bgs[WS_SEEN] && bgs[WS_WAIT] != bgs[WS_READING] && bgs[WS_READING] != bgs[WS_FOUND] && bgs[WS_FOUND] != bgs[WS_REMOVED] && bgs[WS_WAIT] != bgs[WS_REMOVED]);
+	CHECK(same);
+	ui_info_char(vram, 0, '7');
+	CHECK(pixels(UI_INFO_Y, 8, UI_DIM) > 0 && pixels(UI_INFO_Y, 8, UI_PANEL) > 0);
+	int seven = pixels(UI_INFO_Y, 8, UI_DIM);
+	for (int row = 0; row < 8; row++) ui_info_row(vram, 1, '7', row);          /* row by row gives the same character */
+	CHECK(pixels(UI_INFO_Y, 8, UI_DIM) == 2 * seven);
+	ui_info_char(vram, 0, ' ');
+	ui_info_char(vram, 1, ' ');
+	CHECK(pixels(UI_INFO_Y, 8, UI_DIM) == 0);
 	if (argc > 2) {                                                            /* picture for looking at: argv[2] = state */
-		ui_draw((volatile uint16_t *)vram, argv[2][0] - '0');
+		ui_draw(vram, argv[2][0] - '0', C, 512);
 		for (int y = 0; y < UI_H_PX; y += 2) { for (int x = 0; x < UI_W; x += 2) putchar(vram[y * UI_W + x] == vram[0] ? ' ' : '#'); putchar('\n'); }
 	}
 	printf("gbawatch: %d passed, %d failed\n", passes, fails);

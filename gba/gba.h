@@ -16,6 +16,10 @@ typedef volatile uint32_t vu32;
 #define REG_VCOUNT    (*(vu16 *)(REG_BASE + 0x006))     /* read only: the scanline, 160..227 is the vertical blank */
 #define REG_SNDSTAT   (*(vu16 *)(REG_BASE + 0x084))
 #define REG_SNDBIAS   (*(vu16 *)(REG_BASE + 0x088))
+#define REG_TM0CNT_L  (*(vu16 *)(REG_BASE + 0x100))     /* timer 0: 1024 cycles a tick */
+#define REG_TM0CNT_H  (*(vu16 *)(REG_BASE + 0x102))
+#define REG_TM1CNT_L  (*(vu16 *)(REG_BASE + 0x104))     /* timer 1: counts timer 0's overflows */
+#define REG_TM1CNT_H  (*(vu16 *)(REG_BASE + 0x106))
 #define REG_DMA3SAD   (*(vu32 *)(REG_BASE + 0x0d4))
 #define REG_DMA3DAD   (*(vu32 *)(REG_BASE + 0x0d8))
 #define REG_DMA3CNT   (*(vu32 *)(REG_BASE + 0x0dc))
