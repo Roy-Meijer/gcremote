@@ -1,6 +1,6 @@
 # status 8 devices top 0 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 1-14/19      X:log B:back|
+{K}Status 1-14/20      X:log B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {O}unfinished: POKEMON RED|
 {D}Devices  {G}dev-one   {V}ok|
@@ -11,20 +11,21 @@
 {D}         {G}dev-six   {V}ok|
 {D}         {G}dev-seven {V}ok|
 {D}         {G}dev-eight {V}ok|
+|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
-{D}Network  {V}Broadband Adapter|
-# rows=16 log_rows=0 back=0 status=14/19 menu=0/0
+# rows=16 log_rows=0 back=0 status=14/20 menu=0/0
 # status 8 devices top 4 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 5-18/19      X:log B:back|
+{K}Status 5-18/20      X:log B:back|
 {D}         {G}dev-three {V}ok|
 {D}         {G}dev-four  {V}ok|
 {D}         {G}dev-five  {V}ok|
 {D}         {G}dev-six   {V}ok|
 {D}         {G}dev-seven {V}ok|
 {D}         {G}dev-eight {V}ok|
+|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
@@ -32,16 +33,15 @@
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}192.168.1.1|
 {D}Version  {V}v0.1+ (a1b2c3d)|
-{D}Uptime   {V}3d 03:12:09|
-# rows=16 log_rows=0 back=0 status=14/19 menu=0/0
+# rows=16 log_rows=0 back=0 status=14/20 menu=0/0
 # status 8 devices top 999 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 6-19/19      X:log B:back|
-{D}         {G}dev-four  {V}ok|
+{K}Status 7-20/20      X:log B:back|
 {D}         {G}dev-five  {V}ok|
 {D}         {G}dev-six   {V}ok|
 {D}         {G}dev-seven {V}ok|
 {D}         {G}dev-eight {V}ok|
+|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
@@ -51,4 +51,4 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=16 log_rows=0 back=0 status=14/19 menu=0/0
+# rows=16 log_rows=0 back=0 status=14/20 menu=0/0

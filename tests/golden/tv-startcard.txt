@@ -1,0 +1,89 @@
+# start card on the second device, 32 columns 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}  X:status Y:settings START:exit|
+|
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc {G}flippy{V}* {G}memcard-a|
+        {G}sdcard-sp2 {G}gbplayer|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=11 log_rows=5 back=0 status=0/0 menu=0/0
+# 24 characters plus the star wraps 32x16
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}  X:status Y:settings START:exit|
+|
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}aaaaaaaaaa {G}bbbbbbbbbb|
+        {G}cc{V}*|
+{D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
+{K}Activity                        |
+# rows=11 log_rows=5 back=0 status=0/0 menu=0/0
+# start card 64 columns 64x32
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Home                            X:status  Y:settings  START:exit|
+|
+{D}Host    {V}gamecube{D} (DHCP)|
+{D}SMB     {V}\\gamecube\gamecube|
+{D}FTP     {V}ftp://192.168.1.23|
+{D}SSH     {V}gamecube@192.168.1.23|
+{D}Devices {G}disc{V}*  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
+{D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
+{K}Activity                                                        |
+# rows=10 log_rows=22 back=0 status=0/0 menu=0/0
+# status start card 32 32x40
+{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{K}Status   X:log Y:settings B:back|
+{D}Problems {V}0 errors{V}, {V}0 warnings|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy*    {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {G}sdcard-sp2 {V}ok|
+{D}         {G}gbplayer   {V}ok|
+|
+{D}         {V}*{D} start card|
+|
+{D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
+{D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+|
+{D}Network  {V}Network adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}unknown|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}0:00:00|
+{D}Config   {O}defaults, no card|
+# rows=24 log_rows=0 back=0 status=38/22 menu=0/0
+# status start card 64 64x40
+{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{K}Status                                 X:log  Y:settings  B:back|
+{D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
+{D}Saves    {V}none pending|
+|
+{D}Devices  {G}disc       {V}ok|
+{D}         {G}flippy*    {V}ok|
+{D}         {G}memcard-a  {V}ok|
+{D}         {G}sdcard-sp2 {V}ok|
+{D}         {G}gbplayer   {V}ok|
+|
+{D}         {V}*{D} start card (settings, backups)|
+|
+{D}Services {L}FTP on 0/3{D}  {S}SSH/SFTP/SCP on 0/2{D}  {G}SMB on 0/4{D}  {V}NetBIOS on|
+{D}Update   {V}off|
+|
+{D}Network  {V}Network adapter|
+{D}Address  {V}192.168.1.23{D} (DHCP)|
+{D}Gateway  {V}unknown|
+|
+{D}Version  {V}v0.1+ (a1b2c3d)|
+{D}Uptime   {V}0:00:00|
+{D}Config   {O}defaults, no card|
+# rows=23 log_rows=0 back=0 status=38/21 menu=0/0

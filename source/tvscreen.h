@@ -53,6 +53,7 @@ typedef struct {
 	long long free_bytes;                      /* -1 unknown */
 	const char *note;                          /* cartridge game name or NULL */
 	int unformatted;                           /* a card that cannot be mounted: the status page only */
+	int start;                                 /* the card gcremote was started from (it holds config.ini, the SSH key and the backups): a `*` after its name */
 } tv_folder;
 typedef struct { const char *label, *short_label, *text; int on, changed; const char *key, *help; } tv_menu_item;    /* text NULL = an on/off item; key: `section.key` of config.ini, help: one line about it (shown at the bottom while the row is highlighted) */
 

@@ -1,6 +1,6 @@
 # status nonet 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 1-14/16      X:log B:back|
+{K}Status 1-14/17      X:log B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Saves    {O}unfinished: POKEMON RED|
 {D}Devices  {G}disc       {V}ok|
@@ -9,10 +9,10 @@
 {D}         {O}sdcard-b not formatted|
 {D}         {G}sdcard-sp2 {V}ok 29.7 GB|
 {D}         {G}gbplayer   {V}ok Metroid F|
+|
 {D}Services {L}FTP on{D}  {S}SSH on{D}  {G}SMB on|
 {D}         {V}NetBIOS on|
 {D}Update   {V}v0.2 available|
 {D}Network  {O}Starting network|
          {O}adapter (DHCP) and|
-{D}Version  {V}v0.1+ (a1b2c3d)|
-# rows=16 log_rows=0 back=0 status=14/16 menu=0/0
+# rows=16 log_rows=0 back=0 status=14/17 menu=0/0

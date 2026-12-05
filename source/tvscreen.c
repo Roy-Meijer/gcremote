@@ -630,7 +630,7 @@ static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_R
 	for (i = 0; i < n; i++) {
 		int l = (int)strlen(st->folders[idx[i]].name);
 		if (l > 10) l = 10;
-		len[i] = l + (st->folders[idx[i]].busy ? 1 : 0);
+		len[i] = l + (st->folders[idx[i]].busy ? 1 : 0) + (st->folders[idx[i]].start ? 1 : 0);      /* the start card mark costs one cell, on that name only */
 	}
 	for (i = 0; i < n; i++) {
 		int after = used + (used ? sep : 0) + len[i];
@@ -657,7 +657,7 @@ static int devices_block(const tv_state *st, int w, int maxrows, char out[][TV_R
 		snprintf(t, sizeof(t), "%s", r == 0 ? C_DIM "Devices " : "        ");
 		for (int k = from; k < to; k++) {
 			const tv_folder *f = &st->folders[idx[k]];
-			addf(t, sizeof(t), "%s%s%.10s%s", k > from ? SEP(w) : "", f->busy ? C_WARN : C_GOOD, f->name, f->busy ? "*" : "");
+			addf(t, sizeof(t), "%s%s%.10s%s%s", k > from ? SEP(w) : "", f->busy ? C_WARN : C_GOOD, f->name, f->busy ? "*" : "", f->start ? C_VALUE "*" : "");
 		}
 		if (r == nr - 1 && left > 0) addf(t, sizeof(t), "%s" C_DIM "+%d more", to > from ? SEP(w) : "", left);
 		snprintf(out[r], TV_ROW_BYTES, "%s", t);
@@ -868,15 +868,16 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 	/* devices */
 	{
 		int nf = st->nfolders > TV_MAX_FOLDERS ? TV_MAX_FOLDERS : st->nfolders, pad = 0, first_idx = s->idx;
-		for (int i = 0; i < nf; i++) { int l = (int)strlen(st->folders[i].name); if (l > 10) l = 10; if (st->folders[i].busy) l++; if (l > pad) pad = l; }
-		if (pad > 10) pad = 10;
+		int any_start = 0;
+		for (int i = 0; i < nf; i++) { int l = (int)strlen(st->folders[i].name); if (l > 10) l = 10; if (st->folders[i].busy) l++; if (st->folders[i].start) { l++; any_start = 1; } if (l > pad) pad = l; }
+		if (pad > 12) pad = 12;
 		if (nf == 0) sputf(s, C_DIM "Devices  " C_DIM "none");
 		for (int i = 0; i < nf; i++) {
 			const tv_folder *f = &st->folders[i];
 			const char *label = i == 0 ? C_DIM "Devices  " : C_DIM "         ";
 			int room = w - LABEL_WS - pad - 1;
 			char nm[16];
-			snprintf(nm, sizeof(nm), "%.10s%s", f->name, f->busy ? "*" : "");
+			snprintf(nm, sizeof(nm), "%.10s%s%s", f->name, f->busy ? "*" : "", f->start ? "*" : "");
 			if (f->unformatted) {
 				const char *word = "not formatted";
 				if (LABEL_WS + pad + 1 + 13 <= w) sputf(s, "%s" C_WARN "%-*s %s", label, pad, nm, word);
@@ -902,6 +903,9 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 		/* the block always takes the rows of the most devices that can be there at once (one per slot: flippy or gcloader, slot A, slot B, serial port 2, disc, the GBA), so a
 		 * card coming or going does not move the rows below (item 10) */
 		for (int k = s->idx - first_idx; k < STATUS_DEV_ROWS; k++) sput(s, "");
+		/* what the `*` after a name means: one row, always there (blank without a start card) */
+		if (any_start) sputf(s, C_DIM "         " C_VALUE "*" C_DIM " %s", w >= 64 ? "start card (settings, backups)" : "start card");
+		else sput(s, "");
 	}
 	blank_row(s, blanks);
 	/* services */

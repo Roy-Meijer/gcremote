@@ -801,6 +801,32 @@ int main(int argc, char **argv)
 	}
 	fclose(f);
 
+	/* ---- the start card mark (item 7): a `*` directly after the name of the card gcremote was started from, one cell on that name only ---- */
+	f = open_case(dir, "startcard");
+	{
+		static const char *const f24ok[] = { "aaaaaaaaaa", "bbbbbbbbbb", "cc" };             /* exactly 24 at 32 columns: the star on any name makes it 25 */
+		st = base(32, 16); folders(&st, 5, idle5); st.folders[1].start = 1; run_to(f, "start card on the second device, 32 columns", &st);
+		{ const tv_screen *o = lay(&st); CHECK(any_row_has(o, C_GOOD DEVN_FLIPPY C_VALUE "*") && !any_row_has(o, DEVN_DISC C_VALUE "*"), "the star sits right after the start card name and nowhere else"); }
+		st = base(32, 16); folders(&st, 3, f24ok); st.folders[2].start = 1; run_to(f, "24 characters plus the star wraps", &st);
+		{ const tv_screen *o = lay(&st); int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(strstr(o->row[r2 + 1], "cc" C_VALUE "*") != NULL, "24 characters + the star = 25: the last name wraps"); }
+		st = base(32, 16); folders(&st, 3, f24ok); st.folders[2].start = 0; { const tv_screen *o = lay(&st); int r2 = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Devices ")) r2 = r; CHECK(!strstr(o->row[r2 + 1], "cc"), "without the star the same three names fit one row"); }
+		st = base(32, 16); folders(&st, 5, idle5); st.folders[1].start = 1; st.folders[1].busy = 1; { const tv_screen *o = lay(&st); CHECK(any_row_has(o, C_WARN DEVN_FLIPPY "*" C_VALUE "*"), "busy and start: both marks"); }
+		st = base(64, 32); folders(&st, 5, idle5); st.folders[0].start = 1; run_to(f, "start card 64 columns", &st);
+		{ const tv_screen *o = lay(&st); CHECK(any_row_has(o, C_GOOD DEVN_DISC C_VALUE "*"), "64 columns: star after the first name"); }
+		/* the status page: the star after the name in the device block and the explanation row, short at 32 columns, blank without a start card */
+		static const int sw[][2] = { { 32, 40 }, { 64, 40 } };
+		for (int si = 0; si < 2; si++) {
+			tv_state q = base(sw[si][0], sw[si][1]); q.page = TV_PAGE_STATUS; q.log = ""; q.top = 0; folders(&q, 5, idle5);
+			static tv_screen off0; off0 = *lay(&q);
+			q.folders[1].start = 1; run_to(f, si ? "status start card 64" : "status start card 32", &q);
+			const tv_screen *o = lay(&q);
+			CHECK(any_row_has(o, DEVN_FLIPPY "*") && any_row_has(o, si ? C_VALUE "*" C_DIM " start card (settings, backups)" : C_VALUE "*" C_DIM " start card") && (si || !any_row_has(o, "settings, backups")), "status %d columns: star and the explanation (%s)", sw[si][0], si ? "long" : "short");
+			CHECK(o->n == off0.n && o->status_total == off0.status_total, "status %d columns: the explanation row is always there, nothing moves", sw[si][0]);
+			char t[TV_ROW_BYTES]; int kind = 0; (void)t; (void)kind;
+		}
+	}
+	fclose(f);
+
 	/* ---- the speeds in the title bar are two fixed width fields: nothing moves when a number changes (item 4) ---- */
 	f = open_case(dir, "speeds");
 	{
@@ -1087,14 +1113,14 @@ int main(int argc, char **argv)
 		f = open_case(dir, "status");
 		run_to(f, "status top 0", &m);
 		const tv_screen *o = lay(&m);
-		CHECK(o->status_rows == 14 && o->status_total == 17 && row_has(o, 1, "Status 1-14/17") && row_has(o, 1, "X:log B:back"), "status 32x16: %d/%d %s", o->status_rows, o->status_total, o->row[1]);
-		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "4-17/17"), "top 4: %s", o->row[1]);
-		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 1, "4-17/17") && row_has(o, 15, "Config"), "top 999 clamps to 3: %s", o->row[1]);
+		CHECK(o->status_rows == 14 && o->status_total == 18 && row_has(o, 1, "Status 1-14/18") && row_has(o, 1, "X:log B:back"), "status 32x16: %d/%d %s", o->status_rows, o->status_total, o->row[1]);
+		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/18"), "top 4: %s", o->row[1]);
+		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/18") && row_has(o, 15, "Config"), "top 999 clamps to 4: %s", o->row[1]);
 		m.top = 0;
 		/* the 4 device state */
 		tv_state q = m; static const char *const four[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_SP2 };
 		folders(&q, 4, four); q.save_note = NULL; q.err_count = q.warn_count = 0;
-		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total == 17, "4 device state: same total as with 6 devices (nothing moves): T %d", o->status_total);
+		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total == 18, "4 device state: same total as with 6 devices (nothing moves): T %d", o->status_total);
 		fclose(f);
 		f = open_case(dir, "status64x32");
 		tv_state w = m; w.cols = 64; w.rows = 32; w.top = 0; run_to(f, "status 64x32", &w); o = lay(&w);
@@ -1103,7 +1129,7 @@ int main(int argc, char **argv)
 		fclose(f);
 		f = open_case(dir, "status-pal");
 		tv_state p = q; p.rows = 19; run_to(f, "status pal 4 devices", &p); o = lay(&p);
-		CHECK(!row_has(o, 1, "1-") && o->status_total <= 17, "pal: whole page, no indicator: %s total %d", o->row[1], o->status_total);
+		CHECK(row_has(o, 1, "1-17/18") && o->status_total == 18 && o->status_rows == 17, "pal 32x19: the page is one row longer than the screen now (the start card row): %s total %d", o->row[1], o->status_total);
 		fclose(f);
 		f = open_case(dir, "status-release");
 		tv_state r = m; r.build_mark = ""; run_to(f, "status release", &r); o = lay(&r);

@@ -11,8 +11,8 @@ idle-480i-auto 640x480 cols=36 rows=18 crc=a56a66d4
 idle-240p-auto 640x240 cols=36 rows=18 crc=d9ef746c
 menu-240p-ntsc 640x240 cols=32 rows=16 crc=6b701d13
 logpage-480p-ntsc 640x480 cols=64 rows=32 crc=bc480c4d
-status-480i-ntsc 640x480 cols=32 rows=16 crc=f31795e3
-status-480p-ntsc 640x480 cols=64 rows=32 crc=486f5142
+status-480i-ntsc 640x480 cols=32 rows=16 crc=58074936
+status-480p-ntsc 640x480 cols=64 rows=32 crc=d94a476f
 frame-err-480i-ntsc 640x480 cols=32 rows=16 crc=b7e0657d
 frame-warn-480i-ntsc 640x480 cols=32 rows=16 crc=cdab5b27
 settings-480i-ntsc 640x480 cols=32 rows=16 crc=4139648e
