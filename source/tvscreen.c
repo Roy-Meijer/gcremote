@@ -83,9 +83,9 @@ void tv_fmt_size(char *out, long long bytes)
 
 const char *tv_adapter_name(const char *n)
 {
-	static const char *const w6[4] = { "W6x00 (SP1)", "W6x00 (SP2)", "W6x00 (slot A)", "W6x00 (slot B)" };
-	static const char *const w5[4] = { "W5500 (SP1)", "W5500 (SP2)", "W5500 (slot A)", "W5500 (slot B)" };
-	static const char *const en[4] = { "ENC28J60 (SP1)", "ENC28J60 (SP2)", "ENC28J60 (slot A)", "ENC28J60 (slot B)" };
+	static const char *const w6[4] = { "W6x00 (serial port 1)", "W6x00 (serial port 2)", "W6x00 (slot A)", "W6x00 (slot B)" };
+	static const char *const w5[4] = { "W5500 (serial port 1)", "W5500 (serial port 2)", "W5500 (slot A)", "W5500 (slot B)" };
+	static const char *const en[4] = { "ENC28J60 (serial port 1)", "ENC28J60 (serial port 2)", "ENC28J60 (slot A)", "ENC28J60 (slot B)" };
 	if (!n || !n[0] || !n[1]) return "Network adapter";
 	if (n[0] == 'e' && n[1] == 'n') return "Broadband Adapter";
 	int k = n[1] == '1' ? 0 : n[1] == '2' ? 1 : n[1] == 'A' ? 2 : n[1] == 'B' ? 3 : -1;

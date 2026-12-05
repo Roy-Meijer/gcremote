@@ -200,9 +200,9 @@ static void test_pure(void)
 	for (long long b = 0; b < 4000000000000LL; b += 1234567891LL) { tv_fmt_size(o, b); CHECK(strlen(o) <= 9, "size %lld: %s", b, o); }
 	/* adapter names (5.2) */
 	CHECK(!strcmp(tv_adapter_name("en"), "Broadband Adapter") && !strcmp(tv_adapter_name("en0"), "Broadband Adapter"), "en");
-	CHECK(!strcmp(tv_adapter_name("w1"), "W6x00 (SP1)") && !strcmp(tv_adapter_name("wB"), "W6x00 (slot B)") && !strcmp(tv_adapter_name("w2"), "W6x00 (SP2)") && !strcmp(tv_adapter_name("wA"), "W6x00 (slot A)"), "w");
-	CHECK(!strcmp(tv_adapter_name("W2"), "W5500 (SP2)") && !strcmp(tv_adapter_name("WA"), "W5500 (slot A)"), "W");
-	CHECK(!strcmp(tv_adapter_name("E1"), "ENC28J60 (SP1)") && !strcmp(tv_adapter_name("EB"), "ENC28J60 (slot B)"), "E");
+	CHECK(!strcmp(tv_adapter_name("w1"), "W6x00 (serial port 1)") && !strcmp(tv_adapter_name("wB"), "W6x00 (slot B)") && !strcmp(tv_adapter_name("w2"), "W6x00 (serial port 2)") && !strcmp(tv_adapter_name("wA"), "W6x00 (slot A)"), "w");
+	CHECK(!strcmp(tv_adapter_name("W2"), "W5500 (serial port 2)") && !strcmp(tv_adapter_name("WA"), "W5500 (slot A)"), "W");
+	CHECK(!strcmp(tv_adapter_name("E1"), "ENC28J60 (serial port 1)") && !strcmp(tv_adapter_name("EB"), "ENC28J60 (slot B)"), "E");
 	CHECK(!strcmp(tv_adapter_name(NULL), "Network adapter") && !strcmp(tv_adapter_name("lo0"), "Network adapter") && !strcmp(tv_adapter_name(""), "Network adapter") && !strcmp(tv_adapter_name("w"), "Network adapter"), "other");
 	/* client bytes */
 	for (int p = 1; p <= 3; p++) for (int n = 1; n <= 4; n++) {

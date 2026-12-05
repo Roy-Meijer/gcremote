@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-ACTIVE_STEP = 2
+ACTIVE_STEP = 3
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 SKIP = ("flippy.c", "flippy.h", "sidestep.c", "cacerts.h")          # vendored or not ours
@@ -19,10 +19,16 @@ LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 # the rules on string literals of the program: (first step it holds from, regex, message)
 LITERAL_RULES = [
     (0, r"Gameboy|GameBoy|Game boy|game boy|GAMEBOY", "write 'Game Boy' with a capital B and a space"),
-    (0, r"[–—]", "no em-dash or en-dash in any text"),
+    (0, "[–—]", "no em-dash or en-dash in any text"),
+    (2, r"\bGBP\b", "the Game Boy Player is written out"),
+    (2, r"GBA \(", "the device is the Game Boy Player or the GBA link cable, never GBA (...)"),
+    (2, r"\bdump(s|ed|ing)?\b", "a ROM is read: 'read', not 'dump'"),
+    (3, r"\bSlot [AB]\b|\(port [0-9]\)|\(SP[12]\)", "slots are 'slot A', serial ports are '(serial port 2)'"),
+    (3, r"\bSD in\b|\bcards? (found|removed)\b", "'SD card in slot A', and found / removed without the word card"),
+    (3, r"\b(NOT|FAILED|WORKED|MOUNTED)\b", "no capitals for emphasis: the level colours the line"),
 ]
 DOC_RULES = [
-    (0, r"[–—]", "no em-dash or en-dash in any text"),
+    (0, "[–—]", "no em-dash or en-dash in any text"),
     (0, r"Gameboy|GameBoy", "write 'Game Boy' with a capital B and a space"),
 ]
 

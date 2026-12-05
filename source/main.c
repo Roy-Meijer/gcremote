@@ -368,9 +368,9 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 		}
 		const char *fstype = !memcmp(sec + 3, "EXFAT   ", 8) ? "exfat" : "vfat";
 		DvmDisc *disc = dvmDiscCreate(io);
-		if (!disc) { log_info(devices[dev].label, "manual: dvmDiscCreate failed"); return 0; }
+		if (!disc) { log_info(devices[dev].label, "manual: could not open the card as a disc"); return 0; }
 		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, sd_page_sectors);
-		if (!cached) { log_info(devices[dev].label, "manual: cache create failed"); disc->vt->destroy(disc); return 0; }
+		if (!cached) { log_info(devices[dev].label, "manual: could not make the sector cache"); disc->vt->destroy(disc); return 0; }
 		if (dvmMountVolume(devices[dev].name, cached, cand[c], fstype)) {
 			if (root_opens(dev)) {
 				log_info(devices[dev].label, "mounted %s volume at sector %u", fstype, (u32)cand[c]);
@@ -379,7 +379,7 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 			log_info(devices[dev].label, "manual: mounted but root does not open (errno %d)", errno);
 			fat_unmount_all(dev);
 		} else {
-			log_info(devices[dev].label, "manual: dvmMountVolume(%s, %u) failed", fstype, (u32)cand[c]);
+			log_info(devices[dev].label, "manual: mounting the %s volume at sector %u failed", fstype, (u32)cand[c]);
 			cached->vt->destroy(cached);
 		}
 	}
@@ -440,22 +440,22 @@ static void x_rescan(int force)
 			if (io && !io->isInserted(io)) {
 				fat_unmount_all(i);
 				devices[i].mounted = 0;
-				log_info(devices[i].label, "card removed");
+				log_info(devices[i].label, "removed");
 			} else if (fat_sick[i] || (force && !root_opens(i))) {   /* stuck after an error: start the card again */
 				fat_unmount_all(i);
 #ifndef GCREMOTE_HOST
 				if (io) io->shutdown(io);
 #endif
 				devices[i].mounted = fat_try_mount(i);
-				(devices[i].mounted ? log_warn : log_err)(devices[i].label, "card gave an error, started again: %s", devices[i].mounted ? "works" : "still not readable");
+				(devices[i].mounted ? log_warn : log_err)(devices[i].label, "error, %s", devices[i].mounted ? "started again, it works" : "started again, still not readable");
 			}
 			fat_sick[i] = 0;
 		} else if (!probe_block(i)) {
 			u8 was = fat_unformatted[i];
 			if (fat_try_mount(i)) {
 				devices[i].mounted = 1;
-				log_info(devices[i].label, "card found");
-			} else if (!was && fat_unformatted[i]) log_info(devices[i].label, "card found, but it is not formatted");
+				log_info(devices[i].label, "found");
+			} else if (!was && fat_unformatted[i]) log_info(devices[i].label, "found, not formatted");
 		}
 	}
 }
@@ -1765,7 +1765,7 @@ static void site_cards(session *s)
 			continue;
 		}
 		if (devices[i].kind == DEV_MEMCARD) {
-			reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "MOUNTED" :
+			reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? "mounted" :
 			      probe_block(i) ? probe_block(i) : "not found");
 			continue;
 		}
@@ -1788,7 +1788,7 @@ static void site_cards(session *s)
 		}
 		ST_UNLOCK();
 		reply(s, " %s (%s): %s, startup %s, inserted %s, %u sectors of %u bytes (%u MB)",
-		      devices[i].folder, devices[i].label, mounted ? "MOUNTED" : "not mounted",
+		      devices[i].folder, devices[i].label, mounted ? "mounted" : "not mounted",
 		      up ? "ok" : "failed", ins ? "yes" : "no", nsec, bps, (u32)((u64)nsec * (bps ? bps : 512) >> 20));
 		if (!ins) continue;
 		if (!rd) { reply(s, "   reading sector 0 failed"); continue; }
@@ -1825,11 +1825,11 @@ static void site_cards(session *s)
 			for (int n = 2; n <= 64; n *= 2) {
 				DCInvalidateRange(big, n * 512);
 				int ok = io->readSectors(io, first_start ? first_start : 0, n, big);
-				reply(s, "   read %d sectors at once: %s", n, ok ? "ok" : "FAILED");
+				reply(s, "   read %d sectors at once: %s", n, ok ? "ok" : "failed");
 			}
 			int m = fat_try_mount(i);
 			if (m) devices[i].mounted = 1;
-			reply(s, "   mount attempt now: %s", m ? "WORKED, card is available" : "failed");
+			reply(s, "   mount attempt now: %s", m ? "worked, the card is available" : "failed");
 			ST_UNLOCK();
 		}
 	}
@@ -1888,7 +1888,7 @@ static void site_format(session *s, char *arg)
 	fmt_plan plan;
 	const char *why = fat32_plan(total, &plan);
 	if (why) { devices[dev].mounted = fat_try_mount(dev); ST_UNLOCK(); reply(s, "550 %s", why); return; }
-	log_info(devices[dev].label, "formatting %u MB as FAT32, %u KB clusters", total >> 11, plan.sec_per_clus / 2);
+	{ char sz[24], cl[24]; log_info(devices[dev].label, "formatting %s as FAT32, %s clusters", fmt_size(sz, (u64)total * 512), fmt_size(cl, (u64)plan.sec_per_clus * 512)); };
 	u8 *buf = memalign(32, 64 * 512);
 	fmt_ctx ctx = { io, total, 0, devices[dev].label };
 	fmt_disk disk = { &ctx, fmt_write, fmt_flush, fmt_progress };
@@ -2787,7 +2787,12 @@ int main(int argc, char **argv)
 	status_text = "Looking for SD cards";
 	draw_screen();
 	probe_devices();
-	log_info(LS_GCREMOTE, "cards checked");
+	{
+		int n = 0;
+		for (int i = 0; i < NDEV; i++)                            /* what the first look found: one line per device, like a card put in later */
+			if (devices[i].mounted && devices[i].kind != DEV_DVD && devices[i].kind != DEV_GBA) { log_info(devices[i].label, "found"); n++; }
+		if (!n) log_info(LS_GCREMOTE, "no storage device found");
+	};
 
 	conf_init();
 	update_startup();
