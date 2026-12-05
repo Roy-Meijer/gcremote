@@ -463,8 +463,14 @@ static void update_note(term *t, int warn, const char *fmt, ...)
 	va_end(ap);
 	if (t) { term_puts(t, buf); return; }
 	size_t n = strlen(buf);
-	while (n && (buf[n - 1] == '\n' || buf[n - 1] == '.')) buf[--n] = 0;
-	const char *text = !strncmp(buf, "Warning: ", 9) ? buf + 9 : buf;
+	while (n && (buf[n - 1] == '\n' || buf[n - 1] == '.' || buf[n - 1] == ' ')) buf[--n] = 0;   /* no newline, no ending period, no " ..." */
+	char *text = !strncmp(buf, "Warning: ", 9) ? buf + 9 : buf;
+	if (text[0] >= 'A' && text[0] <= 'Z' && text[1] >= 'a' && text[1] <= 'z' && strncmp(text, "GitHub", 6)) text[0] = (char)(text[0] + 32);   /* one clause, lower case after the colon */
+	for (char *p = strstr(text, ". "); p; p = strstr(p, ". ")) {                      /* a second sentence becomes the rest of the clause */
+		p[0] = ','; 
+		if (p[2] >= 'A' && p[2] <= 'Z' && p[3] >= 'a' && p[3] <= 'z') p[2] = (char)(p[2] + 32);
+		p += 2;
+	}
 	(warn ? log_warn : log_info)(LS_UPDATE, "%s", text);
 }
 
@@ -546,7 +552,7 @@ static void cmd_update(cmdctx *c)
 	const char *err = update_check(&ri);
 	if (err) { term_err(t, "update: %s\n", err); return; }
 	int newer = version_cmp(ri.tag, VERSION) > 0;
-	term_printf(t, "This is gcremote %s (build %s). Newest release: %s%s\n", VERSION, BUILD, ri.tag, newer ? " (newer)" : "");
+	term_printf(t, "This is gcremote v%s%s (build %s). Newest release: %s%s\n", VERSION, BUILD_MARK, BUILD, ri.tag, newer ? " (newer)" : "");
 	if (!install) {
 		if (newer) term_puts(t, "Type: update install\n");
 		return;
@@ -605,7 +611,7 @@ static void update_ask(term *t)
 	char line[LINE_MAX_LEN];
 	if (!update_offer[0]) return;
 	if (saves_writing) { term_printf(t, "gcremote %s is available, but a save is being written: ask again when that is done\n", update_offer); return; }
-	term_printf(t, "gcremote %s is available (this is %s). Install it now? [y/N]\n", update_offer, VERSION);
+	term_printf(t, "gcremote %s is available (this is v%s%s). Install it now? [y/N]\n", update_offer, VERSION, BUILD_MARK);
 	if (shell_readline(t, "", line) < 0 || (line[0] != 'y' && line[0] != 'Y')) return;
 	char msg[200], note[120];
 	exit_force ef;
@@ -684,7 +690,7 @@ static void update_poll(void)
 			log_warn(LS_UPDATE, "%s has no sha256 checksum on GitHub, not installed by itself (the update command does it by hand)", ri.tag);
 			return;
 		}
-		log_info(LS_UPDATE, "%s is available (this is %s), installing it", ri.tag, VERSION);
+		log_info(LS_UPDATE, "%s is available (this is v%s%s), installing it", ri.tag, VERSION, BUILD_MARK);
 		if ((err = update_install(&ri, &fi, NULL, 1, NULL))) {
 			(err == update_busy_again ? log_info : log_warn)(LS_UPDATE, "%s", err);
 			if (err == update_busy_again) next = now_ms() + update_retry_ms();
@@ -694,7 +700,7 @@ static void update_poll(void)
 	LWP_MutexLock(sess_lock);
 	update_ri = ri;
 	LWP_MutexUnlock(sess_lock);
-	if (strcmp(update_offer, ri.tag)) log_info(LS_UPDATE, "%s is available (this is %s)", ri.tag, VERSION);
+	if (strcmp(update_offer, ri.tag)) log_info(LS_UPDATE, "%s is available (this is v%s%s)", ri.tag, VERSION, BUILD_MARK);
 	snprintf(update_offer, sizeof(update_offer), "%s", ri.tag);
 }
 

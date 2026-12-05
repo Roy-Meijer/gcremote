@@ -274,7 +274,7 @@ r = root(a)
 check("devices: GC Loader found when there is no FlippyDrive", r == {D.GCLOADER}, r)
 a.storbinary(("STOR /" + D.GCLOADER + "/y.bin"), io.BytesIO(b"loader"))
 check("devices: GC Loader card is writable", open(os.path.join(s.run, "gcl:", "y.bin"), "rb").read() == b"loader")
-check("devices: started from the GC Loader, format refused", a.sendcmd("SITE INFO").find("gcldr:") > 0 and
+check("devices: started from the GC Loader, format refused", a.sendcmd("SITE INFO").find("/" + D.GCLOADER + "/apps/gcremote/default.dol") > 0 and
       "started from" in str(ftp_error(lambda: a.sendcmd(("SITE FORMAT " + D.GCLOADER + " " + D.GCLOADER)))))
 a.sendcmd("SITE EXIT"); s.wait()
 check("devices: settings on the GC Loader card", os.path.exists(os.path.join(s.run, "gcl:", ".gcremote", "ssh_host_ed25519_key.der")))

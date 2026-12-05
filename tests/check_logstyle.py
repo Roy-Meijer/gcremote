@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-ACTIVE_STEP = 4
+ACTIVE_STEP = 5
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 SKIP = ("flippy.c", "flippy.h", "sidestep.c", "cacerts.h")          # vendored or not ours
