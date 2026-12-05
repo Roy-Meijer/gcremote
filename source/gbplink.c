@@ -592,7 +592,7 @@ int gbpl_gb_save_write(const u8 *save, u32 size)
 		u32 len = size - b * 2048 > 2048 ? 2048 : size - b * 2048;
 		int ok = 0;
 		for (int t = 0; t < 4 && !ok && !stopping; t++) ok = !gb_write_block(b, save + b * 2048, len);
-		if (!ok) { NOTE(2, "the Game Boy did not take block %u of the save", (unsigned)b); return -1; }
+		if (!ok) { NOTE(2, "the " LW_GB_FULL " did not take block %u of the save", (unsigned)b); return -1; }
 	}
 	return 0;
 }

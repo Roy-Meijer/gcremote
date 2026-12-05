@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SMB tests with smbclient against the Linux host build. usage: test_smb.py <run dir>"""
 import devnames as D
-import hashlib, os, random, subprocess, sys, time
+import hashlib, os, random, re, subprocess, sys, time
 RUN = sys.argv[1]
 BASE = int(os.environ.get("FTP_PORT", "2121"))
 PORT = str(BASE + 3)
@@ -18,8 +18,19 @@ def md5(p): return hashlib.md5(open(p, "rb").read()).hexdigest()
 W = os.path.join(RUN, "smbwork"); os.makedirs(W, exist_ok=True)
 FL, SDA = os.path.join(RUN, "flippyroot"), os.path.join(RUN, "sda:")
 
+def smb_sessions():
+    with open(os.path.join(RUN, "server.log"), errors="replace") as log:
+        return re.findall(r"^SMB: client (\d+) (connected as|disconnected)\b", log.read(), re.MULTILINE)
+
+start = len(smb_sessions())
 rc, out = smb("ls")
 check("login with the default password, cards listed", rc == 0 and (" " + D.FLIPPY + " ") in out and (" " + D.SDCARD_A + " ") in out, out)
+until = time.monotonic() + 2
+events = smb_sessions()[start:]
+while not any(e == "disconnected" for _, e in events) and time.monotonic() < until:
+    time.sleep(0.05)
+    events = smb_sessions()[start:]
+check("SMB login and disconnect use the same client number", len(events) == 2 and events == [(events[0][0], "connected as"), (events[0][0], "disconnected")], events)
 p = subprocess.run(["smbclient", "-L", "//127.0.0.1", "-p", PORT, "-U", "gc%gamecube", "-m", "SMB3"], capture_output=True, timeout=60)
 out = p.stdout.decode(errors="replace")
 check("share list (what Explorer shows for \\\\gamecube)", "gamecube" in out and "Disk" in out and "GameCube" in out and "IPC$" in out, out)
@@ -28,8 +39,10 @@ out = p.stdout.decode(errors="replace")
 check("share list levels 1/2, share info, unknown share and level", out.count("netname: gamecube") == 2 and "NETNAMENOTFOUND" in out and "INVALID_LEVEL" in out, out)
 rc, out = smb("ls", extra=["--client-protection=sign"])
 check("signed connection (what Windows 11 asks for)", rc == 0 and (" " + D.FLIPPY + " ") in out, out)
+connected = sum(e == "connected as" for _, e in smb_sessions())
 rc, out = smb("ls", user="gc%wrong")
 check("wrong password refused", rc != 0 and "LOGON_FAILURE" in out, out)
+check("a failed SMB login is not logged as connected", sum(e == "connected as" for _, e in smb_sessions()) == connected)
 rc, out = smb("ls", user=None)
 check("guest allowed while no password is set", rc == 0 and (" " + D.FLIPPY + " ") in out, out)
 

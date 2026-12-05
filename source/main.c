@@ -159,8 +159,7 @@ static atomic_uint log_err_count, log_warn_count;     /* errors and warnings sai
 static char log_last_err[96], log_last_warn[96];      /* the text of the last error and warning, and the uptime (seconds) when it was said; under log_lock; Z on the status page clears all four */
 static unsigned log_last_err_s, log_last_warn_s;
 
-/* One log line. The ring stores TWO prefix bytes in front of every line (they can not occur in the text: control characters become '?'):
- * the level (TV_LV_INFO / WARN / ERR) and the client (TV_CL_NONE, or tv_client_byte(): protocol and client number). Only the TV reads them. */
+/* Ring entry: level, client, timestamp marker and time, then the sanitised text and newline. The Home page omits the time. */
 static void say_level(int level, int client, const char *subject, const char *fmt, va_list ap)
 {
 	char line[320];
@@ -170,7 +169,7 @@ static void say_level(int level, int client, const char *subject, const char *fm
 	if (m <= 0) return;
 	n += m;
 	if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
-	if (line[n - 1] != '\n') {                           /* an entry always ends with its newline, also a truncated one: the next entry's two prefix bytes must never land inside it */
+	if (line[n - 1] != '\n') {                           /* a truncated entry must still end before the next entry's metadata */
 		if (n < (int)sizeof(line) - 1) line[n++] = '\n';
 		else line[n - 1] = '\n';
 	}
@@ -181,6 +180,8 @@ static void say_level(int level, int client, const char *subject, const char *fm
 	}
 	line[n] = 0;
 	if (!level) level = TV_LV_INFO;                       /* the level is chosen at the call (log_info, log_warn, log_err), never from the words of the text */
+	char prefix[3 + LOG_STAMP_LEN + 1] = { (char)level, (char)client, TV_LOG_STAMP };
+	fmt_log_stamp(prefix + 3, time(NULL));
 	if (level == TV_LV_ERR) atomic_fetch_add(&log_err_count, 1);
 	else if (level == TV_LV_WARN) atomic_fetch_add(&log_warn_count, 1);
 	LWP_MutexLock(log_lock);
@@ -196,22 +197,25 @@ static void say_level(int level, int client, const char *subject, const char *fm
 	fputs(line, stdout);
 #endif
 	log_dirty = 1;
-	logbuf[log_pos] = (char)level; log_pos = (log_pos + 1) % LOG_SIZE;
-	logbuf[log_pos] = (char)client; log_pos = (log_pos + 1) % LOG_SIZE;
+	for (unsigned i = 0; i < sizeof(prefix) - 1; i++) {
+		logbuf[log_pos] = prefix[i];
+		log_pos = (log_pos + 1) % LOG_SIZE;
+	}
 	for (int i = 0; i < n; i++) {
 		logbuf[log_pos] = line[i];
 		log_pos = (log_pos + 1) % LOG_SIZE;
 	}
-	log_fill = log_fill + n + 2 > LOG_SIZE ? LOG_SIZE : log_fill + n + 2;
-	for (int i = 0; i < n; i++) if (line[i] == '\n') log_lines++;
+	log_fill += n + sizeof(prefix) - 1;
+	if (log_fill > LOG_SIZE) log_fill = LOG_SIZE;
+	log_lines++;
 	LWP_MutexUnlock(log_lock);
 }
 
-/* the ring without the two prefix bytes of every line: for SITE LOG and the shell (only the TV wants them). Returns the new length. */
+/* Strip control bytes and any cut-off first entry from SITE LOG and the shell log, leaving the timestamps. */
 static u32 log_plain(char *copy, u32 n)
 {
 	u32 k = 0;
-	for (u32 i = 0; i < n; i++) if ((u8)copy[i] >= 0x20 || copy[i] == '\n') copy[k++] = copy[i];
+	for (u32 i = tv_log_start(copy, n); i < n; i++) if ((u8)copy[i] >= 0x20 || copy[i] == '\n') copy[k++] = copy[i];
 	return k;
 }
 
@@ -220,6 +224,7 @@ static u32 log_plain(char *copy, u32 n)
 void log_info(const char *subject, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_INFO, TV_CL_NONE, subject, fmt, ap); va_end(ap); }
 void log_warn(const char *subject, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, TV_CL_NONE, subject, fmt, ap); va_end(ap); }
 void log_err(const char *subject, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, TV_CL_NONE, subject, fmt, ap); va_end(ap); }
+static const char *reason_text(int r);          /* the one table of reasons, further down */
 
 /* ======================================================================
  * Storage devices
@@ -350,8 +355,8 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 	int n = 0;
 
 	DCInvalidateRange(sec, sizeof(sec));
-	if (!io->readSectors(io, 0, 1, sec)) { log_info(devices[dev].label, "manual: read sector 0 failed"); return 0; }
-	if (sec[510] != 0x55 || sec[511] != 0xAA) { log_info(devices[dev].label, "manual: no boot signature"); return 0; }
+	if (!io->readSectors(io, 0, 1, sec)) { log_info(devices[dev].folder, "manual: read sector 0 failed"); return 0; }
+	if (sec[510] != 0x55 || sec[511] != 0xAA) { log_info(devices[dev].folder, "manual: no boot signature"); return 0; }
 	if (sec[0] == 0xEB || sec[0] == 0xE9) cand[n++] = 0;           /* no partition table, volume starts at 0 */
 	for (int p = 0; p < 4; p++) {
 		const u8 *e = sec + 446 + 16 * p;
@@ -364,23 +369,23 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 	for (int c = 0; c < n; c++) {
 		DCInvalidateRange(sec, sizeof(sec));
 		if (!io->readSectors(io, cand[c], 1, sec) || sec[510] != 0x55 || sec[511] != 0xAA) {
-			log_info(devices[dev].label, "manual: sector %u unreadable or unsigned", (u32)cand[c]);
+			log_info(devices[dev].folder, "manual: sector %u unreadable or unsigned", (u32)cand[c]);
 			continue;
 		}
 		const char *fstype = !memcmp(sec + 3, "EXFAT   ", 8) ? "exfat" : "vfat";
 		DvmDisc *disc = dvmDiscCreate(io);
-		if (!disc) { log_info(devices[dev].label, "manual: could not open the card as a disc"); return 0; }
+		if (!disc) { log_info(devices[dev].folder, "manual: could not open the card as a disc"); return 0; }
 		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, sd_page_sectors);
-		if (!cached) { log_info(devices[dev].label, "manual: could not make the sector cache"); disc->vt->destroy(disc); return 0; }
+		if (!cached) { log_info(devices[dev].folder, "manual: could not make the sector cache"); disc->vt->destroy(disc); return 0; }
 		if (dvmMountVolume(devices[dev].name, cached, cand[c], fstype)) {
 			if (root_opens(dev)) {
-				log_info(devices[dev].label, "mounted %s volume at sector %u", fstype, (u32)cand[c]);
+				log_info(devices[dev].folder, "mounted %s volume at sector %u", fstype, (u32)cand[c]);
 				return 1;
 			}
-			log_info(devices[dev].label, "manual: mounted but root does not open (errno %d)", errno);
+			log_info(devices[dev].folder, "manual: mounted but root does not open (errno %d)", errno);
 			fat_unmount_all(dev);
 		} else {
-			log_info(devices[dev].label, "manual: mounting the %s volume at sector %u failed", fstype, (u32)cand[c]);
+			log_info(devices[dev].folder, "manual: mounting the %s volume at sector %u failed", fstype, (u32)cand[c]);
 			cached->vt->destroy(cached);
 		}
 	}
@@ -432,8 +437,8 @@ static void x_rescan(int force)
 		if (devices[i].kind == DEV_DVD || devices[i].kind == DEV_GBA) continue;   /* the disc is read on listing; the GBA worker looks after the GBA */
 		if (devices[i].kind == DEV_MEMCARD) {
 			int present = !probe_block(i) && CARD_Probe(i == 4 ? 0 : 1) > 0;
-			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; log_info(devices[i].label, "removed"); }
-			else if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].label, "found"); }
+			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; log_info(devices[i].folder, "removed"); }
+			else if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].folder, "found"); }
 			continue;
 		}
 		DISC_INTERFACE *io = devices[i].iface();
@@ -441,22 +446,22 @@ static void x_rescan(int force)
 			if (io && !io->isInserted(io)) {
 				fat_unmount_all(i);
 				devices[i].mounted = 0;
-				log_info(devices[i].label, "removed");
+				log_info(devices[i].folder, "removed");
 			} else if (fat_sick[i] || (force && !root_opens(i))) {   /* stuck after an error: start the card again */
 				fat_unmount_all(i);
 #ifndef GCREMOTE_HOST
 				if (io) io->shutdown(io);
 #endif
 				devices[i].mounted = fat_try_mount(i);
-				(devices[i].mounted ? log_warn : log_err)(devices[i].label, "error, %s", devices[i].mounted ? "started again, it works" : "started again, still not readable");
+				(devices[i].mounted ? log_warn : log_err)(devices[i].folder, "error, %s", devices[i].mounted ? "started again, it works" : "started again, still not readable");
 			}
 			fat_sick[i] = 0;
 		} else if (!probe_block(i)) {
 			u8 was = fat_unformatted[i];
 			if (fat_try_mount(i)) {
 				devices[i].mounted = 1;
-				log_info(devices[i].label, "found");
-			} else if (!was && fat_unformatted[i]) log_info(devices[i].label, "found, not formatted");
+				log_info(devices[i].folder, "found");
+			} else if (!was && fat_unformatted[i]) log_info(devices[i].folder, "found, not formatted");
 		}
 	}
 }
@@ -1415,7 +1420,7 @@ static void cmd_list(session *s, const char *arg, int names_only)
 		free(dl.e);
 		close_pasv(s);
 		if (r < 0) reply(s, "451 Out of memory");
-		else reply(s, "550 Cannot read directory (%d)", r);
+		else reply(s, "550 Cannot read folder: %s", reason_text(r));
 		return;
 	}
 	if (!all) dirlist_drop_hidden(&dl);
@@ -1464,7 +1469,7 @@ static const char *reason_text(int r)
 	case GBA_RESULT_BUSY: return "the cartridge is being read, try again when that is done";
 	case GBA_RESULT_SIZE: return "wrong size: a save must be exactly as big as the cartridge's save";
 	case GBA_RESULT_LINK: return gba_gbp ? "the " LW_GBP " did not answer" : "the " LW_LINK " did not answer";
-	case GBA_RESULT_TYPE: return "this " LW_GB " cartridge type can only be read: its save sits behind special chip registers";
+	case GBA_RESULT_TYPE: return "this " LW_GB_CART " type can only be read: its save sits behind special chip registers";
 	case GBA_RESULT_VERIFY: return "the save did not read back right, so the old one was put back";
 	case GBA_RESULT_WRITE: return "the save could not be written to the cartridge, the old one was put back and checked";
 	case GBA_RESULT_HALF: return "the save could not be written and the old one could not be put back, the cartridge may hold a mix of old and new, the old save is in the " LW_BACKUPS;
@@ -1519,9 +1524,9 @@ static void cmd_retr(session *s, const char *arg)
 	u64 off = s->rest;
 	s->rest = 0;
 	int r = join_path(s->cwd, arg, path) < 0 ? FLIPPY_RESULT_INVALID_NAME : v_open(path, &vf, s->fi, 0, 0);
-	if (r) { reply(s, "550 Cannot open file (%d)", r); close_pasv(s); return; }
+	if (r) { reply(s, "550 Cannot open file: %s", reason_text(r)); close_pasv(s); return; }
 
-	reply(s, "150 Sending %s (%llu bytes)", path, (unsigned long long)vf.size);
+	{ char sz[24]; reply(s, "150 Sending %s (%s)", path, fmt_size(sz, vf.size)); }
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
@@ -1573,7 +1578,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 		off = size > 0 ? (u32)size : 0;
 	}
 	if (!r) r = v_open(path, &vf, s->fi, 1, off);
-	if (r) { if (r == GBA_RESULT_INUSE) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); } else reply(s, "550 Cannot create file (%d)", r); close_pasv(s); return; }
+	if (r) { if (r == GBA_RESULT_INUSE) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); } else reply(s, "550 Cannot create file: %s", reason_text(r)); close_pasv(s); return; }
 
 	reply(s, "150 Ready to receive %s", path);
 	s32 d = accept_data(s);
@@ -1673,7 +1678,7 @@ static void site_info(session *s)
 	reply(s, " ssh %s", ssh_ready > 0 ? ssh_fingerprint : "off");
 	if (update_offer[0]) reply(s, " update %s is available (this is v%s%s)", update_offer, VERSION, BUILD_MARK);
 	reply(s, " sessions %d of %d, you are %d", n, MAX_SESSIONS, s->id);
-	reply(s, " free memory %u KB", (u32)SYS_GetArena1Size() / 1024);
+	{ char sz[24]; reply(s, " free memory %s", fmt_size(sz, (u32)SYS_GetArena1Size())); }
 	reply(s, "211 End");
 }
 
@@ -1687,7 +1692,7 @@ static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out,
 	if (pending_action) return "already stopping or restarting";
 	ST_LOCK(); di_to_flippy(); ST_UNLOCK();      /* a restart or new program may come from the FlippyDrive */
 	int r = v_open(path, &vf, fi, 0, 0);
-	if (r) { snprintf(why, sizeof(why), "cannot open %s (%d)", path, r); return why; }
+	if (r) { snprintf(why, sizeof(why), "cannot open %s: %s", path, reason_text(r)); return why; }
 	if (vf.size < 256 || vf.size > MAX_DOL_SIZE) {
 		v_close(&vf);
 		snprintf(why, sizeof(why), "not a DOL file (size %llu)", (unsigned long long)vf.size);
@@ -1786,7 +1791,7 @@ static void site_run(session *s, const char *arg, const exit_force *ef)
 	if (!*arg || join_path(s->cwd, arg, path) < 0) { reply(s, "550 Cannot open file"); return; }
 	const char *why = start_dol(path, s->fi, &len, ef);
 	if (why) { reply(s, "%s %s", strstr(why, "already") ? "450" : "550", why); return; }
-	reply(s, "200 Starting %s (%u bytes). This connection will close.", path, len);
+	{ char sz[24]; reply(s, "200 Starting %s (%s). This connection will close.", path, fmt_size(sz, len)); }
 }
 
 
@@ -1832,9 +1837,9 @@ static void site_cards(session *s)
 			}
 		}
 		ST_UNLOCK();
-		reply(s, " %s (%s): %s, startup %s, inserted %s, %u sectors of %u bytes (%u MB)",
+		{ char sz[24]; reply(s, " %s (%s): %s, startup %s, inserted %s, %u sectors, sector size %u, %s",
 		      devices[i].folder, devices[i].label, mounted ? "mounted" : "not mounted",
-		      up ? "ok" : "failed", ins ? "yes" : "no", nsec, bps, (u32)((u64)nsec * (bps ? bps : 512) >> 20));
+		      up ? "ok" : "failed", ins ? "yes" : "no", nsec, bps, fmt_size(sz, (u64)nsec * (bps ? bps : 512))); }
 		if (!ins) continue;
 		if (!rd) { reply(s, "   reading sector 0 failed"); continue; }
 		reply(s, "   sector 0: signature %02X%02X, jump %02X %02X %02X, OEM '%.8s', fs16 '%.8s', fs32 '%.8s'",
@@ -1886,7 +1891,7 @@ static void site_cards(session *s)
 /* ---------- formatting an SD slot ---------- */
 
 #ifndef GCREMOTE_HOST
-typedef struct { DISC_INTERFACE *io; u32 total; u32 last_pct; const char *label; } fmt_ctx;
+typedef struct { DISC_INTERFACE *io; u32 total; u32 last_pct; const char *folder; } fmt_ctx;
 static int fmt_write(void *c, u32 sector, u32 count, const void *buf)
 {
 	fmt_ctx *f = c;
@@ -1897,7 +1902,7 @@ static void fmt_progress(void *c, u32 sector)
 {
 	fmt_ctx *f = c;
 	u32 pct = (u32)((u64)sector * 100 / f->total);
-	if (pct >= f->last_pct + 10) { f->last_pct = pct - pct % 10; log_info(f->label, "formatting, %u%%", f->last_pct); }
+	if (pct >= f->last_pct + 10) { f->last_pct = pct - pct % 10; log_info(f->folder, "formatting, %u%%", f->last_pct); }
 }
 #endif
 
@@ -1908,7 +1913,7 @@ static void site_format(session *s, char *arg)
 	int dev = -1;
 	for (int i = 0; i < NDEV; i++) if (!strcasecmp(a, devices[i].folder)) dev = i;
 	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. " DEVN_SDCARD_B " " DEVN_SDCARD_B); return; }
-	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive card cannot be formatted from here"); return; }
+	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive cannot be formatted from here"); return; }
 	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (" DEVN_FORMAT_LIST ")"); return; }
 	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_text); return; }
 	if (strcmp(a, b)) { reply(s, "501 Type the slot name twice to confirm: SITE FORMAT %s %s", a, a); return; }
@@ -1933,19 +1938,19 @@ static void site_format(session *s, char *arg)
 	fmt_plan plan;
 	const char *why = fat32_plan(total, &plan);
 	if (why) { devices[dev].mounted = fat_try_mount(dev); ST_UNLOCK(); reply(s, "550 %s", why); return; }
-	{ char sz[24], cl[24]; log_info(devices[dev].label, "formatting %s as FAT32, %s clusters", fmt_size(sz, (u64)total * 512), fmt_size(cl, (u64)plan.sec_per_clus * 512)); };
+	{ char sz[24], cl[24]; log_info(devices[dev].folder, "formatting %s as FAT32, %s clusters", fmt_size(sz, (u64)total * 512), fmt_size(cl, (u64)plan.sec_per_clus * 512)); };
 	u8 *buf = memalign(32, 64 * 512);
-	fmt_ctx ctx = { io, total, 0, devices[dev].label };
+	fmt_ctx ctx = { io, total, 0, devices[dev].folder };
 	fmt_disk disk = { &ctx, fmt_write, fmt_flush, fmt_progress };
 	int r = buf ? fat32_format(&disk, total, "GAMECUBE", (u32)gettime(), buf, &why) : -1;
 	free(buf);
 	devices[dev].mounted = fat_try_mount(dev);
 	int mounted = devices[dev].mounted;
 	ST_UNLOCK();
-	if (r) { log_err(devices[dev].label, "format failed: %s", why ? why : "out of memory"); reply(s, "451 Format failed: %s", why ? why : "out of memory"); return; }
-	(mounted ? log_info : log_warn)(devices[dev].label, "formatted%s", mounted ? ", mounted again" : ", but it does not mount");
-	reply(s, "200 %s formatted: FAT32, %u MB, %u KB clusters, label GAMECUBE%s", devices[dev].label, total >> 11,
-	      plan.sec_per_clus / 2, mounted ? "" : " (WARNING: it did not mount afterwards)");
+	if (r) { log_err(devices[dev].folder, "format failed: %s", why ? why : "out of memory"); reply(s, "451 Format failed: %s", why ? why : "out of memory"); return; }
+	(mounted ? log_info : log_warn)(devices[dev].folder, "formatted%s", mounted ? ", mounted again" : ", but it does not mount");
+	{ char sz[24], cl[24]; reply(s, "200 %s formatted: FAT32, %s, %s clusters, label GAMECUBE%s", devices[dev].label, fmt_size(sz, (u64)total * 512),
+	      fmt_size(cl, (u64)plan.sec_per_clus * 512), mounted ? "" : " (it did not mount afterwards)"); }
 #endif
 }
 
@@ -1984,7 +1989,7 @@ static void cmd_site(session *s, char *arg)
 		int r = (s->cpfr[0] && join_path(s->cwd, rest, path) == 0) ? do_copy(s, s->cpfr, path) : FLIPPY_RESULT_INVALID_NAME;
 		s->cpfr[0] = 0;
 		if (r == 0) reply(s, "250 Copied");
-		else reply(s, "550 Copy failed (%d)", r);
+		else reply(s, "550 Copy failed: %s", reason_text(r));
 	}
 	else if (!strcmp(sub, "RUN")) {
 		int force = strip_force(rest);
@@ -2101,7 +2106,7 @@ static void handle_session(session *s)
 			int r = join_path(s->cwd, arg, path) == 0 ? v_mkdir(path) : FLIPPY_RESULT_INVALID_NAME;
 			log_c_done(s, LV_MKDIR, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, NULL, r);
 			if (r == 0) reply(s, "257 \"%s\" created", path);
-			else reply(s, "550 mkdir failed (%d)", r);
+			else reply(s, "550 Cannot make folder: %s", reason_text(r));
 		}
 		else if (!strcmp(line, "DELE") || !strcmp(line, "RMD") || !strcmp(line, "XRMD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_delete(path) : FLIPPY_RESULT_INVALID_NAME;
@@ -2109,7 +2114,7 @@ static void handle_session(session *s)
 			if (r == 0) reply(s, "250 Deleted");
 			else if (r == MC_RESULT_NO_BACKUP) reply(s, "550 Could not make a backup of the save, so it was not deleted");
 			else if (r >= GBA_RESULT_INUSE && r <= SAVE_RESULT_STOPPING) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); }   /* a save change that was refused or failed */
-			else reply(s, "550 Delete failed (%d)", r);
+			else reply(s, "550 Delete failed: %s", reason_text(r));
 		}
 		else if (!strcmp(line, "RNFR")) {
 			char rest[PATH_MAX_LEN];
@@ -2122,7 +2127,7 @@ static void handle_session(session *s)
 			if (r != FLIPPY_RESULT_INVALID_NAME) log_c_done(s, LV_RENAME, s->rnfr, path, r);
 			s->rnfr[0] = 0;
 			if (r == 0) reply(s, "250 Renamed");
-			else reply(s, "550 Rename failed (%d)", r);
+			else reply(s, "550 Rename failed: %s", reason_text(r));
 		}
 		else reply(s, "502 Command not implemented");
 
@@ -2840,7 +2845,7 @@ int main(int argc, char **argv)
 	{
 		int n = 0;
 		for (int i = 0; i < NDEV; i++)                            /* what the first look found: one line per device, like a card put in later */
-			if (devices[i].mounted && devices[i].kind != DEV_DVD && devices[i].kind != DEV_GBA) { log_info(devices[i].label, "found"); n++; }
+			if (devices[i].mounted && devices[i].kind != DEV_DVD && devices[i].kind != DEV_GBA) { log_info(devices[i].folder, "found"); n++; }
 		if (!n) log_info(LS_GCREMOTE, "no storage device found");
 	};
 
@@ -2856,7 +2861,7 @@ int main(int argc, char **argv)
 			fat_unmount_all(i);
 			devices[i].mounted = fat_try_mount(i);
 			if (!devices[i].mounted) {                         /* the adapter does not manage it: back to the safe size */
-				log_warn(devices[i].label, "does not work with %d sectors, using 8", sd_page_sectors);
+				log_warn(devices[i].folder, "does not work with %d sectors, using 8", sd_page_sectors);
 				sd_page_sectors = 8;
 				devices[i].mounted = fat_try_mount(i);
 			}

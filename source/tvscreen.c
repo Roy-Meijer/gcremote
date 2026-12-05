@@ -5,6 +5,7 @@
 #include <strings.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include "logfmt.h"
 #include "tvscreen.h"
 
 /* rows are cut to the width on purpose: a truncated snprintf here is the normal case, not a bug */
@@ -72,13 +73,10 @@ void tv_fmt_uptime(char *out, unsigned secs)
 	else snprintf(out, 16, "%u:%02u:%02u", h, m, s);
 }
 
-void tv_fmt_size(char *out, long long bytes)
+void tv_fmt_size(char out[24], long long bytes)
 {
-	out[0] = 0;
-	if (bytes < 0) return;
-	if (bytes < 1073741824LL) { snprintf(out, 16, "%u MB", (unsigned)(bytes / 1048576)); return; }
-	unsigned long long tenths = (unsigned long long)bytes * 10 / 1073741824ULL;
-	snprintf(out, 16, "%u.%u GB", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+	if (bytes < 0) out[0] = 0;
+	else fmt_size(out, (unsigned long long)bytes);
 }
 
 const char *tv_adapter_name(const char *n)
@@ -494,16 +492,21 @@ static void top_bar(tv_screen *o, int rows, int w, const tv_state *st, const cha
 
 typedef struct { int level, proto, num; char text[TEXT_BYTES]; int np, off[128], ln[128]; } ent;
 
-/* reads one ring entry [p, p + len): the two prefix bytes, the sanitised text, the service tag, the pieces */
-static void ent_load(ent *e, const char *p, int len, int w)
+static void ent_load(ent *e, const char *p, int len, int w, int show_stamp)
 {
 	e->level = TV_LV_INFO; e->proto = 0; e->num = 0;
 	int cl = TV_CL_NONE;
+	const char *stamp = NULL;
 	if (len >= 2 && (unsigned char)p[0] >= 1 && (unsigned char)p[0] <= 3 && ((unsigned char)p[1] == TV_CL_NONE || ((unsigned char)p[1] >= 0x10 && (unsigned char)p[1] < 0x1c))) {
 		e->level = (unsigned char)p[0]; cl = (unsigned char)p[1];
 		p += 2; len -= 2;
+		if (len > LOG_STAMP_LEN && *p == TV_LOG_STAMP) {
+			if (show_stamp) stamp = p + 1;
+			p += 1 + LOG_STAMP_LEN; len -= 1 + LOG_STAMP_LEN;
+		}
 	}
-	if (len > (int)sizeof(e->text) - 1) len = (int)sizeof(e->text) - 1;
+	int cap = (int)sizeof(e->text) - 1 - (stamp ? LOG_STAMP_LEN : 0);
+	if (len > cap) len = cap;
 	for (int i = 0; i < len; i++) {
 		unsigned char c = (unsigned char)p[i];
 		e->text[i] = c == '\t' ? ' ' : (c < 0x20 || c == 0x7f) ? '?' : (char)c;
@@ -515,6 +518,12 @@ static void ent_load(ent *e, const char *p, int len, int w)
 		if (tv_service(e->text, &tag)) off = tag;
 	} else if (e->level == TV_LV_INFO) e->proto = 0;
 	if (e->level != TV_LV_INFO) e->proto = 0;                     /* a warning or error has no square (the > replaces it) */
+	if (stamp) {
+		memmove(e->text + LOG_STAMP_LEN, e->text + off, len - off + 1);
+		memcpy(e->text, stamp, LOG_STAMP_LEN);
+		len += LOG_STAMP_LEN - off;
+		off = 0;
+	}
 	int a = w - 3;
 	e->np = wrap_text(e->text + off, len - off, a, a, e->off, e->ln, 128);
 	for (int i = 0; i < e->np; i++) e->off[i] += off;
@@ -565,7 +574,7 @@ static int end_for_back(const char *log, int len, int back)
 }
 
 /* stores up to `area` rows: the newest entries that end at `end`, the oldest of them possibly cut to its last rows; *shown = entries with a row on screen */
-static void emit_log(tv_screen *o, int rows, int w, const char *log, int end, int area, int *shown)
+static void emit_log(tv_screen *o, int rows, int w, const char *log, int end, int area, int show_stamp, int *shown)
 {
 	static const int MAXE = 64;
 	int st[64], en[64], ne = 0, sum = 0, e_end = end;
@@ -574,7 +583,7 @@ static void emit_log(tv_screen *o, int rows, int w, const char *log, int end, in
 	if (area <= 0 || end <= 0) return;
 	while (e_end > 0 && sum < area && ne < MAXE) {
 		int s = entry_start(log, e_end);
-		ent_load(&e, log + s, e_end - s, w);
+		ent_load(&e, log + s, e_end - s, w, show_stamp);
 		st[ne] = s; en[ne] = e_end; ne++;
 		sum += e.np;
 		e_end = s > 0 ? s - 1 : 0;
@@ -582,7 +591,7 @@ static void emit_log(tv_screen *o, int rows, int w, const char *log, int end, in
 	int skip = sum > area ? sum - area : 0;
 	*shown = ne;
 	for (int i = ne - 1; i >= 0; i--) {
-		ent_load(&e, log + st[i], en[i] - st[i], w);
+		ent_load(&e, log + st[i], en[i] - st[i], w, show_stamp);
 		for (int k = skip; k < e.np; k++) {
 			char t[TEXT_BYTES];
 			ent_row(&e, k, t, sizeof(t));
@@ -748,7 +757,7 @@ static void main_page(const tv_state *st, tv_screen *o, int rows, int w)
 	if (area < 0) area = 0;
 	int len = log_len(st->log), shown;
 	o->log_rows = area; o->back = 0;
-	emit_log(o, rows, w, st->log ? st->log : "", len, area, &shown);
+	emit_log(o, rows, w, st->log ? st->log : "", len, area, 0, &shown);
 }
 
 /* ---------- the log page (5.5) ---------- */
@@ -773,7 +782,7 @@ static void log_page(const tv_state *st, tv_screen *o, int rows, int w)
 		int e = p;
 		while (e < len && log[e] != '\n') e++;
 		ent x;
-		ent_load(&x, log + p, e - p, w);
+		ent_load(&x, log + p, e - p, w, 1);
 		if (sum + x.np > area) break;
 		sum += x.np; k++;
 		p = e + 1;
@@ -784,7 +793,7 @@ static void log_page(const tv_state *st, tv_screen *o, int rows, int w)
 	int back = st->back < 0 ? 0 : st->back > maxback ? maxback : st->back;
 	int end = end_for_back(log, len, back), b = total - back, shown = 0;
 	o->n = 2;                                               /* the two top bar rows are stored after the log rows are known */
-	emit_log(o, rows, w, log, end, area, &shown);
+	emit_log(o, rows, w, log, end, area, 1, &shown);
 	int a = b - shown + 1;
 	if (a < 1) a = 1;
 	char left[96], l1[96], l2[96], l3[96], t[TEXT_BYTES];
@@ -888,11 +897,11 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 				if (f->note && f->note[0]) snprintf(det, sizeof(det), "ok %s", f->note);
 				else if (f->blocks > 0) {                                     /* a memory card: `ok 2043 blocks, 1.9 MB free`, shorter while it does not fit */
 					char l1[64], l2[64], l3[64], l2b[64];
-					unsigned long long tenths = f->free_bytes >= 0 ? (unsigned long long)f->free_bytes * 10 / 1048576ULL : 0;
-					snprintf(l1, sizeof(l1), "ok %d blocks, %u.%u MB free", f->blocks, (unsigned)(tenths / 10), (unsigned)(tenths % 10));
-					snprintf(l2, sizeof(l2), "ok %u.%u MB free", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+					tv_fmt_size(size, f->free_bytes);
+					snprintf(l1, sizeof(l1), "ok %d blocks, %s free", f->blocks, size);
+					snprintf(l2, sizeof(l2), "ok %s free", size);
 					snprintf(l3, sizeof(l3), "ok %d blocks", f->blocks);
-					snprintf(l2b, sizeof(l2b), "ok %u.%u MB", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+					snprintf(l2b, sizeof(l2b), "ok %s", size);
 					if (f->free_bytes < 0) snprintf(det, sizeof(det), "%s", (int)strlen(l3) <= room ? l3 : "ok");
 					else snprintf(det, sizeof(det), "%s", (int)strlen(l1) <= room ? l1 : (int)strlen(l2) <= room ? l2 : (int)strlen(l2b) <= room ? l2b : "ok");
 				}

@@ -129,7 +129,10 @@ in the shell, or with the settings menu on the TV (Y). Changes take effect after
 Also in `.gcremote/`: `config-example.ini` (every setting with its explanation, always the current one), the SSH host key and `backups/`.
 When gcremote is updated, settings that are new are added to your `config.ini` with their explanation; your own values are kept.
 
-The version shows in the title bar of the TV, on the status page and in the first log line. A version with a plus (v0.1+) is a build that is newer than the release it is named after or has changes of its own; a plain v0.1 is the release.
+The full TV log (X for status, then X for the log), shell `log` and FTP `SITE LOG` show the console's local time for each entry.
+Home activity leaves out the time to save space. Device entries use folder names such as `gbplayer` and `sdcard-a`.
+
+Every log line (TV, `SITE LOG`, `log` in the shell) reads `<subject>: <text>`, for example `Game Boy Player: Game Boy cartridge POKEMON RED found, 1 MB, save 32 KB` or `FTP: upload /sdcard-a/game.iso (1.4 GB in 3 min 12 s, 7.3 MB/s)`; a warning or an error is coloured, whatever its words. The version shows in the title bar of the TV, on the status page and in the first log line. A version with a plus (v0.1+) is a build that is newer than the release it is named after or has changes of its own; a plain v0.1 is the release.
 
 ## Not tested on real hardware yet
 

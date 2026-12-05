@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-ACTIVE_STEP = 5
+ACTIVE_STEP = 7
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 SKIP = ("flippy.c", "flippy.h", "sidestep.c", "cacerts.h")          # vendored or not ours
@@ -26,6 +26,7 @@ LITERAL_RULES = [
     (3, r"\bSlot [AB]\b|\(port [0-9]\)|\(SP[12]\)", "slots are 'slot A', serial ports are '(serial port 2)'"),
     (3, r"\bSD in\b|\bcards? (found|removed)\b", "'SD card in slot A', and found / removed without the word card"),
     (3, r"\b(NOT|FAILED|WORKED|MOUNTED)\b", "no capitals for emphasis: the level colours the line"),
+    (6, r"%l*l*[ud] KB\b|%l*l*[ud] MB\b|%l*l*[ud] bytes|%u KB/s|\(%d\)", "sizes, speeds and times only through fmt_size / fmt_speed / fmt_time; no result numbers to a person", ("tvscreen.c",)),
 ]
 DOC_RULES = [
     (0, "[–—]", "no em-dash or en-dash in any text"),
@@ -98,8 +99,8 @@ def check_calls(f, text, fail):
         line = text.count("\n", 0, m.start()) + 1
         if len(args) < 2: continue
         subject, fmt = (args[0], args[1]) if not kind.startswith("c") else (None, args[1] if len(args) > 1 else "")
-        if subject is not None and subject.startswith('"'):
-            fail("source/" + f, line, "the subject is an LS_/LW_/DEVL_ word or a variable, not a literal", subject)
+        if subject is not None and (subject.startswith(('"', "DEVL_")) or subject.endswith(".label")):
+            fail("source/" + f, line, "use an LS_ word or a DEVN_ folder name as the subject, not a literal or device label", subject)
         lit = "".join(x for x in LITERAL.findall(fmt))
         if not fmt.startswith('"'): continue
         if lit.endswith("\\n"): fail("source/" + f, line, "no newline at the end of a log line", fmt)
@@ -122,8 +123,8 @@ def main():
         raw = open(os.path.join(ROOT, "source", f), encoding="utf-8", errors="replace").read()
         text = strip_comments(raw)
         if f != "logfmt.h" and f != "tvscreen.c": check_calls(f, text, fail)
-        for step, rx, msg in LITERAL_RULES:
-            if step > ACTIVE_STEP:
+        for step, rx, msg, *skip in LITERAL_RULES:
+            if step > ACTIVE_STEP or (skip and f in skip[0]):
                 continue
             for m in LITERAL.finditer(text):
                 if re.search(rx, m.group(1)):

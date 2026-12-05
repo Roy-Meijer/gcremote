@@ -226,7 +226,7 @@ static int vi_load(vi *v)
 		snprintf(v->msg, sizeof(v->msg), "\"%s\" [new file]", base_name(v->path));
 		return 0;
 	}
-	if (size > VI_MAX_FILE) { term_printf(v->t, "vi: %s is too big (%lld bytes, limit 1 MB)\n", v->path, (long long)size); return -1; }
+	if (size > VI_MAX_FILE) { { char sz[24]; term_printf(v->t, "vi: %s is too big (%s, limit 1 MB)\n", v->path, fmt_size(sz, (unsigned long long)size)); } return -1; }
 	char *buf = malloc(size + 1);
 	if (!buf) { term_puts(v->t, "vi: out of memory\n"); return -1; }
 	vfile vf;
@@ -250,7 +250,7 @@ static int vi_load(vi *v)
 	vi_load_text(v, buf, len);
 	if (v->crlf) for (int i = 0; i < v->n; i++) if (v->ln[i].len && v->ln[i].s[v->ln[i].len - 1] == '\r') v->ln[i].s[--v->ln[i].len] = 0;
 	free(buf);
-	snprintf(v->msg, sizeof(v->msg), "\"%s\" %d lines, %lld bytes", base_name(v->path), v->n, (long long)size);
+	{ char sz[24]; snprintf(v->msg, sizeof(v->msg), "\"%s\" %d lines, %s", base_name(v->path), v->n, fmt_size(sz, (unsigned long long)size)); }
 	return 0;
 }
 
@@ -291,7 +291,7 @@ static int vi_save(vi *v)
 	if (r) { snprintf(v->msg, sizeof(v->msg), "Rename failed (%s); your text is in %s", errtext(r), base_name(tmp)); return -1; }
 	v->dirty = 0;
 	{ char sz[24]; log_c(s, "vi saved %s (%s)", v->path, fmt_size(sz, off)); }
-	snprintf(v->msg, sizeof(v->msg), "\"%s\" %d lines, %u bytes written", base_name(v->path), v->n, off);
+	{ char sz[24]; snprintf(v->msg, sizeof(v->msg), "\"%s\" %d lines, %s written", base_name(v->path), v->n, fmt_size(sz, off)); }
 	return 0;
 }
 

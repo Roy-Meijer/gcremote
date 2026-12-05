@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SSH tests with the real OpenSSH client against the host build. usage: test_ssh.py <run dir>"""
 import devnames as D
-import hashlib, os, shutil, subprocess, sys, time
+import hashlib, os, re, shutil, subprocess, sys, time
 
 RUN = sys.argv[1]
 PORT = str(int(os.environ.get("FTP_PORT", "2121")) + 1)
@@ -210,7 +210,7 @@ rc, out, err = sshcmd("screenshot huge")
 check("screenshot with another word: usage", rc != 0 or "usage" in out + err, (rc, out, err))
 open(os.path.join(RUN, "flippyroot", "bench.bin"), "wb").write(os.urandom(3 << 20))
 rc, out, err = sshcmd(("bench /" + D.FLIPPY + "/bench.bin; bench /" + D.FLIPPY + "/bench.bin 1"))
-check("bench reports the card speed (whole file, first MB)", out.count("KB/s") == 2 and "3072 KB in" in out and "1024 KB in" in out, out)
+check("bench reports the card speed (whole file, first MB)", out.count("/s") == 2 and "3 MB in" in out and "1 MB in" in out, out)
 os.remove(os.path.join(RUN, "flippyroot", "bench.bin"))
 # a log line over the 319 character limit is cut but keeps its newline, so the next entry stays its own line (review finding 9)
 import ftplib
@@ -220,9 +220,13 @@ f = ftplib.FTP(); f.connect("127.0.0.1", int(PORT) - 1, timeout=20); f.login("a"
 logtext = f.sendcmd("SITE LOG"); f.quit()
 lines = [l[1:] for l in logtext.replace("\r", "").split("\n") if l.startswith(" ")]
 long_lines = [l for l in lines if "runs: echo qqqq" in l]
-check("the long log line is there, cut at 318 characters", len(long_lines) == 1 and len(long_lines[0]) == 318, [len(l) for l in long_lines])
-check("the entry after it is a line of its own", any(l.startswith("Shell: ") and l.endswith("runs: echo logend-4471") for l in lines), lines[-4:])
+check("the long log line is there, cut at 318 text characters", len(long_lines) == 1 and len(long_lines[0]) == 9 + 318, [len(l) for l in long_lines])
+end_lines = [l for l in lines if re.fullmatch(r"\d\d:\d\d:\d\d Shell: .* runs: echo logend-4471", l)]
+check("the entry after it is a timestamped line of its own", len(end_lines) == 1, lines[-4:])
 check("no entry has another one glued on", all(l.count(" runs: ") <= 1 for l in lines), [l[:80] for l in lines if l.count(" runs: ") > 1])
+time.sleep(1.1)
+rc, out, err = sshcmd("log 12")
+check("shell log keeps the same event timestamp as SITE LOG", rc == 0 and bool(end_lines) and end_lines[0] in out.splitlines(), (out, err))
 print("\nssh: %d passed, %d failed" % (passes, len(fails)))
 for n in fails:
     print("  FAILED:", n)

@@ -191,11 +191,11 @@ static void test_pure(void)
 	tv_fmt_uptime(o, 86400); CHECK(!strcmp(o, "1d 00:00:00"), "%s", o);
 	tv_fmt_uptime(o, 270729); CHECK(!strcmp(o, "3d 03:12:09"), "%s", o);
 	for (unsigned s = 0; s < 999u * 86400; s += 86399) { tv_fmt_uptime(o, s); CHECK(strlen(o) <= 13, "uptime %u: %s", s, o); }
-	tv_fmt_size(o, 0); CHECK(!strcmp(o, "0 MB"), "%s", o);
-	tv_fmt_size(o, 1048575); CHECK(!strcmp(o, "0 MB"), "%s", o);
+	tv_fmt_size(o, 0); CHECK(!strcmp(o, "0 bytes"), "%s", o);
+	tv_fmt_size(o, 1048575); CHECK(!strcmp(o, "1 MB"), "%s", o);
 	tv_fmt_size(o, 830LL * 1048576); CHECK(!strcmp(o, "830 MB"), "%s", o);
-	tv_fmt_size(o, 1073741824LL); CHECK(!strcmp(o, "1.0 GB"), "%s", o);
-	tv_fmt_size(o, 13317LL * 1048576 + 600000000); CHECK(!strcmp(o, "13.5 GB"), "%s", o);
+	tv_fmt_size(o, 1073741824LL); CHECK(!strcmp(o, "1 GB"), "%s", o);
+	tv_fmt_size(o, 13317LL * 1048576 + 600000000); CHECK(!strcmp(o, "13.6 GB"), "%s", o);
 	tv_fmt_size(o, -1); CHECK(o[0] == 0, "unknown size prints nothing");
 	for (long long b = 0; b < 4000000000000LL; b += 1234567891LL) { tv_fmt_size(o, b); CHECK(strlen(o) <= 9, "size %lld: %s", b, o); }
 	/* adapter names (5.2) */
@@ -387,10 +387,31 @@ static void test_pure(void)
 		CHECK(tv_leave_key(&c, 0, 0, 0, 0, 1100, 0, 0) == TV_LK_NONE && c.open, "nothing running any more, no A: stays open");
 		CHECK(tv_leave_key(&c, 1, 0, 0, 1, 1200, 0, 0) == TV_LK_EXIT && !c.open, "... and START leaves");
 	}
-	/* the log ring (finding 9): the same writer as say_level of main.c (two prefix bytes, a newline always at the end), a ring that wraps, and the copy that starts at the first whole entry */
+	/* The same stored entry renders without its timestamp on Home, and keeps the client square and time on Log. */
+	{
+		char log[96];
+		snprintf(log, sizeof(log), "%c%c%c23:59:59 FTP: upload /x\n", INFO, FTPC(2), TV_LOG_STAMP);
+		for (int w = 32; w <= 64; w += 32) {
+			tv_state ls = base(w, 16);
+			ls.log = log;
+			const tv_screen *o = lay(&ls);
+			int activity = 0, stamp = 0;
+			for (int r = 0; r < o->n; r++) {
+				activity |= strstr(o->row[r], "upload /x") != NULL;
+				stamp |= strstr(o->row[r], "23:59:59") != NULL;
+			}
+			CHECK(activity && !stamp, "Home log has the entry without its timestamp at %d columns", w);
+			ls.page = TV_PAGE_LOG;
+			o = lay(&ls);
+			CHECK(strstr(o->row[2], "23:59:59 upload /x") && strstr(o->row[2], C_SQ_FTP "2"),
+			      "full log has the timestamp and client square at %d columns", w);
+		}
+	}
+	/* The ring can wrap inside the metadata, the timestamp or the text of an entry. */
 	{
 		enum { RING = 600 };
 		static char ring[RING], copy[RING + 1];
+		const char stamp[] = "11:12:13 ";
 		unsigned pos = 0, fill = 0;
 		for (int e = 0; e < 90; e++) {
 			char text[400];
@@ -402,8 +423,11 @@ static void test_pure(void)
 			else if (text[n - 1] != '\n') text[n++] = '\n';
 			ring[pos] = (char)(e % 5 == 0 ? WARN : INFO); pos = (pos + 1) % RING;
 			ring[pos] = (char)tv_client_byte(TV_PROTO_FTP, 1 + e % 3); pos = (pos + 1) % RING;
+			ring[pos] = TV_LOG_STAMP; pos = (pos + 1) % RING;
+			for (unsigned i = 0; i < sizeof(stamp) - 1; i++) { ring[pos] = stamp[i]; pos = (pos + 1) % RING; }
 			for (int i = 0; i < n; i++) { ring[pos] = text[i]; pos = (pos + 1) % RING; }
-			fill = fill + (unsigned)n + 2 > RING ? RING : fill + (unsigned)n + 2;
+			fill += n + 3 + sizeof(stamp) - 1;
+			if (fill > RING) fill = RING;
 			unsigned start = (pos + RING - fill) % RING;
 			for (unsigned i = 0; i < fill; i++) copy[i] = ring[(start + i) % RING];
 			copy[fill] = 0;
@@ -806,7 +830,7 @@ int main(int argc, char **argv)
 			if (si == 1) {
 				CHECK(any_row_has(o, DEVN_SDCARD_A) && any_row_has(o, "ok 29.7 GB, 11.5 GB free"), "64 columns: size and free space of an SD card");
 				CHECK(any_row_has(o, "ok 2043 blocks, 1.9 MB free") && any_row_has(o, "ok 59 blocks"), "64 columns: memory cards in blocks and MB free, `ok N blocks` until the free blocks are known");
-				CHECK(any_row_has(o, "ok 3.6 GB"), "64 columns: the size alone before the first free space read has finished");
+				CHECK(any_row_has(o, "ok 3.7 GB"), "64 columns: the size alone before the first free space read has finished");
 			} else {
 				CHECK(any_row_has(o, "ok 11.5 GB free") || any_row_has(o, "ok 11.5 GB"), "32 columns: the short form of the SD card row");
 				CHECK(any_row_has(o, "ok 1.9 MB") && any_row_has(o, "ok 59 blocks"), "32 columns: the short form of the memory card row");

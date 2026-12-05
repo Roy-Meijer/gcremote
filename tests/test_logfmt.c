@@ -24,6 +24,12 @@ int main(void)
 	SPEED(870400, 1000, "850 KB/s"); SPEED(1258291, 1000, "1.2 MB/s"); SPEED(1000, 0, "976.6 KB/s"); SPEED(500, 1000, "500 bytes/s"); SPEED(2048, 2000, "1 KB/s");
 	TIME(0, "0 ms"); TIME(812, "812 ms"); TIME(999, "999 ms"); TIME(1000, "1 s"); TIME(14500, "14 s"); TIME(59999, "59 s");
 	TIME(60000, "1 min"); TIME(390000, "6 min 30 s"); TIME(3600000, "1 h"); TIME(3900000, "1 h 5 min"); TIME(3661000, "1 h 1 min");
+	{
+		char b[LOG_STAMP_LEN + 1];
+		fmt_log_stamp(b, 86399); eq(b, "23:59:59 ", __LINE__);
+		fmt_log_stamp(b, 86400); eq(b, "00:00:00 ", __LINE__);
+		fmt_log_stamp(b, (time_t)-1); eq(b, "--:--:-- ", __LINE__);
+	}
 	{ char b[12]; eq(fmt_hex(b, 0x0F, 2), "0x0F", __LINE__); eq(fmt_hex(b, 0x1A2B3C4D, 8), "0x1A2B3C4D", __LINE__); eq(fmt_hex(b, 0xabc, 1), "0xABC", __LINE__); }
 	{ /* GBA header: title at 0xA0 (12), code 0xAC (4), maker 0xB0 (2) */
 		unsigned char h[0xC0]; char b[48];

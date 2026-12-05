@@ -18,7 +18,7 @@ static u8 *mc_work[2];                         /* CARD_Mount work areas, 32-byte
 static int mc_inited;
 
 /* the subject of every line about a memory card: its device label from devnames.h */
-#define MC_LABEL(chn) ((chn) ? DEVL_MEMCARD_B : DEVL_MEMCARD_A)
+#define MC_FOLDER(chn) ((chn) ? DEVN_MEMCARD_B : DEVN_MEMCARD_A)
 static int mc_chan(int dev) { return devices[dev].name[2] == 'a' ? 0 : 1; }
 
 static int mc_try_mount(int dev)
@@ -438,7 +438,7 @@ static int mc_write_gci(int chn, const u8 *h, u32 n, const char *nm)
 	d.showall = true;
 	card_file f;
 	int r = CARD_CreateEntry(chn, &d, &f);
-	if (r == CARD_ERROR_INSSPACE || r == CARD_ERROR_NOENT) { log_info(MC_LABEL(chn), "not enough room for %s", nm); return FLIPPY_RESULT_DENIED; }
+	if (r == CARD_ERROR_INSSPACE || r == CARD_ERROR_NOENT) { log_info(MC_FOLDER(chn), "not enough room for %s", nm); return FLIPPY_RESULT_DENIED; }
 	if (r != CARD_ERROR_READY) return FLIPPY_RESULT_DISK_ERR;
 	for (u32 off = 0; off < d.filelen && !r; off += MC_BLOCK)
 		if (CARD_Write(&f, h + 64 + off, MC_BLOCK, off) != CARD_ERROR_READY) r = 1;
@@ -478,7 +478,7 @@ static int mc_write_checked(int dev, const u8 *h, u32 n, const char *nm)
 		int r = mc_write_gci(chn, h, n, nm);
 		if (r) return r;
 		if (mc_verify(dev, nm, h, n)) return 0;
-		(t ? log_err : log_warn)(MC_LABEL(chn), "%s did not read back right%s", nm, t ? "" : ", writing it again");
+		(t ? log_err : log_warn)(MC_FOLDER(chn), "%s did not read back right%s", nm, t ? "" : ", writing it again");
 		card_dir d;
 		if (!mc_find(dev, nm, &d)) CARD_DeleteEntry(chn, &d);
 	}
@@ -497,7 +497,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 {
 	int chn = mc_chan(dev);
 	if (n < 64 + MC_BLOCK || (n - 64) % MC_BLOCK || get16(h + 0x38) != (n - 64) / MC_BLOCK) {
-		log_info(MC_LABEL(chn), "not a .gci file (%u bytes)", n);
+		{ char sz[24]; log_info(MC_FOLDER(chn), "not a .gci file (%s)", fmt_size(sz, n)); }
 		return FLIPPY_RESULT_INVALID_PARAMETER;
 	}
 	char nm[80];
@@ -509,7 +509,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	mc_name(&d, nm, sizeof(nm));
 	if (mc_find(dev, nm, &existing)) {
 		int r = mc_write_checked(dev, h, n, nm);
-		if (!r) log_info(MC_LABEL(chn), "save %s written", nm);
+		if (!r) log_info(MC_FOLDER(chn), "save %s written", nm);
 		return r;
 	}
 	if (!cfg.mc_replace) return FLIPPY_RESULT_EXIST;
@@ -518,7 +518,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	int r = mc_open_read(dev, nm, &old);
 	if (r) return r;
 	if (old.size == n && !memcmp(old.mem + 64, h + 64, n - 64)) {      /* the same save: nothing to do */
-		log_info(MC_LABEL(chn), "save %s unchanged, it is already on the card", nm);
+		log_info(MC_FOLDER(chn), "save %s unchanged, it is already on the card", nm);
 		free(old.mem);
 		return 0;
 	}
@@ -528,8 +528,8 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	r = mc_write_checked(dev, h, n, nm);
 	if (r) {
 		int r2 = mc_write_checked(dev, old.mem, (u32)old.size, nm);
-		(r2 ? log_err : log_warn)(MC_LABEL(chn), "save %s not written: replacing failed, %s", nm, r2 ? "the old save could not be put back, it is in the " LW_BACKUPS : "the old save is back");
-	} else log_info(MC_LABEL(chn), "save %s written%s", nm, cfg.save_backup ? ", old save in the " LW_BACKUPS : "");
+		(r2 ? log_err : log_warn)(MC_FOLDER(chn), "save %s not written: replacing failed, %s", nm, r2 ? "the old save could not be put back, it is in the " LW_BACKUPS : "the old save is back");
+	} else log_info(MC_FOLDER(chn), "save %s written%s", nm, cfg.save_backup ? ", old save in the " LW_BACKUPS : "");
 	free(old.mem);
 	return r;
 }
@@ -542,7 +542,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 	u32 blocks = size / MC_BLOCK;
 	if (size % MC_BLOCK || blocks < 64 || blocks > 2048 || (blocks & (blocks - 1)) ||
 	    get16(img + 0x22) * 16 != blocks || !mc_sum_ok(img, 0x1FC, img + 0x1FC)) {
-		log_info(MC_LABEL(chn), "not a raw card image (%u bytes)", size);
+		{ char sz[24]; log_info(MC_FOLDER(chn), "not a raw card image (%s)", fmt_size(sz, size)); }
 		return FLIPPY_RESULT_INVALID_PARAMETER;
 	}
 	/* directory: checksum over 0..0x1FFC, counter at 0x1FFA; BAT: checksum over 4..end, counter at 4 */
@@ -554,7 +554,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 	int b1 = mc_sum_ok(bat + 4, MC_BLOCK - 4, bat), b2 = mc_sum_ok(bat2 + 4, MC_BLOCK - 4, bat2);
 	if (b1 && b2) bat = (s16)get16(bat + 4) >= (s16)get16(bat2 + 4) ? bat : bat2;
 	else if (!b1) bat = b2 ? bat2 : NULL;
-	if (!dir || !bat) { log_info(MC_LABEL(chn), "raw image has a broken directory or allocation table"); return FLIPPY_RESULT_INVALID_PARAMETER; }
+	if (!dir || !bat) { log_info(MC_FOLDER(chn), "raw image has a broken directory or allocation table"); return FLIPPY_RESULT_INVALID_PARAMETER; }
 
 	/* check every save's block chain, and that the card has room for what is new */
 	u32 card_blocks = mc_card_blocks(dev), used = 0, count = 0, nnew = 0;
@@ -568,7 +568,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 		if (!nb || nb > blocks - 5) return FLIPPY_RESULT_INVALID_PARAMETER;
 		for (u32 k = 0; k < nb; k++) {
 			u32 nx = b >= 5 && b < blocks ? get16(bat + 10 + 2 * (b - 5)) : 0;
-			if (!nx || (k + 1 < nb) != (nx != 0xFFFF)) { log_info(MC_LABEL(chn), "raw image save %d has a broken block chain", i); return FLIPPY_RESULT_INVALID_PARAMETER; }
+			if (!nx || (k + 1 < nb) != (nx != 0xFFFF)) { log_info(MC_FOLDER(chn), "raw image save %d has a broken block chain", i); return FLIPPY_RESULT_INVALID_PARAMETER; }
 			b = nx;
 		}
 		char nm[80];
@@ -582,7 +582,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 		else nnew++;
 	}
 	if (!card_blocks || (s32)used + need > (s32)card_blocks - 5 || count + nnew > MC_DIRLEN) {
-		log_info(MC_LABEL(chn), "not enough room for the saves in the raw image");
+		log_info(MC_FOLDER(chn), "not enough room for the saves in the raw image");
 		return FLIPPY_RESULT_DENIED;
 	}
 
@@ -622,10 +622,10 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 			mc_name(&cd, nm, sizeof(nm));
 			if (!mc_find(dev, nm, &ex)) CARD_DeleteEntry(chn, &ex);
 		}
-		log_warn(MC_LABEL(chn), "raw import stopped, the saves it added were taken off again");
+		log_warn(MC_FOLDER(chn), "raw import stopped, the saves it added were taken off again");
 		return r;
 	}
-	log_info(MC_LABEL(chn), "%d saves written from a raw image", done);
+	log_info(MC_FOLDER(chn), "%d saves written from a raw image", done);
 	return 0;
 }
 

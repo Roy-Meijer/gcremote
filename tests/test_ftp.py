@@ -9,7 +9,7 @@ are NOT covered here.
 """
 import devnames as D
 import logfmt as L
-import ftplib, io, os, random, shutil, socket, subprocess, sys, threading, time
+import ftplib, io, os, random, re, shutil, socket, subprocess, sys, threading, time
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("FTP_PORT", "2121"))
@@ -499,7 +499,9 @@ def test_site(f):
     log = f.sendcmd("SITE LOG")
     check("site log shows recent activity", (L.LV_MKDIR + " /" + D.FLIPPY + "/logmarker-7731") in log, log[-400:])
     check("site log is a clean multi-line reply", log.startswith("211-") and log.rstrip().endswith("211 End"))
-    check("site log has none of the TV prefix bytes (level and client)", all(ord(ch) >= 32 or ch in "\r\n" for ch in log), repr([ch for ch in log if ord(ch) < 32 and ch not in "\r\n"][:8]))
+    check("site log has none of the TV control bytes", all(ord(ch) >= 32 or ch in "\r\n" for ch in log), repr([ch for ch in log if ord(ch) < 32 and ch not in "\r\n"][:8]))
+    log_lines = log.splitlines()[1:-1]
+    check("site log timestamps every whole entry", log_lines and all(re.match(r" (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d ", line) for line in log_lines), log[:400])
     check("site log lines of a client keep their service tag", " FTP: " in log, log[-300:])
     f.rmd(("/" + D.FLIPPY + "/logmarker-7731"))
     refused("unknown site command", lambda: f.sendcmd("SITE FROB"))

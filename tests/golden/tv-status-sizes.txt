@@ -12,7 +12,7 @@
 {D}         {G}sdcard-a   {V}ok 11.5 GB|
 {D}         {G}memcard-a  {V}ok 1.9 MB|
 {D}         {G}memcard-b  {V}ok 59 blocks|
-{D}         {G}sdcard-sp2 {V}ok 3.6 GB|
+{D}         {G}sdcard-sp2 {V}ok 3.7 GB|
 |
 |
 |
@@ -43,7 +43,7 @@
 {D}         {G}sdcard-a   {V}ok 29.7 GB, 11.5 GB free|
 {D}         {G}memcard-a  {V}ok 2043 blocks, 1.9 MB free|
 {D}         {G}memcard-b  {V}ok 59 blocks|
-{D}         {G}sdcard-sp2 {V}ok 3.6 GB|
+{D}         {G}sdcard-sp2 {V}ok 3.7 GB|
 |
 |
 |

@@ -43,6 +43,13 @@ char *fmt_time(char out[24], unsigned ms)
 	return out;
 }
 
+void fmt_log_stamp(char out[LOG_STAMP_LEN + 1], time_t when)
+{
+	if (when < 0) { memcpy(out, "--:--:-- ", LOG_STAMP_LEN + 1); return; }
+	unsigned s = (unsigned)(when % 86400);
+	snprintf(out, LOG_STAMP_LEN + 1, "%02u:%02u:%02u ", s / 3600, s / 60 % 60, s % 60);
+}
+
 char *fmt_hex(char out[12], unsigned v, int digits)
 {
 	if (digits < 1) digits = 1;

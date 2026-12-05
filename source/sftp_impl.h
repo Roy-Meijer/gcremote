@@ -231,7 +231,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 	case SSH_FXP_STAT:
 	case SSH_FXP_LSTAT:
 		if (sftp_path(r, path)) return send_status(c, id, FX_BAD_MESSAGE, "bad path");
-		if (!sftp_lookup(path, &isdir, &size, &mtime)) return send_status(c, id, FX_NO_SUCH_FILE, "No such file");
+		if (!sftp_lookup(path, &isdir, &size, &mtime)) return send_status(c, id, FX_NO_SUCH_FILE, "no such file");
 		o_begin(c, SSH_FXP_ATTRS, id);
 		o_attrs(c, isdir, size, mtime);
 		return o_send(c);
@@ -250,7 +250,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 
 	case SSH_FXP_OPENDIR: {
 		if (sftp_path(r, path)) return send_status(c, id, FX_BAD_MESSAGE, "bad path");
-		if (!v_isdir(path)) return send_status(c, id, FX_NO_SUCH_FILE, "No such folder");
+		if (!v_isdir(path)) return send_status(c, id, FX_NO_SUCH_FILE, "no such folder");
 		int i = new_handle(c);
 		if (i < 0) return send_status(c, id, FX_FAILURE, "too many open handles");
 		sftp_handle *h = &c->h[i];
@@ -289,8 +289,8 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		int write = (pflags & (FXF_WRITE | FXF_APPEND)) != 0;
 		if (write) {
 			if ((pflags & FXF_EXCL) && exists) return send_status(c, id, FX_FAILURE, "already exists");
-			if (!(pflags & FXF_CREAT) && !exists) return send_status(c, id, FX_NO_SUCH_FILE, "No such file");
-		} else if (!exists) return send_status(c, id, FX_NO_SUCH_FILE, "No such file");
+			if (!(pflags & FXF_CREAT) && !exists) return send_status(c, id, FX_NO_SUCH_FILE, "no such file");
+		} else if (!exists) return send_status(c, id, FX_NO_SUCH_FILE, "no such file");
 		int i = new_handle(c);
 		if (i < 0) return send_status(c, id, FX_FAILURE, "too many open handles");
 		sftp_handle *h = &c->h[i];
@@ -349,7 +349,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 	case SSH_FXP_REMOVE:
 	case SSH_FXP_RMDIR: {
 		if (sftp_path(r, path)) return send_status(c, id, FX_BAD_MESSAGE, "bad path");
-		if (is_card_root(path)) return send_status(c, id, FX_PERMISSION_DENIED, "a card cannot be removed");
+		if (is_card_root(path)) return send_status(c, id, FX_PERMISSION_DENIED, "a device cannot be removed");
 		int d = v_isdir(path);
 		if (type == SSH_FXP_REMOVE && d) return send_status(c, id, FX_FAILURE, "is a folder");
 		if (type == SSH_FXP_RMDIR && !d) return send_status(c, id, v_exists(path) ? FX_FAILURE : FX_NO_SUCH_FILE, "not a folder");
@@ -405,7 +405,7 @@ static void sftp_serve(term *t)
 		u8 hdr[4];
 		while (!sftp_recv_exact(t, hdr, 4)) {
 			u32 len = (u32)hdr[0] << 24 | hdr[1] << 16 | hdr[2] << 8 | hdr[3];
-			if (len < 1 || len > SFTP_MAX_PACKET) { log_c(c->s, "packet of %u bytes refused", len); break; }
+			if (len < 1 || len > SFTP_MAX_PACKET) { char sz[24]; log_c(c->s, "packet of %s refused", fmt_size(sz, len)); break; }
 			if (sftp_recv_exact(t, c->in, len)) break;
 			rd r = { c->in + 1, len - 1, 0 };
 			c->s->in_cmd = 1;

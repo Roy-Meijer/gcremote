@@ -220,7 +220,7 @@ check("the file before it is kept as config.ini.bak, no .new is left", open(os.p
 after = s.ini()
 os.mkdir(os.path.join(gc, "config.ini.new")); open(os.path.join(gc, "config.ini.new", "x"), "w").write("in the way")
 rc, out = ssh("config clock.sync on", "secret77")
-check("a write that cannot even start leaves config.ini as it was", "Could not save" in out and s.ini() == after, (out, s.ini()))
+check("a write that cannot even start leaves config.ini as it was", "could not save" in out and s.ini() == after, (out, s.ini()))
 shutil.rmtree(os.path.join(gc, "config.ini.new"))
 rc, out = ssh("config security.password newpw1", "secret77")
 check("every other config change goes through the same safe write", "password = newpw1" in s.ini() and open(os.path.join(gc, "config.ini.bak")).read() == after, (out, s.ini()))
