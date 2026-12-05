@@ -1,6 +1,6 @@
 # tiny-menu 32x8
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings 1-6/8 A:change B:back  |
+{K}Settings 1-6/8   A:change B:back|
 {T}>{D} {L}x                        {D}off|
   {L}x                        {D}off|
   {L}x                        {D}off|

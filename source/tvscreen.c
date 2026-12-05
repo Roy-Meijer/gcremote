@@ -475,6 +475,17 @@ void tv_title_row(char *out, size_t n, const tv_state *st, int w)
 	pad_to(out, n, w);
 }
 
+/* The key legend is RIGHT aligned to the end of the bar on every page (item 14): the page name (or the status text) at the left, dropped when the legend needs the room. `legend`
+ * holds colour codes, `llen` is its visible length. Keys come in the same order everywhere: the page's own keys first, then Y:settings, START or B last; the items of a legend are
+ * separated by two spaces from 64 columns, by one in the tight modes (gap()). */
+static void legend_bar(char *out, size_t n, int w, const char *left, const char *legend, int llen)
+{
+	int ll = (int)strlen(left);
+	if (left[0] && ll + 1 + llen <= w) snprintf(out, n, C_KEY "%s%*s%s", left, w - ll - llen, "", legend);
+	else snprintf(out, n, C_KEY "%*s%s", w - llen > 0 ? w - llen : 0, "", legend);
+	pad_to(out, n, w);
+}
+
 /* page bar: left text, then the first right part that fits with one space between; exactly w wide */
 static void page_bar(char *out, size_t n, int w, const char *left, const char *const *rights, int nr)
 {
@@ -665,17 +676,18 @@ static int clients_block(const tv_state *st, int w, char *out, size_t n)
 	return any;
 }
 
-/* the key line: `Y:settings X:status START:exit`, two spaces between the items from 64 columns (the tight form keeps one) */
-
+/* the home page bar (item 14): `Home` at the left when there is room (36 columns and up), the legend `X:status  Y:settings  START:exit` right aligned (30 characters, 32 from 64 columns:
+ * two spaces between the items); the blinking frame sits behind X:status (5.8) */
 static void key_line(const tv_state *st, int w, char *out, size_t n)
 {
 	const char *frame = "";
-	const char *KEY_LINE_A = w >= 64 ? "Y:settings  " : "Y:settings ", *KEY_LINE_B = "X:status", *KEY_LINE_C = w >= 64 ? "  START:exit" : " START:exit";
 	if (st->blink && st->err_new) frame = C_FRAME_ERR;
 	else if (st->blink && st->warn_new) frame = C_FRAME_WARN;
-	if (frame[0]) snprintf(out, n, C_KEY "%s%s%s%s" C_KEY "%s", KEY_LINE_A, frame, KEY_LINE_B, C_KEY, KEY_LINE_C);
-	else snprintf(out, n, C_KEY "%s%s%s", KEY_LINE_A, KEY_LINE_B, KEY_LINE_C);
-	pad_to(out, n, w);
+	const char *sep = w >= 64 ? "  " : " ";
+	char legend[256];
+	if (frame[0]) snprintf(legend, sizeof(legend), "%sX:status" C_KEY "%sY:settings%sSTART:exit", frame, sep, sep);
+	else snprintf(legend, sizeof(legend), "X:status%sY:settings%sSTART:exit", sep, sep);
+	legend_bar(out, n, w, "Home", legend, 8 + 2 * (int)strlen(sep) + 10 + 10);
 }
 
 static void notice_row(const tv_state *st, int w, char *out, size_t n)
@@ -981,7 +993,7 @@ static void status_page(const tv_state *st, tv_screen *o, int rows, int w)
 	char left[48];
 	if (T > A) snprintf(left, sizeof(left), "Status %d-%d/%d", top + 1, top + A, T);
 	else snprintf(left, sizeof(left), "Status");
-	static const char *const rights[3] = { "X:log B:back Y:settings", "X:log B:back", "B:back" }, *const rights_wide[3] = { "X:log  B:back  Y:settings", "X:log  B:back", "B:back" };
+	static const char *const rights[3] = { "X:log Y:settings B:back", "X:log B:back", "B:back" }, *const rights_wide[3] = { "X:log  Y:settings  B:back", "X:log  B:back", "B:back" };
 	top_bar(o, rows, w, st, left, w >= 64 ? rights_wide : rights, 3);
 	sink out = { o, rows, w, top, A, 0 };
 	status_body(st, &out, blanks);
@@ -1042,13 +1054,9 @@ static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 	char left[48], bar[TEXT_BYTES], t[TEXT_BYTES];
 	if (T > A) snprintf(left, sizeof(left), "Settings %d-%d/%d", top + 1, top + A, T);
 	else snprintf(left, sizeof(left), "Settings");
-	static const char *const tail[4] = { "D-pad, A:change, START:save and restart, B:back", "A:change START:save B:back", "A:change B:back", "B:back" };
-	snprintf(bar, sizeof(bar), C_KEY "%s", left);
-	for (int i = 0; i < 4; i++) {
-		int need = (int)strlen(left) + (i == 0 ? 3 : 1) + (int)strlen(tail[i]);
-		if (need <= w) { snprintf(bar, sizeof(bar), C_KEY "%s%s%s", left, i == 0 ? "   " : " ", tail[i]); break; }
-	}
-	pad_to(bar, sizeof(bar), w);
+	static const char *const tail[4] = { "A:change START:save and restart B:back", "A:change START:save B:back", "A:change B:back", "B:back" },
+	                         *const tail_wide[4] = { "A:change  START:save and restart  B:back", "A:change  START:save  B:back", "A:change  B:back", "B:back" };
+	page_bar(bar, sizeof(bar), w, left, w >= 64 ? tail_wide : tail, 4);
 	tv_title_row(t, sizeof(t), st, w);
 	put_raw(o, rows, w, t);
 	put_raw(o, rows, w, bar);

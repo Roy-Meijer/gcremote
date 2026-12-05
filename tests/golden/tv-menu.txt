@@ -68,7 +68,7 @@
 # rows=14 log_rows=0 back=0 status=0/0 menu=12/18
 # menu 32x19 update 0 32x19
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Settings A:change B:back        |
+{K}Settings         A:change B:back|
 {T}>{D} {L}FTP                      {G}on|
   {L}SSH                      {D}off|
   {L}SMB (Windows sharing)    {G}on|
@@ -110,7 +110,7 @@
 # rows=19 log_rows=0 back=0 status=0/0 menu=17/18
 # menu 64x32 update 0 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Settings   D-pad, A:change, START:save and restart, B:back      |
+{K}Settings                A:change  START:save and restart  B:back|
 |
 {T}>{D} {L}FTP                                  {G}on|
   {L}SSH                                  {D}off|
@@ -131,7 +131,7 @@
 # rows=19 log_rows=0 back=0 status=0/0 menu=30/17
 # menu 64x32 update 1 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Settings   D-pad, A:change, START:save and restart, B:back      |
+{K}Settings                A:change  START:save and restart  B:back|
 {T}>{D} {V}Install v0.2 available|
 |
   {L}FTP                                  {G}on|

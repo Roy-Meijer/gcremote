@@ -535,12 +535,12 @@ static void test_images(const char *dir)
 			int bad = 0;
 			for (int cell = 0; cell < g.cols; cell++) {
 				unsigned w = word_at(fb, &g, g.x0 + cell * g.cw + g.cw - 2, g.y0 + g.ch + last);
-				unsigned exp = cell >= 11 && cell < 19 ? want : 0x4FB54F63u;
+				unsigned exp = cell >= 2 && cell < 10 ? want : 0x4FB54F63u;
 				if (w != exp) bad++;
 			}
 			CHECK(bad == 0, "%s: %d cells of the key line have the wrong background", c[i].name, bad);
 			int glyph = 0;
-			for (int y = 0; y < g.ch; y++) for (int x = 0; x < 8 * g.cw; x += 2) if (word_at(fb, &g, g.x0 + 11 * g.cw + x, g.y0 + g.ch + y) == 0xEB80EB80u) glyph = 1;
+			for (int y = 0; y < g.ch; y++) for (int x = 0; x < 8 * g.cw; x += 2) if (word_at(fb, &g, g.x0 + 2 * g.cw + x, g.y0 + g.ch + y) == 0xEB80EB80u) glyph = 1;
 			CHECK(glyph, "%s: white letters in the box", c[i].name);
 		}
 		if (!strncmp(c[i].name, "leave-xfer", 10) || !strncmp(c[i].name, "leave-both-480i", 15)) {

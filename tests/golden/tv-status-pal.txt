@@ -1,6 +1,6 @@
 # status pal 4 devices 32x19
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log B:back Y:settings|
+{K}Status   X:log Y:settings B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Saves    {V}none pending|
 {D}Update   {V}v0.2 available|

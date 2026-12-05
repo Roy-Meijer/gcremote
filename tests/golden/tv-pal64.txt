@@ -1,6 +1,6 @@
 # pal64 64x38
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Y:settings  X:status  START:exit                                |
+{K}Home                            X:status  Y:settings  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|

@@ -1,6 +1,6 @@
 # fewer than rows 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -13,7 +13,7 @@
 # rows=11 log_rows=7 back=0 status=0/0 menu=0/0
 # after a new entry 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Y:settings X:status START:exit  |
+{K}  X:status Y:settings START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
