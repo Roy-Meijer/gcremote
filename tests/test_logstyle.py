@@ -139,5 +139,26 @@ time.sleep(1)
 m4 = [l for _, l in finish(r4, p4, lf4)]
 check("the Player is named as ignored when a GBA is on the cable", ("%s: ignored: a GBA is on the link cable" % L.LW_GBP) in m4, m4)
 
+# ---- run 4 (step 3): devices at start, a card put in and taken out, memory cards: one found / removed form, labels from devnames.h ----
+r5 = tempfile.mkdtemp(prefix="logstyle.", dir=PARENT)
+os.makedirs(os.path.join(r5, "flippyroot", ".gcremote")); os.mkdir(os.path.join(r5, "sda:"))
+lf5 = open(os.path.join(r5, "server.log"), "wb")
+p5 = subprocess.Popen([BIN], cwd=r5, stdout=lf5, stderr=subprocess.STDOUT,
+                      env=dict(os.environ, TZ="UTC", GCREMOTE_TEST_LOG_LEVELS="1", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+time.sleep(4)
+g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
+os.mkdir(os.path.join(r5, "sdb:")); g.sendcmd("SITE RESCAN")
+open(os.path.join(r5, "mcb.present"), "w").close(); time.sleep(4)
+os.rmdir(os.path.join(r5, "sdb:")); g.sendcmd("SITE RESCAN")
+os.remove(os.path.join(r5, "mcb.present")); time.sleep(4)
+g.quit(); time.sleep(1)
+l5 = finish(r5, p5, lf5)
+m5 = [l for _, l in l5]
+check("the devices found at the start are one line each", D.L_FLIPPY + ": found" in m5 and D.L_SDCARD_A + ": found" in m5, m5[:12])
+check("no line says 'Cards checked'", not [m for m in m5 if "ards checked" in m], m5[:12])
+check("an SD card put in and taken out: found, removed", m5.count(D.L_SDCARD_B + ": found") == 1 and m5.count(D.L_SDCARD_B + ": removed") == 1, m5)
+check("a memory card put in and taken out: the same words", m5.count(D.L_MEMCARD_B + ": found") == 1 and m5.count(D.L_MEMCARD_B + ": removed") == 1, m5)
+check("the labels say 'SD card in slot', never 'SD in Slot'", not [m for m in m5 if "Slot" in m or "SD in" in m], m5)
+
 print("logstyle: %d passed, %d failed" % (passes, len(fails)))
 sys.exit(1 if fails else 0)

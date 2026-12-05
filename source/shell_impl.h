@@ -626,8 +626,8 @@ static const helpentry helptab[] = {
 	{ "hexdump", "hexdump [-s off] [-n len] file", "show bytes in hex",          "From offset off, len bytes (256 if not given). Also: xxd." },
 	{ "vi",      "vi file",                     "edit a text file",              "i insert, Esc stop inserting, :w save, :q quit, :wq both, :q! quit without saving. "
 	                                                                             "Also h j k l, w b, 0 $, gg G, x dd yy p u, /search n. Files up to 1 MB." },
-	{ "md5sum",  "md5sum file...",              "MD5 checksum",                  "For checking game dumps against redump.org. Ctrl-C stops it." },
-	{ "crc32",   "crc32 file...",               "CRC32 checksum",                "For checking game dumps against redump.org." },
+	{ "md5sum",  "md5sum file...",              "MD5 checksum",                  "For checking game images against redump.org. Ctrl-C stops it." },
+	{ "crc32",   "crc32 file...",               "CRC32 checksum",                "For checking game images against redump.org." },
 	{ "df",      "df",                          "free space per card",           "The FlippyDrive card cannot report its size." },
 	{ "cards",   "cards",                       "what is in each card slot",     "Size, partitions and file system, also for cards that do not mount." },
 	{ "rescan",  "rescan",                      "look for new cards",            "Cards put in after the start show up after this (or within a few seconds)." },
