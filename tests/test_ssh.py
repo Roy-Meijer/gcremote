@@ -189,6 +189,25 @@ try:
     check("screenshot is a valid 640x480 PNG", im.size == (640, 480) and im.mode == "RGB" and px[0][0] > 250 and px[1][1] > 250, (im.size, px))
 except Exception as e:
     check("screenshot is a valid 640x480 PNG", False, str(e))
+# the small pictures for looking at the TV over a slow connection (item 17): at most 16 colours, a palette PNG, a few KB; tiny is also halved
+for word, size, ending in (("small", (640, 480), "-small.png"), ("tiny", (320, 240), "-tiny.png")):
+    rc, out, err = sshcmd("screenshot " + word)
+    sp = out.strip()
+    check("screenshot %s saved with the name ending %s" % (word, ending), rc == 0 and sp.startswith(("/" + D.FLIPPY + "/screenshots/gcremote-")) and sp.endswith(ending), (out, err))
+    try:
+        path = os.path.join(RUN, "flippyroot", sp[len(("/" + D.FLIPPY + "/")):])
+        im = Image.open(path); im.load()
+        cols = im.getcolors(maxcolors=300)
+        check("screenshot %s is a %dx%d palette PNG with at most 16 colours" % (word, size[0], size[1]), im.size == size and im.mode == "P" and cols is not None and len(cols) <= 16, (im.size, im.mode, cols))
+        check("screenshot %s is under 15 KB for a text screen: %d bytes" % (word, os.path.getsize(path)), os.path.getsize(path) < 15000)
+        rgb = im.convert("RGB")
+        check("screenshot %s keeps the bars and the text: navy at the top, white somewhere" % word, rgb.getpixel((2, 2))[2] > 60 and any(rgb.getpixel((x, 110 * size[1] // 480)) [0] > 100 for x in range(size[0])), rgb.getpixel((2, 2)))
+    except Exception as e:
+        check("screenshot %s is a valid PNG" % word, False, str(e))
+rc, out, err = sshcmd("pad UP")
+check("pad (shell) is off by default and says how to turn it on", "remote pad is off (set remote_pad = on in config.ini)" in out + err, (rc, out, err))
+rc, out, err = sshcmd("screenshot huge")
+check("screenshot with another word: usage", rc != 0 or "usage" in out + err, (rc, out, err))
 open(os.path.join(RUN, "flippyroot", "bench.bin"), "wb").write(os.urandom(3 << 20))
 rc, out, err = sshcmd(("bench /" + D.FLIPPY + "/bench.bin; bench /" + D.FLIPPY + "/bench.bin 1"))
 check("bench reports the card speed (whole file, first MB)", out.count("KB/s") == 2 and "3072 KB in" in out and "1024 KB in" in out, out)

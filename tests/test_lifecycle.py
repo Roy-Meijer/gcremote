@@ -215,6 +215,37 @@ a = connect(); a.sendcmd("SITE EXIT"); s3.wait()
 check("settings: started from the Flippy card by name: its settings are used", ("Settings: on %s, the card gcremote was started from" % D.FLIPPY) in s3.text() and "copied from" not in s3.text() and ("Settings: %s has settings of its own, they are not used" % D.SDCARD_A) in s3.text(), s3.text()[:600])
 s3.clean("settings on the Flippy start card")
 
+# --- the remote pad (SITE PAD, item 17): off by default, then it presses keys like controller 1 ----------------
+s = Server()
+a = connect()
+r = ftp_error(lambda: a.sendcmd("SITE PAD UP"))
+check("pad: off by default: 550 and the setting named", "550" in str(r) and "remote pad is off (set remote_pad = on in config.ini)" in str(r), r)
+check("pad: SITE HELP lists SITE PAD and SCREENSHOT [SMALL | TINY]", "PAD <key>[:ms]" in a.sendcmd("SITE HELP") and "SCREENSHOT [SMALL | TINY]" in a.sendcmd("SITE HELP"))
+check("pad: no 'Remote pad is on' line while it is off", "Remote pad is on" not in s.text())
+a.sendcmd("SITE EXIT"); s.wait()
+s.clean("remote pad off")
+run = tempfile.mkdtemp(prefix="life.", dir=PARENT)
+os.makedirs(os.path.join(run, "flippyroot", ".gcremote"), exist_ok=True)
+open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[security]\nremote_pad = on\n")
+s = Server(run=run)
+check("pad: the log says the remote pad is on", "Remote pad is on" in s.text(), s.text()[:500])
+a = connect()
+t0 = time.time(); r = a.sendcmd("SITE PAD UP UP A"); dt = time.time() - t0
+check("pad: three keys pressed, 150 ms each and 150 ms between", r.startswith("200") and "3 keys pressed" in r and 0.7 < dt < 2.0, (r, dt))
+t0 = time.time(); r = a.sendcmd("SITE PAD a:400"); dt = time.time() - t0
+check("pad: a key with a time (any case)", r.startswith("200") and "1 key pressed" in r and 0.35 < dt < 1.2, (r, dt))
+for bad, why in (("SITE PAD", "usage"), ("SITE PAD FIRE", "not a key"), ("SITE PAD UP:0", "1 to 10000"), ("SITE PAD UP:10001", "1 to 10000"), ("SITE PAD UP:x", "milliseconds"),
+                 ("SITE PAD " + " ".join(["A"] * 21), "at most 20")):
+    r = ftp_error(lambda: a.sendcmd(bad))
+    check("pad: %s is refused with 501 (%s)" % (bad[:30], why), "501" in str(r) and why in str(r), r)
+# START is the key the host build reacts to (it leaves gcremote like START on the controller)
+t0 = time.time()
+try: a.sendcmd("SITE PAD START:200")
+except (EOFError, ConnectionError, ftplib.all_errors): pass                  # the server leaves while the key is down
+code = s.wait(10)
+check("pad: START pressed by remote leaves gcremote, like the controller (host build: exit code)", code != "still running", code)
+s.clean("remote pad on")
+
 # --- GC Loader and MMCE ---------------------------------------------------------------
 def root(f):
     return set(f.nlst("/"))
