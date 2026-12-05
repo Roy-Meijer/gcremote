@@ -197,10 +197,12 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 	return 0;
 }
 
-static void smb_release(smb_open *h)
+static int smb_release(smb_open *h, int abort)
 {
+	int virtual = h->mode == 2 && h->vf.virtual_upload;
+	if (virtual && abort) h->vf.virtual_failed = 1;
 	int r = smb_io_close(h);
-	if (r > 0 && devices[h->vf.dev].kind == DEV_MEMCARD) log_info(LS_SMB, "%s not imported: %s", h->path, upload_reason(r));
+	if (r > 0 && (virtual || devices[h->vf.dev].kind == DEV_MEMCARD)) log_info(LS_SMB, "%s not imported: %s", h->path, upload_reason(r));
 	if (h->delete_on_close) {
 		smb_dc_forget();
 		int d = v_delete(h->path);
@@ -213,6 +215,7 @@ static void smb_release(smb_open *h)
 	u16 gen = h->gen;
 	memset(h, 0, sizeof(*h));
 	h->gen = gen;                                /* a stale file id never matches a new handle */
+	return virtual ? r : 0;
 }
 
 static time_t smb_day(int y, int m, int d)
@@ -299,7 +302,7 @@ static void smb_drop_client(int i)
 
 static int smb_destroyed(struct smb2_server *srv, struct smb2_context *smb2)
 {
-	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used && smb_files[i].ctx == smb2) smb_release(&smb_files[i]);
+	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used && smb_files[i].ctx == smb2) smb_release(&smb_files[i], 1);
 	int i = smb_client_slot(smb2);
 	if (i >= 0) smb_drop_client(i);
 	return 0;
@@ -548,8 +551,8 @@ static int smb_close_run(struct smb2_server *srv, struct smb2_context *smb2, str
 		rep->allocation_size = (h->size + 4095) & ~4095ULL;
 		rep->file_attributes = smb_attrs(h->path, h->isdir);
 	}
-	smb_release(h);
-	return 0;
+	int r = smb_release(h, 0);
+	return r ? smb_fail(smb2, SMB2_CLOSE, smb_status(r)) : 0;
 }
 
 /* ---------- data ---------- */
@@ -885,6 +888,12 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		if (eof == h->size) return 0;
 		int r = smb_io_open(h, 1, eof == 0);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
+		if (h->vf.virtual_upload) {
+			if (eof > h->vf.mcap) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_DISK_FULL);
+			if (eof < h->vf.size) h->vf.size = eof;
+			h->size = eof;
+			return 0;
+		}
 		if (eof == 0) { h->size = 0; return 0; }
 		int kind = devices[h->vf.dev].kind;
 		if (kind == DEV_FAT) {
@@ -907,6 +916,8 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		free((void *)u8n);
 		if (bad) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_OBJECT_NAME_INVALID);
 		if (!strcasecmp(to, h->path) && !strcmp(to, h->path)) return 0;
+		if (v_is_virtual(h->path) || v_is_virtual(to))
+			return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_ACCESS_DENIED);
 		smb_io_close(h);
 		if (strcasecmp(to, h->path) && v_exists(to)) {
 			if (!in[0] || v_isdir(to)) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_OBJECT_NAME_COLLISION);
@@ -1021,7 +1032,7 @@ static void *smb_thread(void *arg)
 	smb_running = 1;
 	int r = smb2_serve_port(&smb_srv, 2, smb_new_client, NULL);
 	if (r) log_err(LS_SMB, "server stopped: %s", smb_srv.error[0] ? smb_srv.error : strerror(-r));
-	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used) smb_release(&smb_files[i]);
+	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used) smb_release(&smb_files[i], 1);
 	smb_running = 0;
 	return NULL;
 }

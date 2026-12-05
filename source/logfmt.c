@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "logfmt.h"
+#include "../gba/names.h"
 
 /* value / 1024^k with one decimal only when it is not whole; unit picked so the number stays below 1024 */
 static char *scaled(char out[24], unsigned long long v, const char *suffix)
@@ -83,13 +84,7 @@ void cart_parts(const unsigned char *hdr, int gb, char title[24], char code[8])
 		while (n && title[n - 1] == ' ') n--;
 		title[n] = 0;
 	} else {
-		memcpy(title, hdr + 0xA0, 12);
-		title[12] = 0;
-		n = (int)strlen(title);
-		while (n && title[n - 1] == ' ') title[--n] = 0;
-		for (char *p = title; *p; p++) *p = safe((unsigned char)*p, 1);
-		snprintf(code, 8, "%.4s%.2s", (const char *)hdr + 0xAC, (const char *)hdr + 0xB0);
-		for (char *p = code; *p; p++) *p = safe((unsigned char)*p, 0);
+		gba_file_parts(hdr, title, code);
 	}
 }
 

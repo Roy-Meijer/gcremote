@@ -81,7 +81,7 @@ $(BUILD)/libgcssh.a: $(WOLF_O)
 ARMBIN := $(DEVKITPRO)/devkitARM/bin/arm-none-eabi-
 # the programs sent to a GBA: over the link cable (main.c) and inside a Game Boy Player (sio.c)
 GBA_SHARED := gba/cart.c gba/libsave.c
-$(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s: $(wildcard gba/*.c gba/*.h) source/gbpsio.h
+$(BUILD)/gba_mb.s $(BUILD)/gba_mb_sio.s: $(wildcard gba/*.c gba/*.h) source/gbpsio.h source/theme.h source/tvfont.h
 	@mkdir -p $(BUILD)
 	@echo $(notdir $@)
 	@$(ARMBIN)gcc -mthumb -mthumb-interwork -mcpu=arm7tdmi -O2 -Wall -specs=gba_mb.specs \

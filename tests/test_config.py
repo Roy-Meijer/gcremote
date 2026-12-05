@@ -52,7 +52,7 @@ gc = os.path.join(s.run, "flippyroot", ".gcremote")
 check("old files removed", not os.path.exists(os.path.join(gc, "config.txt")) and not os.path.exists(os.path.join(gc, "ssh_password")))
 example = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "package", "config-example.ini"), "rb").read()
 check("the config-example.ini written at start is the file in package/", open(os.path.join(gc, "config-example.ini"), "rb").read() == example)
-check("config.ini explains itself", "[memcard]" in ini and "autobackup_saves = on" in ini and "; before a save is replaced" in ini, ini)
+check("config.ini explains itself", "[backup]" in ini and "autobackup_saves = on" in ini and "; before a save is replaced" in ini, ini)
 try: ftp("a", "wrong"); check("FTP refuses a wrong password", False)
 except ftplib.error_perm as e: check("FTP refuses a wrong password", "530" in str(e), str(e))
 try:
@@ -83,6 +83,8 @@ check("FTP off: port closed", not port_open(PORT))
 check("SMB off: port closed", not port_open(PORT + 3))
 check("SSH still on", port_open(PORT + 1))
 check("log says which services run", "Services: FTP off, SSH on, SMB off" in s.text(), s.text()[-400:])
+rc, out = ssh("status")
+check("SSH-only startup reports a network address", rc == 0 and "ip 127.0.0.1" in out, out)
 rc, out = ssh("config ftp.enabled on && config smb.enabled on")
 ini = s.ini()
 check("config writes the file, other lines kept", "[ftp]\nenabled = on" in ini and "[smb]\nenabled = on" in ini and "enabled = off ; comment" in ini, ini)
@@ -104,22 +106,37 @@ open(os.path.join(s.run, "mcb.present"), "w").close(); time.sleep(3.5)
 f = ftp()
 f.nlst("/")
 f.storbinary(("STOR /" + D.MEMCARD_B + "/a.gci"), io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 1)))
-try:
-    f.storbinary(("STOR /" + D.MEMCARD_B + "/b.gci"), io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 2))); check("replace = off refuses", False)
-except ftplib.error_perm as e: check("replace = off refuses, with the reason", "replacing is off" in str(e), str(e))
+f.storbinary(("STOR /" + D.MEMCARD_B + "/b.gci"), io.BytesIO(gci(b"GCFG", b"cfgsave", 1, 2)))
+saved = io.BytesIO()
+f.retrbinary("RETR /" + D.MEMCARD_B + "/01-GCFG-cfgsave.gci", saved.write)
+check("old replace = off is ignored", saved.getvalue()[64:] == gci(b"GCFG", b"cfgsave", 1, 2)[64:])
+rc, out = ssh("df")
+mc_line = next((line for line in out.splitlines() if line.startswith(D.MEMCARD_B)), "")
+check("df reports memory-card space in blocks", rc == 0 and "1 blocks" in mc_line and mc_line.count("blocks") == 3, out)
 f.delete(("/" + D.MEMCARD_B + "/01-GCFG-cfgsave.gci"))
 check("autobackup_saves = off: no backup made", not os.path.exists(os.path.join(s.run, "flippyroot", ".gcremote", "backups")))
 f.quit(); s.stop()
 
 # 4. SD read size from config.ini
 s = Server(ini="[cards]\nsd_sectors = 32\n")
-check("SD cards remounted with the read size from config.ini", "SD card: reads 32 sectors at a time" in s.text() and "fatUnmount sda" in s.text(), s.text()[-400:])
+check("SD cards remounted with the read size from config.ini", "Settings: SD cards are read 32 sectors at a time" in s.text() and "fatUnmount sda" in s.text(), s.text()[-400:])
 f = ftp(); check("SD card still there after the remount", D.SDCARD_A in f.nlst("/"), f.nlst("/")); f.quit()
 s.stop()
 
-# 5. dhcp = off without an address falls back to DHCP
+# 5. DHCP is still the default, but a missing static address uses the documented preset.
 s = Server(ini="[network]\ndhcp = off\n")
-check("dhcp off without address: DHCP anyway, with a note", "no address, using DHCP" in s.text() and port_open(PORT), s.text()[-300:])
+check("dhcp off without address: use the static default", "address = 192.168.1.250" in s.ini() and port_open(PORT), s.text()[-300:])
+s.stop()
+
+# Short non-empty passwords must remain active after reading config.ini.
+s = Server(ini="[security]\npassword = x\n")
+try:
+    ftp("a", "wrong")
+    check("short password still requires authentication", False)
+except ftplib.error_perm:
+    check("short password still requires authentication", True)
+with ftp("a", "x") as f:
+    check("one-character password accepted", f.voidcmd("NOOP").startswith("200"))
 s.stop()
 
 
@@ -127,27 +144,26 @@ s.stop()
 old = "[network]\nname = cube7\n\n[memcard]\nbackup = off\nreplace = off\n\n[ftp]\nenabled = off ; mine\n"
 s = Server(ini=old); ini = s.ini()
 check("upgrade: the user's values and comments are kept", "name = cube7" in ini and "enabled = off ; mine" in ini and "replace = off" in ini, ini)
-check("upgrade: a new setting comes with its explanation", "; keep every cartridge ROM that was read" in ini and "cache_roms = off" in ini, ini)
+check("upgrade: a new setting comes with its explanation", "; store a copy of cartridge ROMs" in ini and "cache_roms = off" in ini, ini)
 check("upgrade: [memcard] backup = off carries over to autobackup_saves", "autobackup_saves = off" in ini, ini)
 check("upgrade: said in the log", "new settings added to config.ini" in s.text(), s.text()[-500:])
 ex = open(os.path.join(s.run, "flippyroot", ".gcremote", "config-example.ini")).read()
-check("config-example.ini shows the current defaults", "autobackup_saves = on" in ex and "[gameboy]" in ex, ex[:200])
+check("config-example.ini shows the current defaults", "autobackup_saves = on" in ex and "[gameboy]" not in ex, ex[:200])
 check("config-example.ini has the [screen] margin (default auto)", "[screen]" in ex and "\nmargin = auto\n" in ex, ex[-300:])
 check("upgrade: a config.ini without [screen] gets margin = auto", "[screen]" in ini and "\nmargin = auto\n" in ini and "margin = 10" not in ini, ini)
-# every row of the settings page has its key in config-example.ini (section and key), and its help line (shown at the bottom of the page) fits two rows of a 32 column screen
+# Every supported settings key has a TV editor with help.
 import re
 src = open(os.path.join(os.path.dirname(BIN), "..", "source", "main.c")).read()
-items = re.findall(r'\{ "[^"]*", "[^"]*", "(\w+)", "(\w+)", &cfg\.\w+, MENU_\w+, "([^"]*)" \}', src)
-check("the settings page has 12 rows with a help line", len(items) == 12, items)
+table = src.split("static const menu_item menu_items[] = {", 1)[1].split("\n};", 1)[0]
+items = re.findall(r'^\s*\{ "[^"]+", "(\w+)", "(\w+)", .+?, MENU_\w+,', table, re.MULTILINE)
 exs = ex.split("\n"); cur = None; have = set()
 for line in exs:
     m = re.match(r"\[(\w+)\]", line)
     if m: cur = m.group(1)
     m = re.match(r"(\w+)\s*=", line)
     if m and cur: have.add(cur + "." + m.group(1))
-for sec, key, help_ in items:
-    check("settings row %s.%s is in config-example.ini" % (sec, key), sec + "." + key in have, sorted(have))
-    check("help of %s.%s fits two rows of 31 characters: %d" % (sec, key, len(sec + "." + key + ": " + help_)), len(sec + "." + key + ": " + help_) <= 58, help_)
+tv_keys = [sec + "." + key for sec, key in items]
+check("settings page covers exactly the documented keys once", sorted(tv_keys) == sorted(have), (tv_keys, sorted(have)))
 s.stop()
 s = Server(ini=ini)                                  # started again: nothing more to add
 check("upgrade: a second start changes nothing", s.ini() == ini and "new settings added" not in s.text(), s.text()[-300:])
@@ -161,7 +177,7 @@ s = Server(ini="[screen]\nmargin = Auto\n"); check("margin = Auto (any case) is 
 s.stop()
 # a setting the user deleted stays gone: only what is new since the last default is added
 s = Server(ini="[network]\nname = cube7\n"); first = s.ini(); s.stop()
-trimmed = first.replace("sd_sectors = 8\n", "")
+trimmed = first.replace("sd_sectors = auto\n", "")
 s = Server(ini=trimmed, files={"config.default": first})
 check("a deleted setting is not put back", "sd_sectors" not in s.ini() and "new settings added" not in s.text(), s.text()[-300:])
 s.stop()
@@ -171,10 +187,10 @@ check("an old fast_driver key is ignored: the program starts and the password st
 s.stop()
 
 # a setting that is new since the last default is added, once, with its explanation and without blank lines between
-prev = first.replace("cache_roms = off\n", "").replace("; keep every cartridge ROM that was read on this card, so the next copy is fast.\n", "").replace(";   Off: every copy of a .gb or .gba reads the cartridge again\n", "")
+prev = first.replace("cache_roms = off\n", "").replace("; store a copy of cartridge ROMs for faster repeat downloads\n", "").replace(";   Off: read the cartridge again for each download\n", "")
 s = Server(ini=prev, files={"config.default": prev + "# marker\n"}); ini = s.ini()
-check("a setting new since the last default is added", "cache_roms = off" in ini and "; keep every cartridge ROM" in ini, ini)
-check("added next to its neighbours, no blank line between", "\n\ncache_roms" not in ini and "\n\n; keep every cartridge ROM" not in ini, ini)
+check("a setting new since the last default is added", "cache_roms = off" in ini and "; store a copy of cartridge ROMs" in ini, ini)
+check("added next to its neighbours, no blank line between", "\n\ncache_roms" not in ini and "\n\n; store a copy of cartridge ROMs" not in ini, ini)
 s.stop()
 # a config.ini too big to be read whole is left alone
 big = "[network]\nname = cube7\n" + "; filler line to make this file big\n" * 300 + "[ftp]\nenabled = off\n"

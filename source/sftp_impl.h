@@ -414,7 +414,10 @@ static void sftp_serve(term *t)
 			if (res < 0) break;
 		}
 	}
-	for (int i = 0; i < SFTP_MAX_HANDLES; i++) close_handle(c, &c->h[i]);
+	for (int i = 0; i < SFTP_MAX_HANDLES; i++) {
+		if (c->h[i].vf.virtual_upload) c->h[i].vf.virtual_failed = 1;
+		close_handle(c, &c->h[i]);
+	}
 	free(c->in);
 	free(c->out);
 	free(c);

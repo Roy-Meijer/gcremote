@@ -52,6 +52,19 @@ a cartridge is always named by `cart_name()` (also the name of its files in the 
 No em-dashes or en-dashes anywhere, `Game Boy` with a space, user name and host name `gamecube`. README.md and `package/config-example.ini`
 cannot include the header: use the same words there by hand.
 
+## Theme
+
+The artwork in `package/hero.png` is the visual reference. `source/theme.h` supplies the mint accents to both the
+TV renderer and the SSH prompt, with darker mint bars on TV. Keep warning/error colours and service markers distinct.
+Do not send terminal colours in SSH exec output.
+
+## Adding a TV setting
+
+Add its label, section/key, editor kind and help to `menu_items[]` in `source/main.c`. Start the help with
+what the setting does; for a toggle add an `On: ... Off: ...` line. Use the recommended or advanced notice
+where needed. Add the key and its default to `package/config-example.ini` and wire its runtime value into
+`conf_load()` or the setting's existing config reader. The config test checks that every TV entry has a key.
+
 ## Tests
 
 - `tests/run.sh <temp dir>`: the Linux build with emulated cards, a fake Game Boy Player and fake cartridges,

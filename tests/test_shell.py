@@ -58,7 +58,7 @@ class Shell:
         return ANSI.sub(b"", b).replace(b"\r", b"").decode(errors="replace")
 
     def wait_prompt(self, timeout=10):
-        ok = self.recv_until(lambda b: b.rstrip().endswith(b"$"), timeout)
+        ok = self.recv_until(lambda b: ANSI.sub(b"", b).rstrip().endswith(b"$"), timeout)  # the prompt is coloured: "$" then a reset
         out, self.buf = self.buf, b""
         return ok, out
 
@@ -142,6 +142,23 @@ def test_basics():
     check("cp into folder", readf("sda", "hello.txt") == data, out)
     out = sh.run(("cp shtest/hello.txt /" + D.SDCARD_A + "/"))
     check("cp refuses to overwrite", "already exists" in out, out)
+    stem = "TEST [ABCD01]"
+    for fn in (stem + ".gba", stem + ".sav", "TEST A.sav"):
+        with open(disk(D.FLIPPY, "shtest/" + fn), "wb") as file:
+            file.write(fn.encode())
+    sh.run("rescan")
+    sh.run("cd shtest")
+    out = sh.run(r"cp TEST\ [ABCD01].* ../../" + D.SDCARD_A + "/")
+    check("cp expands * and matches cartridge ID brackets literally",
+          readf("sda", stem + ".gba") == (stem + ".gba").encode() and
+          readf("sda", stem + ".sav") == (stem + ".sav").encode() and
+          readf("sda", "TEST A.sav") is None, out)
+    out = sh.run(r"cp TEST\ [NOPE01].* ../../" + D.SDCARD_A + "/")
+    check("cp reports an unmatched wildcard", "no matches" in out, out)
+    out = sh.run(r"cp TEST\ [ABCD01].* ../../" + D.SDCARD_A + "/not-a-folder")
+    check("wildcard copy refuses a non-directory destination",
+          "not a folder" in out and readf("sda", "not-a-folder") is None, out)
+    sh.run("cd ..")
     out = sh.run(("cp shtest /" + D.SDCARD_SP2 + "/shcopy"))
     check("cp folder", os.path.isdir(disk("sd2", "shcopy/a/b")) and readf("sd2", "shcopy/hello.txt") == data, out)
     out = sh.run(("mv /" + D.SDCARD_A + "/hello.txt /" + D.SDCARD_A + "/renamed.txt"))

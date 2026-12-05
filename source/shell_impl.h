@@ -2,11 +2,19 @@
  * shell_impl.h - the interactive shell of gcremote, used by SSH.
  * Included into main.c after the session code, so the Makefile does not build it alone.
  */
+#include "theme.h"
 
 #define HIST_LEN        16
 #define LINE_MAX_LEN    512
 
 enum { K_UP = 1000, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_DEL, K_PGUP, K_PGDN };
+
+typedef struct {
+	vfile vf;
+	u8 *buf;
+	u32 used, off;
+	int error;
+} shell_output;
 
 typedef struct term {
 	session *s;
@@ -18,14 +26,17 @@ typedef struct term {
 	int (*rawsend)(struct term *t, const void *buf, int n);
 	void *ssh;                   /* WOLFSSH* for ssh sessions */
 	int ssh_odd;                 /* unexpected read results in a row */
+	int ssh_peer_closed, ssh_io_error;
 	int io_wait;                 /* used by the ssh socket callback */
 	/* decoded bytes waiting to be read */
 	u8 in[512];
 	int inlen, inpos;
 	int closed;
 	int failed;                  /* the last command reported an error (for &&) */
+	u32 checked_input;
 	char *cap;                   /* output of a command before | goes here instead of the terminal */
 	int caplen, capmax;
+	shell_output *output;
 	const char *pin;             /* and is the input of the command after it */
 	int pinlen;
 	char hist[HIST_LEN][LINE_MAX_LEN];
@@ -34,9 +45,30 @@ typedef struct term {
 
 /* ---------- output ---------- */
 
+static void output_flush(shell_output *o)
+{
+	if (!o->used || o->error) return;
+	if (o->used > UINT32_MAX - o->off || v_write(&o->vf, o->buf, o->used, o->off)) o->error = 1;
+	else { o->off += o->used; o->used = 0; }
+}
+
 static void term_write(term *t, const void *data, int n)
 {
 	if (t->closed || n <= 0) return;
+	if (t->output) {
+		shell_output *o = t->output;
+		const u8 *p = data;
+		while (n && !o->error) {
+			int k = 4096 - o->used;
+			if (k > n) k = n;
+			memcpy(o->buf + o->used, p, k);
+			o->used += k;
+			p += k;
+			n -= k;
+			if (o->used == 4096) output_flush(o);
+		}
+		return;
+	}
 	if (t->cap) {
 		if (t->caplen + n > t->capmax) n = t->capmax - t->caplen;
 		if (n > 0) memcpy(t->cap + t->caplen, data, n), t->caplen += n;
@@ -54,7 +86,7 @@ static void term_puts(term *t, const char *str)
 		int len = nl ? nl - p : (int)strlen(p);
 		term_write(t, p, len);
 		if (!nl) break;
-		if (t->crlf && !t->cap) term_write(t, "\r\n", 2);
+		if (t->crlf && !t->cap && !t->output) term_write(t, "\r\n", 2);
 		else term_write(t, "\n", 1);
 		p = nl + 1;
 	}
@@ -78,15 +110,21 @@ static void term_err(term *t, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, ap);
 	va_end(ap);
+	char *cap = t->cap;
+	shell_output *output = t->output;
+	t->cap = NULL;
+	t->output = NULL;
 	term_puts(t, buf);
+	t->cap = cap;
+	t->output = output;
 	t->failed = 1;
 }
 
 /* used by reply() when a session belongs to the shell */
-static void term_line(term *t, const char *text)
+static void term_line(term *t, const char *text, int failure)
 {
-	term_puts(t, text);
-	term_puts(t, "\n");
+	if (failure) term_err(t, "%s\n", text);
+	else { term_puts(t, text); term_puts(t, "\n"); }
 }
 
 /* Wait up to ms for input (ms < 0: until input, the connection closes, or the program stops).
@@ -101,12 +139,12 @@ static int term_poll(term *t, int ms)
 		int wait = 1000;
 		if (ms >= 0) {
 			int left = ms - (int)diff_msec(start, gettime());
-			if (left <= 0) return 0;
+			if (left <= 0 && ms) return 0;
 			if (left < wait) wait = left;
 		}
-		int r = t->rawrecv(t, t->in, (int)sizeof(t->in), wait);
+			int r = t->rawrecv(t, t->in, (int)sizeof(t->in), wait < 0 ? 0 : wait);
 		if (r < 0) { t->closed = 1; return -1; }
-		if (r == 0) continue;
+		if (r == 0) { if (!ms) return 0; continue; }
 		t->inlen = r;
 		t->inpos = 0;
 	}
@@ -154,7 +192,13 @@ static int term_key(term *t)
 /* Ctrl-C pressed while a command prints? Looks without waiting. */
 static int term_interrupted(term *t)
 {
-	if (term_poll(t, 0) <= 0) return t->closed;
+	if (t->inpos == t->inlen) {
+		if (!t->crlf) return t->closed;
+		u32 now = now_ms();
+		if (now - t->checked_input < 25) return t->closed;
+		t->checked_input = now;
+		if (term_poll(t, 0) <= 0) return t->closed;
+	}
 	for (int i = t->inpos; i < t->inlen; i++)
 		if (t->in[i] == 3) { t->inpos = t->inlen = 0; return 1; }
 	return 0;
@@ -171,14 +215,34 @@ static const char *base_name(const char *path)
 	return b ? b + 1 : path;
 }
 
+static int shell_copy_meter(term *t, const char *path, u64 done, u64 total, int finish)
+{
+	if (!t->crlf || t->cap || t->output || t->closed) return 0;
+	if (finish < 0) { term_puts(t, "\r\x1b[K"); return 0; }
+	char copied[24], size[24];
+	int width = t->cols > 35 ? t->cols - 34 : 1;
+	term_printf(t, "\r\x1b[K%.*s  %s / %s (%llu%%)%s", width, base_name(path), fmt_size(copied, done),
+	            fmt_size(size, total), (unsigned long long)(total ? done * 100 / total : 100), finish ? "\n" : "");
+	return 1;
+}
+
 static int is_card_root(const char *path)
 {
 	char rest[PATH_MAX_LEN];
 	return !strcmp(path, "/") || (split_path(path, rest) >= 0 && !strcmp(rest, "/"));
 }
 
-/* Split a command line into words; "double quotes" and backslash keep spaces. */
-static int split_words(char *line, char **argv, int max)
+/* Parser passes use the same quoting rules. A backslash is literal inside single quotes. */
+static int shell_protected(char **p, char *quote)
+{
+	char ch = **p;
+	if (ch == '\\' && *quote != '\'' && (*p)[1]) { ++*p; return 1; }
+	if (*quote) { if (ch == *quote) *quote = 0; return 1; }
+	if (ch == '\'' || ch == '"') { *quote = ch; return 1; }
+	return 0;
+}
+
+static int split_words(char *line, char **argv, int max, u8 *wild)
 {
 	int n = 0;
 	char *in = line, *out = line;
@@ -186,16 +250,24 @@ static int split_words(char *line, char **argv, int max)
 		while (*in == ' ' || *in == '\t') in++;
 		if (!*in) break;
 		argv[n++] = out;
-		int quote = 0;
+		char quote = 0;
 		while (*in && (quote || (*in != ' ' && *in != '\t'))) {
-			if (*in == '"') { quote = !quote; in++; continue; }
-			if (*in == '\\' && in[1]) in++;
+			if ((*in == '"' || *in == '\'') && (!quote || *in == quote)) {
+				quote = quote ? 0 : *in;
+				in++;
+				continue;
+			}
+			int escaped = *in == '\\' && quote != '\'' && in[1];
+			if (escaped) in++;
+			if (wild) wild[out - line] = !quote && !escaped && *in == '*';
 			*out++ = *in++;
 		}
 		if (*in) in++;
+		if (wild) wild[out - line] = 0;
 		*out++ = 0;
 	}
-	return n;
+	while (*in == ' ' || *in == '\t') in++;
+	return *in ? -1 : n;
 }
 
 #include "vi_impl.h"
@@ -279,7 +351,7 @@ static u32 crc32_update(u32 crc, const u8 *p, u32 n)
 
 /* ---------- commands ---------- */
 
-typedef struct { term *t; session *s; int argc; char **argv; } cmdctx;
+typedef struct { term *t; session *s; int argc; char **argv; const char *words; const u8 *wild; } cmdctx;
 
 static int resolve(cmdctx *c, const char *arg, char *out)
 {
@@ -294,44 +366,98 @@ static int cmp_entries(const void *a, const void *b)
 	return strcasecmp(x->name, y->name);
 }
 
+static int filename_match(const char *pat, const u8 *wild, const char *name)
+{
+	const char *p = pat, *retry = NULL, *star = NULL;
+	while (*name) {
+		if (*p == '*' && (!wild || wild[p - pat])) { star = ++p; retry = name; }
+		else if (*p && tolower((u8)*p) == tolower((u8)*name)) { p++; name++; }
+		else if (star) { p = star; name = ++retry; }
+		else return 0;
+	}
+	while (*p == '*' && (!wild || wild[p - pat])) p++;
+	return !*p;
+}
+
+static const u8 *source_pattern(cmdctx *c, const char *arg)
+{
+	const char *base = base_name(arg);
+	const u8 *wild = c->wild + (base - c->words);
+	for (int i = 0; base[i]; i++) if (wild[i]) return wild;
+	return NULL;
+}
+
+/* Collect only matching entries, with the original on-disk spelling. */
+static int shell_glob(cmdctx *c, const char *cmd, const char *arg, char *path, const u8 *wild, dirlist *dl, int all)
+{
+	char *slash = strrchr(path, '/');
+	*slash = 0;
+	const char *dir = *path ? path : "/", *pat = slash + 1;
+	int r = v_listdir(dir, dl);
+	if (r) { term_err(c->t, "%s: %s: %s\n", cmd, dir, r < 0 ? "out of memory" : errtext(r)); return -1; }
+	int n = 0;
+	for (int i = 0; i < dl->n; i++) {
+		fentry *e = &dl->e[i];
+		if ((!all && e->name[0] == '.' && pat[0] != '.') || !filename_match(pat, wild, e->name)) continue;
+		dl->e[n++] = *e;
+	}
+	dl->n = n;
+	if (!n) { term_err(c->t, "%s: %s: no matches\n", cmd, arg); return -1; }
+	qsort(dl->e, n, sizeof(fentry), cmp_entries);
+	return 0;
+}
+
 static void cmd_ls(cmdctx *c)
 {
-	int longfmt = 0, all = 0, first = 1, nargs = 0;
+	int longfmt = 0, human = 0, all = 0, first = 1, nargs = 0;
 	const char *args[40];
 	char path[PATH_MAX_LEN];
 	for (int i = 1; i < c->argc; i++) {
-		if (c->argv[i][0] == '-' && c->argv[i][1]) { longfmt |= strchr(c->argv[i], 'l') != NULL; all |= strchr(c->argv[i], 'a') != NULL; }
+		if (c->argv[i][0] == '-' && c->argv[i][1]) {
+			human |= strchr(c->argv[i], 'h') != NULL;
+			longfmt |= human || strchr(c->argv[i], 'l') != NULL;
+			all |= strchr(c->argv[i], 'a') != NULL;
+		}
 		else args[nargs++] = c->argv[i];
 	}
 	if (!nargs) args[nargs++] = NULL;
 	for (int i = 0; i < nargs; i++) {
 		const char *arg = args[i];
 		if (resolve(c, arg ? arg : "", path)) continue;
-		if (!v_isdir(path)) {
+		const u8 *wild = arg ? source_pattern(c, arg) : NULL;
+		if (!wild && !v_isdir(path)) {
 			s64 sz = v_filesize(path);
 			if (sz < 0) term_err(c->t, "ls: %s: no such file or folder\n", arg ? arg : path);
+			else if (human) { char size[24]; term_printf(c->t, "%12s  %s\n", fmt_size(size, sz), arg); }
 			else if (longfmt) term_printf(c->t, "%12lld  %s\n", (long long)sz, arg);
 			else term_printf(c->t, "%s\n", arg);
 			continue;
 		}
 		dirlist dl = {0};
-		int r = v_listdir(path, &dl);
-		if (r) { term_err(c->t, "ls: %s: %s\n", path, r < 0 ? "out of memory" : errtext(r)); free(dl.e); continue; }
-		if (!all) dirlist_drop_hidden(&dl);
-		if (dl.n && strcmp(path, "/")) qsort(dl.e, dl.n, sizeof(fentry), cmp_entries);   /* the top folder keeps the order of the devices */
+		if (wild) {
+			if (shell_glob(c, "ls", arg, path, wild, &dl, all)) { free(dl.e); continue; }
+		} else {
+			int r = v_listdir(path, &dl);
+			if (r) { term_err(c->t, "ls: %s: %s\n", path, r < 0 ? "out of memory" : errtext(r)); free(dl.e); continue; }
+			if (!all) dirlist_drop_hidden(&dl);
+			if (dl.n && strcmp(path, "/")) qsort(dl.e, dl.n, sizeof(fentry), cmp_entries);
+		}
 		if (nargs > 1) term_printf(c->t, "%s%s:\n", first ? "" : "\n", path);
 		first = 0;
 		if (longfmt) {
 			for (int k = 0; k < dl.n && !term_interrupted(c->t); k++) {
 				fentry *e = &dl.e[k];
 				if (e->isdir) term_printf(c->t, "%04d-%02d-%02d         <dir>  %s/\n", e->year, e->mon, e->day, e->name);
-				else term_printf(c->t, "%04d-%02d-%02d  %12llu  %s\n", e->year, e->mon, e->day, (unsigned long long)e->size, e->name);
+				else if (human) {
+					char size[24];
+					term_printf(c->t, "%04d-%02d-%02d  %12s  %s\n", e->year, e->mon, e->day, fmt_size(size, e->size), e->name);
+				} else term_printf(c->t, "%04d-%02d-%02d  %12llu  %s\n", e->year, e->mon, e->day, (unsigned long long)e->size, e->name);
 			}
 		} else {
 			int w = 1;
 			for (int k = 0; k < dl.n; k++) { int l = strlen(dl.e[k].name) + (dl.e[k].isdir ? 1 : 0); if (l > w) w = l; }
 			w += 2;
-			int per = c->t->cap ? 1 : c->t->cols / w;      /* one name per line into a pipe */
+			int per = c->t->cap || c->t->output ? 1 : c->t->cols / w;
 			if (per < 1) per = 1;
 			for (int k = 0; k < dl.n; k++) {
 				char nm[260];
@@ -353,7 +479,7 @@ static void cmd_cd(cmdctx *c)
 }
 
 /* Prints part of a file. mode 0 = cat (all), 1 = head (first n lines), 2 = tail (last n lines), 3 = hexdump */
-static void show_file(cmdctx *c, const char *arg, int mode, u32 nlines, u32 hoff, u32 hlen)
+static void show_file(cmdctx *c, const char *arg, int mode, u32 nlines, u32 hoff, u32 hlen, u64 *seen)
 {
 	char path[PATH_MAX_LEN];
 	vfile vf;
@@ -367,7 +493,11 @@ static void show_file(cmdctx *c, const char *arg, int mode, u32 nlines, u32 hoff
 	u32 lines = 0;
 	char *tailbuf = NULL;
 	u32 tailfill = 0;
-	if (mode == 2) tailbuf = malloc(65537);
+	if (mode == 2 && !(tailbuf = malloc(65537))) {
+		term_err(c->t, "%s: out of memory\n", arg);
+		v_close(&vf);
+		return;
+	}
 	while (off < end) {
 		u32 n = end - off > 4096 ? 4096 : (u32)(end - off);
 		if (v_read(&vf, buf, n, (u32)off)) { term_err(c->t, "%s: read error\n", arg); break; }
@@ -412,16 +542,135 @@ static void show_file(cmdctx *c, const char *arg, int mode, u32 nlines, u32 hoff
 		free(tailbuf);
 	}
 	v_close(&vf);
+	if (seen && !c->t->failed) *seen = end;
 }
 
-static void cmd_sum(cmdctx *c, int md5)
+static void follow_file(cmdctx *c, const char *arg, u32 lines)
 {
-	for (int i = 1; i < c->argc; i++) {
-		char path[PATH_MAX_LEN];
+	char path[PATH_MAX_LEN], rest[PATH_MAX_LEN];
+	term *t = c->t;
+	if (resolve(c, arg, path)) return;
+	int dev = split_path(path, rest);
+	if (t->cap || t->output || dev < 0 || (devices[dev].kind != DEV_FAT && devices[dev].kind != DEV_FLIPPY) || v_is_virtual(path)) {
+		term_err(t, "%s", "tail -f needs one regular storage file and no output redirection\n");
+		return;
+	}
+	u64 off = UINT64_MAX;
+	show_file(c, arg, 2, lines, 0, 0, &off);
+	if (off == UINT64_MAX) return;
+	while (!t->closed && !quitting) {
+		if (term_poll(t, 500) < 0) break;
+		if (t->inpos < t->inlen) {
+			if (term_interrupted(t)) { term_puts(t, "^C\n"); t->failed = 130; break; }
+			t->inpos = t->inlen;
+		}
 		vfile vf;
-		if (resolve(c, c->argv[i], path)) continue;
 		int r = v_open(path, &vf, c->s->fi, 0, 0);
-		if (r) { term_err(c->t, "%s: %s\n", c->argv[i], errtext(r)); continue; }
+		if (r) { term_err(t, "tail: %s: %s\n", arg, errtext(r)); break; }
+		if (vf.size < off) off = 0;
+		while (off < vf.size && !t->closed) {
+			u32 n = vf.size - off > 4096 ? 4096 : (u32)(vf.size - off);
+			if (off > UINT32_MAX || v_read(&vf, c->s->buf, n, (u32)off)) { r = FLIPPY_RESULT_DISK_ERR; break; }
+			u8 *p = c->s->buf, *end = p + n;
+			while (p < end) {
+				u8 *nl = memchr(p, '\n', end - p);
+				term_write(t, p, nl ? nl - p : end - p);
+				if (!nl) break;
+				term_puts(t, "\n");
+				p = nl + 1;
+			}
+			off += n;
+			if (term_interrupted(t)) { term_puts(t, "^C\n"); t->failed = 130; break; }
+		}
+		v_close(&vf);
+		if (r) term_err(t, "tail: %s: %s\n", arg, errtext(r));
+		if (r || t->failed) break;
+	}
+}
+
+typedef struct {
+	const char *pattern;
+	int du, human, summary, maxdepth, type, stopped;
+} walk_opts;
+
+static u64 shell_walk(cmdctx *c, walk_opts *o, const char *path, int isdir, u64 size, int depth)
+{
+	if (term_interrupted(c->t)) { o->stopped = 1; return 0; }
+	if (c->t->output && c->t->output->error) { o->stopped = 1; return 0; }
+	if (!o->du && (!o->type || o->type == (isdir ? 'd' : 'f')) &&
+	    (!o->pattern || filename_match(o->pattern, NULL, base_name(path)))) term_printf(c->t, "%s\n", path);
+	if (isdir && depth < o->maxdepth) {
+		dirlist dl = {0};
+		int r = v_listdir(path, &dl);
+		if (r) term_err(c->t, "%s: %s\n", path, r < 0 ? "out of memory" : errtext(r));
+		size_t len = strlen(path);
+		char child[PATH_MAX_LEN];
+		int dev = o->du ? split_path(path, child) : -1;
+		int card_view = o->du && ((dev >= 0 && devices[dev].kind == DEV_MEMCARD) || v_is_virtual(path));
+		for (int i = 0; !r && !o->stopped && i < dl.n; i++) {
+			fentry *e = &dl.e[i];
+			if (e->synthetic) continue;  /* the backing image is already in this tree */
+			if (card_view && !strcasecmp(e->name, "card.raw")) continue;
+			if (snprintf(child, sizeof(child), "%s%s%s", path, len == 1 ? "" : "/", e->name) >= (int)sizeof(child))
+				term_err(c->t, "%s: path too long\n", e->name);
+			else size += shell_walk(c, o, child, e->isdir, e->isdir ? 0 : e->size, depth + 1);
+		}
+		free(dl.e);
+	} else if (isdir && o->du) term_err(c->t, "%s: maximum depth reached; total may be incomplete\n", path);
+	if (o->du && !o->stopped && (depth == 0 || (isdir && !o->summary))) {
+		if (o->human) { char buf[24]; term_printf(c->t, "%s\t%s\n", fmt_size(buf, size), path); }
+		else term_printf(c->t, "%llu\t%s\n", (unsigned long long)(size / 1024 + !!(size % 1024)), path);
+	}
+	return size;
+}
+
+static void cmd_walk(cmdctx *c, int du)
+{
+	walk_opts o = { .du = du, .maxdepth = 24 };
+	const char *arg = "";
+	int have_path = 0;
+	for (int i = 1; i < c->argc; i++) {
+		const char *a = c->argv[i];
+		if (du && a[0] == '-') {
+			for (const char *p = a + 1; *p; p++) {
+				if (*p == 'h') o.human = 1;
+				else if (*p == 's') o.summary = 1;
+				else goto usage;
+			}
+		} else if (!du && !strcmp(a, "-name") && i + 1 < c->argc) o.pattern = c->argv[++i];
+		else if (!du && !strcmp(a, "-type") && i + 1 < c->argc) {
+			const char *kind = c->argv[++i];
+			if (strcmp(kind, "f") && strcmp(kind, "d")) goto usage;
+			o.type = kind[0];
+		} else if (!du && !strcmp(a, "-maxdepth") && i + 1 < c->argc) {
+			char *end;
+			const char *n = c->argv[++i];
+			long limit = strtol(n, &end, 10);
+			if (end == n || *end || limit < 0 || limit > 24) goto usage;
+			o.maxdepth = limit;
+		} else if (a[0] == '-' || have_path) goto usage;
+		else { arg = a; have_path = 1; }
+	}
+	char path[PATH_MAX_LEN];
+	if (resolve(c, arg, path)) return;
+	int dir = v_isdir(path);
+	s64 size = dir ? 0 : v_filesize(path);
+	if (size < 0) { term_err(c->t, "%s: %s: no such file or folder\n", c->argv[0], path); return; }
+	shell_walk(c, &o, path, dir, size, 0);
+	if (o.stopped && !c->t->closed && !(c->t->output && c->t->output->error)) {
+		term_puts(c->t, "^C\n");
+		c->t->failed = 130;
+	}
+	return;
+usage:
+	term_err(c->t, "%s", du ? "usage: du [-h] [-s] [path]\n" : "usage: find [path] [-name pattern] [-type f|d] [-maxdepth 0..24]\n");
+}
+
+static int sum_file(cmdctx *c, int md5, const char *path, const char *arg)
+{
+		vfile vf;
+		int r = v_open(path, &vf, c->s->fi, 0, 0);
+		if (r) { term_err(c->t, "%s: %s\n", arg, errtext(r)); return 0; }
 		md5ctx m;
 		md5_init(&m);
 		u32 crc = 0;
@@ -429,28 +678,49 @@ static void cmd_sum(cmdctx *c, int md5)
 		int stop = 0;
 		while (off < vf.size && !stop) {
 			u32 n = vf.size - off > IO_SIZE ? IO_SIZE : (u32)(vf.size - off);
-			if (v_read(&vf, c->s->buf, n, (u32)off)) { term_err(c->t, "%s: read error\n", c->argv[i]); stop = 2; break; }
+			if (v_read(&vf, c->s->buf, n, (u32)off)) { term_err(c->t, "%s: read error\n", arg); stop = 2; break; }
 			if (md5) md5_update(&m, c->s->buf, n); else crc = crc32_update(crc, c->s->buf, n);
 			off += n;
-			if (vf.size > 8 * 1024 * 1024 && diff_msec(shown, gettime()) > 2000) {
+			if (c->t->crlf && !c->t->cap && !c->t->output && vf.size > 8 * 1024 * 1024 && diff_msec(shown, gettime()) > 2000) {
 				shown = gettime();
-				term_printf(c->t, "\r%s: %llu%%", c->argv[i], (unsigned long long)(off * 100 / vf.size));
+				term_printf(c->t, "\r%s: %llu%%", arg, (unsigned long long)(off * 100 / vf.size));
 			}
 			if (term_interrupted(c->t)) stop = 1;
 		}
 		v_close(&vf);
-		if (vf.size > 8 * 1024 * 1024) term_puts(c->t, "\r\x1b[K");
-		if (stop == 1) { term_puts(c->t, "^C\n"); return; }
-		if (stop) continue;
+		if (shown) term_puts(c->t, "\r\x1b[K");
+		if (stop == 1) { term_err(c->t, "^C\n"); return 1; }
+		if (stop) return 0;
 		if (md5) {
 			u8 d[16];
 			md5_final(&m, d);
 			char hex[33];
 			for (int k = 0; k < 16; k++) sprintf(hex + 2 * k, "%02x", d[k]);
-			term_printf(c->t, "%s  %s\n", hex, c->argv[i]);
-		} else term_printf(c->t, "%08x  %s\n", crc, c->argv[i]);
+			term_printf(c->t, "%s  %s\n", hex, arg);
+		} else term_printf(c->t, "%08x  %s\n", crc, arg);
 		u32 ms = diff_msec(t0, gettime());
-		if (vf.size > 8 * 1024 * 1024 && ms) { char a[24], b[24]; term_printf(c->t, "  (%s in %s)\n", fmt_size(a, vf.size), fmt_time(b, ms)); }
+		if (shown && ms) { char a[24], b[24]; term_printf(c->t, "  (%s in %s)\n", fmt_size(a, vf.size), fmt_time(b, ms)); }
+		return 0;
+}
+
+static void cmd_sum(cmdctx *c, int md5)
+{
+	for (int i = 1; i < c->argc; i++) {
+		char path[PATH_MAX_LEN];
+		const char *arg = c->argv[i];
+		if (resolve(c, arg, path)) continue;
+		const u8 *wild = source_pattern(c, arg);
+		if (!wild) { if (sum_file(c, md5, path, arg)) return; continue; }
+		dirlist dl = {0};
+		int r = shell_glob(c, md5 ? "md5sum" : "crc32", arg, path, wild, &dl, 0), stop = 0;
+		for (int k = 0; !r && !stop && k < dl.n; k++) {
+			char file[PATH_MAX_LEN];
+			if (snprintf(file, sizeof(file), "%s/%s", path, dl.e[k].name) >= (int)sizeof(file))
+				term_err(c->t, "%s: path too long\n", dl.e[k].name);
+			else stop = sum_file(c, md5, file, file);
+		}
+		free(dl.e);
+		if (stop) return;
 	}
 }
 
@@ -524,6 +794,39 @@ static void cmd_mkdir(cmdctx *c)
 	if (!n) term_err(c->t, "%s", "usage: mkdir [-p] <folder>...\n");
 }
 
+static void cpmv_one(cmdctx *c, int move, const char *src, const char *arg, const char *dst, int dst_dir)
+{
+	const char *name = move ? "mv" : "cp";
+	char to[PATH_MAX_LEN];
+	if (!dst_dir) strcpy(to, dst);
+	else if (snprintf(to, sizeof(to), "%s%s%s", dst, strcmp(dst, "/") ? "/" : "", base_name(src)) >= (int)sizeof(to)) {
+		term_err(c->t, "%s: path too long\n", name);
+		return;
+	}
+	if (is_card_root(src)) { term_err(c->t, "%s: %s is a whole device\n", name, arg); return; }
+	u64 t0 = gettime();
+	int r = move ? do_rename(c->s, src, to) : do_copy(c->s, src, to);
+	log_c_done(c->s, move ? LV_MOVE : LV_COPY, src, to, r);
+	if (r) term_err(c->t, "%s: %s -> %s: %s\n", name, arg, to, errtext(r));
+	else if (diff_msec(t0, gettime()) > 3000) { char tm[24]; term_printf(c->t, "%s: %s done in %s\n", name, base_name(src), fmt_time(tm, diff_msec(t0, gettime()))); }
+}
+
+static void copy_pattern(cmdctx *c, char *src, const char *arg, const u8 *wild, const char *dst)
+{
+	dirlist dl = {0};
+	int r = shell_glob(c, "cp", arg, src, wild, &dl, 0);
+	for (int i = 0; !r && i < dl.n; i++) {
+		const char *name = dl.e[i].name;
+		char file[PATH_MAX_LEN];
+		if (snprintf(file, sizeof(file), "%s/%s", src, name) >= (int)sizeof(file)) {
+			term_err(c->t, "cp: %s: path too long\n", name);
+			continue;
+		}
+		cpmv_one(c, 0, file, file, dst, 1);
+	}
+	free(dl.e);
+}
+
 /* cp / mv: "cp a b", "cp a b c folder/" */
 static void cmd_cpmv(cmdctx *c, int move)
 {
@@ -537,20 +840,13 @@ static void cmd_cpmv(cmdctx *c, int move)
 	int dst_dir = v_isdir(dst);
 	if (n > 2 && !dst_dir) { term_err(c->t, "%s: %s is not a folder\n", name, args[n - 1]); return; }
 	for (int i = 0; i < n - 1; i++) {
-		char src[PATH_MAX_LEN], to[PATH_MAX_LEN];
+		char src[PATH_MAX_LEN];
 		if (resolve(c, args[i], src)) continue;
-		if (dst_dir) {
-			if (snprintf(to, sizeof(to), "%s%s%s", dst, strcmp(dst, "/") ? "/" : "", base_name(src)) >= (int)sizeof(to)) {
-				term_err(c->t, "%s: path too long\n", name);
-				continue;
-			}
-		} else strcpy(to, dst);
-		if (is_card_root(src)) { term_err(c->t, "%s: %s is a whole device\n", name, args[i]); continue; }
-		u64 t0 = gettime();
-		int r = move ? do_rename(c->s, src, to) : do_copy(c->s, src, to);
-		log_c_done(c->s, move ? LV_MOVE : LV_COPY, src, to, r);
-		if (r) term_err(c->t, "%s: %s -> %s: %s\n", name, args[i], to, errtext(r));
-		else if (diff_msec(t0, gettime()) > 3000) { char tm[24]; term_printf(c->t, "%s: %s done in %s\n", name, base_name(src), fmt_time(tm, diff_msec(t0, gettime()))); }
+		const u8 *wild = !move ? source_pattern(c, args[i]) : NULL;
+		if (wild) {
+			if (!dst_dir) term_err(c->t, "cp: %s is not a folder (required for wildcards)\n", args[n - 1]);
+			else copy_pattern(c, src, args[i], wild, dst);
+		} else cpmv_one(c, move, src, args[i], dst, dst_dir);
 	}
 }
 
@@ -569,35 +865,61 @@ static void cmd_touch(cmdctx *c)
 
 static void cmd_df(cmdctx *c)
 {
-	term_printf(c->t, "%-10s %10s %10s %10s\n", "device", "size MB", "used MB", "free MB");
+	term_printf(c->t, "%-11s %12s %12s %12s\n", "Device", "Total", "Used", "Free");
+	int transfers = xfers_active();
 	for (int k = 0; k < NDEV; k++) {
 		int i = dev_order[k];
 		if (!devices[i].mounted) continue;
-		if (devices[i].kind == DEV_FLIPPY) { term_printf(c->t, "%-10s %10s %10s %10s  (the FlippyDrive does not report sizes)\n", devices[i].folder, "?", "?", "?"); continue; }
-		if (devices[i].kind == DEV_DVD) { term_printf(c->t, "%-10s %10u %10u %10u  (read only)\n", devices[i].folder, (u32)(dvd_size >> 20), (u32)(dvd_size >> 20), 0u); continue; }
-		struct statvfs st;
-		char root[16];
-		snprintf(root, sizeof(root), "%s:/", devices[i].name);
-		ST_LOCK();
-		int r = statvfs(root, &st);
-		ST_UNLOCK();
-		if (r) { term_printf(c->t, "%-10s  (no size information)\n", devices[i].folder); continue; }
-		u64 total = (u64)st.f_blocks * st.f_frsize, freeb = (u64)st.f_bfree * st.f_frsize;
-		term_printf(c->t, "%-10s %10llu %10llu %10llu\n", devices[i].folder, (unsigned long long)(total >> 20),
-		            (unsigned long long)((total - freeb) >> 20), (unsigned long long)(freeb >> 20));
+		char total[24], used[24], free[24];
+		const char *note = "";
+		snprintf(total, sizeof(total), "-"); snprintf(used, sizeof(used), "-"); snprintf(free, sizeof(free), "-");
+		if (devices[i].kind == DEV_FLIPPY) note = "size not reported";
+		else if (devices[i].kind == DEV_DVD) {
+			if (dvd_media == DVD_MEDIA_PRESENT) fmt_size(total, dvd_size);
+			note = dvd_media == DVD_MEDIA_EMPTY ? "no disc" : "read only";
+		} else if (devices[i].kind == DEV_GBA) {
+			gba_info_t cart;
+			gba_snapshot(&cart);
+			if (cart.cart) {
+				fmt_size(total, cart.romsize);
+				note = "cartridge ROM";
+			} else note = "no readable cartridge";
+		} else if (transfers || dev_handles[i] || LWP_MutexTryLock(st_lock) != 0) note = "busy";
+		else {
+			if (!devices[i].mounted || dev_handles[i]) note = "busy";
+			else if (devices[i].kind == DEV_MEMCARD) {
+				u32 blocks, avail;
+				if (mc_space(i, &blocks, &avail)) note = "size unavailable";
+				else {
+					snprintf(total, sizeof(total), "%u blocks", blocks);
+					snprintf(used, sizeof(used), "%u blocks", blocks - avail);
+					snprintf(free, sizeof(free), "%u blocks", avail);
+				}
+			} else {
+				u64 bytes, avail;
+				if (fat_space(i, &bytes, &avail)) note = "size unavailable";
+				else {
+					fmt_size(total, bytes);
+					fmt_size(used, bytes > avail ? bytes - avail : 0);
+					fmt_size(free, avail);
+				}
+			}
+			ST_UNLOCK();
+		}
+		term_printf(c->t, "%-11s %12s %12s %12s%s%s\n", devices[i].folder, total, used, free, *note ? "  " : "", note);
 	}
 }
 
 typedef struct { const char *name, *usage, *what, *more; } helpentry;
 
 static const helpentry helptab[] = {
-	{ "ls",      "ls [-l] [path...]",           "list a folder",                 "-l shows date and size. Folders end in /. Also: ll, dir." },
+	{ "ls",      "ls [-lah] [path...]",         "list a folder",                 "-l shows date and bytes. -h shows readable sizes. Unquoted * matches filenames. Folders end in /. Also: ll, dir." },
 	{ "cd",      "cd [path]",                   "change folder",                 "Without a path: back to /. .. goes up one folder." },
 	{ "pwd",     "pwd",                         "show the current folder",       NULL },
 	{ "echo",    "echo text",                   "print text",                    NULL },
 	{ "mkdir",   "mkdir [-p] folder...",        "make a folder",                 "-p also makes missing folders on the way." },
 	{ "touch",   "touch file...",               "make an empty file",            "Leaves existing files alone." },
-	{ "cp",      "cp from... to",               "copy files or folders",         "Works between cards. Never overwrites: remove the target first. If 'to' is a folder, copies into it." },
+	{ "cp",      "cp from... to",               "copy files or folders",         "Works between cards. Never overwrites: remove the target first. If 'to' is a folder, copies into it. Use * in the source filename to copy matches to an existing folder. Brackets are literal." },
 	{ "mv",      "mv from... to",               "move or rename",                "Works between cards (copies, then deletes). Never overwrites." },
 	{ "rm",      "rm [-r] path...",             "delete files",                  "-r deletes a folder with everything in it. A device itself cannot be deleted." },
 	{ "rmdir",   "rmdir folder...",             "delete an empty folder",        NULL },
@@ -606,18 +928,21 @@ static const helpentry helptab[] = {
 	{ "grep",    "grep [-i -v -c -n] text [file...]", "lines that contain text",    "-i any case, -v lines without it, -c count, -n line numbers. Also after a |: ls | grep iso" },
 	{ "wc",      "wc [file...]",                "count lines, words, bytes",     "Also after a |: ls | wc" },
 	{ "sort",    "sort [-r] [file...]",         "sort lines",                    "-r reverse. Also after a |." },
-	{ "tail",    "tail [-n N] file",            "last lines of a file",          "N lines, 10 if not given. Also after a |." },
+	{ "tail",    "tail [-f] [-n N] file",       "last lines of a file",          "N lines, 10 if not given. -f follows a growing storage file until Ctrl-C. Without -f, also after a |." },
 	{ "hexdump", "hexdump [-s off] [-n len] file", "show bytes in hex",          "From offset off, len bytes (256 if not given). Also: xxd." },
 	{ "vi",      "vi file",                     "edit a text file",              "i insert, Esc stop inserting, :w save, :q quit, :wq both, :q! quit without saving. "
 	                                                                             "Also h j k l, w b, 0 $, gg G, x dd yy p u, /search n. Files up to 1 MB." },
 	{ "md5sum",  "md5sum file...",              "MD5 checksum",                  "For checking game images against redump.org. Ctrl-C stops it." },
 	{ "crc32",   "crc32 file...",               "CRC32 checksum",                "For checking game images against redump.org." },
-	{ "df",      "df",                          "free space per device",           "The FlippyDrive cannot report its size." },
-	{ "cards",   "cards",                       "what is in each slot",     "Size, partitions and file system, also for cards that do not mount." },
+	{ "df",      "df [-h]",                     "free space per device",        "Readable sizes are the default. The FlippyDrive cannot report its size." },
+	{ "find",    "find [path] [filters]",       "find files and folders",       "-name pattern (e.g. '*.sav'), -type f or d, -maxdepth N (0 to 24). The default path is the current folder." },
+	{ "du",      "du [-hs] [path]",             "total sizes of files",         "Totals in KiB, or readable sizes with -h. -s shows only the total. Does not count disk allocation or synthetic image aliases." },
+	{ "cards",   "cards",                       "show devices and their state",  "Also: devices. Shows size, partitions and file system where available." },
 	{ "rescan",  "rescan",                      "look for new devices",            "Cards put in after the start show up after this (or within a few seconds)." },
-	{ "format",  "format slot slot",            "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format " DEVN_SDCARD_B " " DEVN_SDCARD_B ". Cards: " DEVN_FORMAT_LIST ". "
+	{ "format",  "format slot slot [exfat]",    "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format " DEVN_SDCARD_B " " DEVN_SDCARD_B ". Cards: " DEVN_FORMAT_LIST ". "
+	                                                                             "FAT32 by default, which every GameCube program reads; add exfat for exFAT (Swiss and other libogc2 programs). "
 	                                                                             "The FlippyDrive and the SD card gcremote was started from are refused." },
-	{ "info",    "info",                        "version, address, cards",       NULL },
+	{ "info",    "info",                        "version, address and data folder", "Also: status." },
 	{ "wget",    "wget [-q] [-O file] url",     "download from the internet",    "http and https (certificates checked; more authorities in .gcremote/cacert.pem). Saves in the current folder." },
 	{ "zip",     "zip [-r] archive.zip file...", "make a zip file",               "-r includes folders with everything in them. Compressed (deflate); every unzip tool reads it." },
 	{ "unzip",   "unzip file.zip [-d folder]",  "unpack a zip file",             "Into the current folder, or the -d folder. Names that would leave the folder are skipped." },
@@ -628,8 +953,8 @@ static const helpentry helptab[] = {
 	{ "bench",   "bench file [MB]",             "card read speed",               "Reads the file (or its first MB megabytes) from the card only, no network, and shows the speed." },
 	{ "screenshot", "screenshot [small | tiny]", "save the TV picture as a PNG", "640x480, in screenshots/ on the card gcremote was started from. small: the same in at most 16 colours, a few KB (name ends in -small.png); tiny: also halved to 320x240 (-tiny.png)." },
 	{ "pad",     "pad key[:ms] ...",            "press controller keys by remote", "Only when [security] remote_pad = on in config.ini. Keys: A B X Y Z START UP DOWN LEFT RIGHT L R, e.g. pad UP UP A or pad START:5000; 150 ms a press and 150 ms between keys, at most 10 s a key and 20 keys. Works like controller 1 (OR-ed with the real pad)." },
-	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether a Game Boy Player is attached and what is in its slot. Only reads; switches nothing on." },
-	{ "log",     "log [lines]",                 "recent activity",               "The same as the list on the TV." },
+	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether the Player is attached and shows current Game Boy read progress without changing modes." },
+	{ "log",     "log [lines]",                 "recent activity",               "The same entries and times as the full TV log." },
 	{ "date",    "date [sync | set YYYY-MM-DD HH:MM | zone [+1 [eu|none]]]", "show or set the clock",
 	                                                                             "The clock is set from the internet when gcremote starts. date sync asks again, date set sets it by hand. "
 	                                                                             "date zone shows or sets the timezone: hours (or minutes) from UTC, and eu for EU summer time. Default: +1 eu (Netherlands). "
@@ -650,17 +975,18 @@ static const helpentry helptab[] = {
 };
 #define NHELP ((int)(sizeof(helptab) / sizeof(helptab[0])))
 
-static const char *help_alias(const char *n)
+static const char *command_name(const char *n)
 {
-	static const char *pairs[][2] = { {"ll","ls"},{"dir","ls"},{"md","mkdir"},{"copy","cp"},{"move","mv"},{"ren","mv"},
-		{"del","rm"},{"xxd","hexdump"},{"md5","md5sum"},{"vim","vi"},{"edit","vi"},{"cls","clear"},{"logout","exit"},{"quit","exit"},{"?","help"} };
+	static const char *pairs[][2] = { {"ll","ls"},{"dir","ls"},{"md","mkdir"},{LV_COPY,"cp"},{LV_MOVE,"mv"},{"ren","mv"},{LV_RENAME,"mv"},
+		{"del","rm"},{LV_DELETE,"rm"},{"xxd","hexdump"},{"md5","md5sum"},{"vim","vi"},{"edit","vi"},{"cls","clear"},
+		{"logout","exit"},{"quit","exit"},{"?","help"},{"devices","cards"},{"status","info"} };
 	for (unsigned i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) if (!strcmp(n, pairs[i][0])) return pairs[i][1];
 	return n;
 }
 
 static int help_one(term *t, const char *name)
 {
-	name = help_alias(name);
+	name = command_name(name);
 	for (int i = 0; i < NHELP; i++) {
 		if (strcmp(helptab[i].name, name)) continue;
 		term_printf(t, "%s\n  %s\n", helptab[i].usage, helptab[i].what);
@@ -688,7 +1014,7 @@ static const manextra mantab[] = {
 	{ "vi", NULL, "vi /" DEVN_SDCARD_B "/swiss.ini", "cat" },
 	{ "md5sum", NULL, "md5sum /" DEVN_FLIPPY "/Games/*.iso\nmd5sum game.iso", "crc32" },
 	{ "crc32", NULL, "crc32 game.iso", "md5sum" },
-	{ "format", NULL, "format " DEVN_SDCARD_B " " DEVN_SDCARD_B, "df, cards" },
+	{ "format", NULL, "format " DEVN_SDCARD_B " " DEVN_SDCARD_B "\nformat " DEVN_SDCARD_SP2 " " DEVN_SDCARD_SP2 " exfat", "df, cards" },
 	{ "log", NULL, "log\nlog 100", "info" },
 	{ "run", NULL, "run /" DEVN_FLIPPY "/Apps/gcremote.dol", "reboot, stop" },
 	{ "man", NULL, "man ls\nman vi", "help" },
@@ -865,7 +1191,7 @@ static void cmd_man(cmdctx *c)
 {
 	if (c->argc < 2) { term_puts(c->t, "What manual page do you want?\nFor example, try 'man man'.\n"); return; }
 	for (int a = 1; a < c->argc; a++) {
-		const char *name = help_alias(c->argv[a]);
+		const char *name = command_name(c->argv[a]);
 		if (!strcmp(c->argv[a], "man")) name = "man";
 		const helpentry *h = NULL;
 		for (int i = 0; i < NHELP; i++) if (!strcmp(helptab[i].name, name)) h = &helptab[i];
@@ -889,8 +1215,10 @@ static void cmd_help(cmdctx *c)
 		return;
 	}
 	/* one command per line, so it fits a phone screen */
-	for (int i = 0; i < NHELP; i++) term_printf(c->t, "%-8s %s\n", helptab[i].name, helptab[i].what);
-	term_puts(c->t, "man command: the full manual. Cards: ls / shows them (" DEVN_FLIPPY ", " DEVN_SDCARD_A ", " DEVN_MEMCARD_A ", " DEVN_DISC "...). Tab completes names.\n");
+	for (int i = 0; i < NHELP; i++)
+		term_printf(c->t, c->t->crlf && !c->t->cap ? THEME_BG(THEME_SLATE) THEME_FG(THEME_MINT) "%-10s" THEME_RESET " %s\n" : "%-10s %s\n",
+		            helptab[i].name, helptab[i].what);
+	term_puts(c->t, "Use man command for the manual, devices for device status, and ls / for folders. Tab completes names.\n");
 }
 
 static void cmd_log(cmdctx *c)
@@ -978,17 +1306,88 @@ static void cmd_config(term *t, int argc, char **argv)
 
 #define PIPE_MAX (1024 * 1024)
 
+static int has_word(const char *s) { return s[strspn(s, " \t")] != 0; }
+
+static int shell_run_redirect(term *t, char *line)
+{
+	char quote = 0, *end = NULL, *target = NULL;
+	int append = 0;
+	for (char *p = line; *p; p++) {
+		if (shell_protected(&p, &quote)) continue;
+		if (*p == '<' || (*p == '>' && end)) {
+			term_err(t, "use one output redirection: > file or >> file\n");
+			return 0;
+		}
+		if (*p == '>') {
+			end = p;
+			append = p[1] == '>';
+			p += append;
+			target = p + 1;
+		}
+	}
+	if (!end) return shell_run_one(t, line);
+	*end = 0;
+	char *args[2], path[PATH_MAX_LEN], rest[PATH_MAX_LEN], backing[PATH_MAX_LEN];
+	if (!has_word(line) || split_words(target, args, 2, NULL) != 1 || !args[0][0] ||
+	    join_path(t->s->cwd, args[0], path) < 0) {
+		term_err(t, "usage: command > file or command >> file\n");
+		return 0;
+	}
+	flippyfileinfo *fi = memalign(32, sizeof(*fi));
+	shell_output out = { .buf = memalign(32, 4096) };
+	if (!out.buf || !fi) {
+		term_err(t, "%s: out of memory\n", path);
+		free(out.buf);
+		free(fi);
+		return 0;
+	}
+	ST_LOCK();
+	int dev = split_path(path, rest);
+	int r = FLIPPY_RESULT_WRITE_PROTECTED;
+	if (dev >= 0 && (devices[dev].kind == DEV_FLIPPY || devices[dev].kind == DEV_FAT) &&
+	    !vmc_resolve(dev, rest, backing)) {
+		s64 size = append ? x_storage_filesize(dev, rest) : 0;
+		if (size > UINT32_MAX) r = FLIPPY_RESULT_DENIED;
+		else {
+			out.off = size > 0 ? (u32)size : 0;
+			r = x_open(path, &out.vf, fi, 1, out.off);
+		}
+	}
+	ST_UNLOCK();
+	int exit_shell = 0;
+	if (r) term_err(t, "%s: %s\n", path, errtext(r));
+	else {
+		int xf = xfer_begin();
+		t->output = &out;
+		exit_shell = shell_run_one(t, line);
+		t->output = NULL;
+		output_flush(&out);
+		if (v_close(&out.vf) || out.error) term_err(t, "%s: write error\n", path);
+		xfer_end(xf);
+		free_dirty();
+	}
+	free(fi);
+	free(out.buf);
+	return exit_shell;
+}
+
 /* "a | b | c": the output of each command is the input of the next (head, tail, grep, wc, sort, cat) */
 static int shell_run_pipe(term *t, char *seg)
 {
 	char *stage[8];
-	int n = 0, quote = 0;
+	int n = 0;
+	char quote = 0;
 	stage[n++] = seg;
-	for (char *p = seg; *p && n < 8; p++) {
-		if (*p == '"') quote = !quote;
-		else if (*p == '\\' && p[1]) p++;
-		else if (!quote && *p == '|') { *p = 0; stage[n++] = p + 1; }
+	for (char *p = seg; *p; p++) {
+		if (shell_protected(&p, &quote)) continue;
+		if (*p == '|') {
+			if (n == 8) { term_err(t, "too many pipeline stages\n"); return 0; }
+			*p = 0;
+			stage[n++] = p + 1;
+		}
 	}
+	for (int i = 0; i < n; i++)
+		if (!has_word(stage[i])) { term_err(t, "empty pipeline stage\n"); return 0; }
 	char *in = NULL;
 	int inlen = 0, end = 0;
 	for (int i = 0; i < n && !end && !t->closed; i++) {
@@ -1002,7 +1401,8 @@ static int shell_run_pipe(term *t, char *seg)
 		}
 		t->pin = in;
 		t->pinlen = inlen;
-		end = shell_run_one(t, stage[i]);
+		t->failed = 0;
+		end = shell_run_redirect(t, stage[i]);
 		t->cap = NULL;
 		t->pin = NULL;
 		free(in);
@@ -1095,6 +1495,7 @@ static void cmd_text(cmdctx *c)
 	const char *pat = NULL;
 	for (; i < c->argc && c->argv[i][0] == '-' && c->argv[i][1]; i++) {
 		const char *o = c->argv[i];
+		if (!strcmp(cmd, "tail") && !strcmp(o, "-f")) { term_err(c->t, "tail -f needs a file, not a pipe\n"); return; }
 		if (!strcmp(o, "-n") && strcmp(cmd, "grep") && i + 1 < c->argc) nlines = atoi(c->argv[++i]);
 		else if (isdigit((unsigned char)o[1])) nlines = atoi(o + 1);
 		else for (const char *q = o + 1; *q; q++) {
@@ -1121,27 +1522,30 @@ static void cmd_text(cmdctx *c)
 	}
 }
 
-/* Runs a command line: commands separated by ; run one after another, && only while they work.
- * (Commands report failures on screen; && stops after a command printed an error line.) */
 static int shell_run(term *t, char *line)
 {
 	char *p = line;
-	int skip = 0;                                  /* after a failed command joined by &&: skip until the next ; */
-	while (*p) {
+	char op = ';';
+	t->failed = 0;
+	while (has_word(p)) {
 		char *seg = p;
-		int quote = 0, andand = 0;
+		char quote = 0, next = ';';
 		while (*p) {
-			if (*p == '"') quote = !quote;
-			else if (*p == '\\' && p[1]) { p += 2; continue; }
-			else if (!quote && *p == ';') { *p++ = 0; break; }
-			else if (!quote && *p == '&' && p[1] == '&') { *p = 0; p += 2; andand = 1; break; }
+			if (shell_protected(&p, &quote)) { p++; continue; }
+			if (*p == ';') { *p++ = 0; break; }
+			if ((*p == '&' || *p == '|') && p[1] == *p) { next = *p; *p = 0; p += 2; break; }
 			p++;
 		}
-		if (!skip) {
+		if (quote || !has_word(seg) || (next != ';' && !has_word(p))) {
+			term_err(t, "shell syntax error\n");
+			t->failed = 2;
+			break;
+		}
+		if (op == ';' || (op == '&' && !t->failed) || (op == '|' && t->failed)) {
 			t->failed = 0;
 			if (shell_run_pipe(t, seg)) return 1;
-			if (andand && t->failed) skip = 1;
-		} else if (!andand) skip = 0;                /* this skipped command ended at a ; */
+		}
+		op = next;
 	}
 	return 0;
 }
@@ -1150,39 +1554,54 @@ static int shell_run(term *t, char *line)
 static int shell_run_one(term *t, char *line)
 {
 	char *argv[40];
-	int argc = split_words(line, argv, 40);
+	u8 wild[LINE_MAX_LEN];
+	int argc = split_words(line, argv, 40, wild);
+	if (argc < 0) { term_err(t, "too many arguments\n"); return 0; }
 	if (!argc) return 0;
-	cmdctx c = { t, t->s, argc, argv };
-	const char *cmd = argv[0];
+	cmdctx c = { t, t->s, argc, argv, line, wild };
+	int long_ls = !strcmp(argv[0], "ll");
+	const char *cmd = command_name(argv[0]);
 	session *s = t->s;
 
 	/* "command --help" or "command -h": help for that command, whatever it is */
 	for (int i = 1; i < argc; i++) {
-		if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+		int human = !strcmp(cmd, "ls") || !strcmp(cmd, "du") || !strcmp(cmd, "df");
+		if (!strcmp(argv[i], "--help") || (!human && !strcmp(argv[i], "-h"))) {
 			if (!help_one(t, cmd)) term_err(t, "%s: unknown command (try help)\n", cmd);
 			return 0;
 		}
 	}
-	if (!strcmp(cmd, "exit") || !strcmp(cmd, "logout") || !strcmp(cmd, "quit")) return 1;
-	else if (!strcmp(cmd, "help") || !strcmp(cmd, "?")) cmd_help(&c);
+	if (!strcmp(cmd, "exit")) return 1;
+	else if (!strcmp(cmd, "help")) cmd_help(&c);
 	else if (!strcmp(cmd, "man")) cmd_man(&c);
-	else if (!strcmp(cmd, "ls") || !strcmp(cmd, "dir")) cmd_ls(&c);
-	else if (!strcmp(cmd, "ll")) { argv[argc++] = "-l"; c.argc = argc; cmd_ls(&c); }
+	else if (!strcmp(cmd, "ls")) {
+		if (long_ls && argc >= (int)(sizeof(argv) / sizeof(argv[0]))) term_err(t, "ll: too many arguments\n");
+		else { if (long_ls) argv[c.argc++] = "-l"; cmd_ls(&c); }
+	}
 	else if (!strcmp(cmd, "cd")) cmd_cd(&c);
 	else if (!strcmp(cmd, "pwd")) term_printf(t, "%s\n", s->cwd);
 	else if (!strcmp(cmd, "echo")) { for (int i = 1; i < argc; i++) term_printf(t, "%s%s", argv[i], i + 1 < argc ? " " : ""); term_puts(t, "\n"); }
 	else if (!strcmp(cmd, "cat") && argc == 1 && t->pin) term_write(t, t->pin, t->pinlen);
-	else if (!strcmp(cmd, "cat")) { for (int i = 1; i < argc; i++) show_file(&c, argv[i], 0, 0, 0, 0); }
+	else if (!strcmp(cmd, "cat")) {
+		if (argc == 1) term_err(t, "usage: cat file... or command | cat\n");
+		for (int i = 1; i < argc; i++) show_file(&c, argv[i], 0, 0, 0, 0, NULL);
+	}
 	else if (!strcmp(cmd, "grep") || !strcmp(cmd, "wc") || !strcmp(cmd, "sort") || ((!strcmp(cmd, "head") || !strcmp(cmd, "tail")) && t->pin)) cmd_text(&c);
 	else if (!strcmp(cmd, "head") || !strcmp(cmd, "tail")) {
 		u32 n = 10;
-		int i = 1;
-		if (i + 1 < argc && !strcmp(argv[i], "-n")) { n = atoi(argv[i + 1]); i += 2; }
-		else if (i < argc && argv[i][0] == '-' && isdigit((unsigned char)argv[i][1])) { n = atoi(argv[i] + 1); i++; }
+		int i = 1, follow = 0;
+		for (; i < argc; i++) {
+			if (!strcmp(argv[i], "-f") && cmd[0] == 't') follow = 1;
+			else if (i + 1 < argc && !strcmp(argv[i], "-n")) n = atoi(argv[++i]);
+			else if (argv[i][0] == '-' && isdigit((u8)argv[i][1])) n = atoi(argv[i] + 1);
+			else break;
+		}
 		if (i >= argc) term_err(t, "usage: %s [-n lines] file\n", cmd);
-		for (; i < argc; i++) show_file(&c, argv[i], cmd[0] == 'h' ? 1 : 2, n ? n : 10, 0, 0);
+		else if (follow && i + 1 != argc) term_err(t, "tail -f needs exactly one file\n");
+		else if (follow) follow_file(&c, argv[i], n ? n : 10);
+		else for (; i < argc; i++) show_file(&c, argv[i], cmd[0] == 'h' ? 1 : 2, n ? n : 10, 0, 0, NULL);
 	}
-	else if (!strcmp(cmd, "hexdump") || !strcmp(cmd, "xxd")) {
+	else if (!strcmp(cmd, "hexdump")) {
 		u32 off = 0, len = 256;
 		int i = 1;
 		while (i + 1 < argc && argv[i][0] == '-') {
@@ -1191,21 +1610,25 @@ static int shell_run_one(term *t, char *line)
 			i += 2;
 		}
 		if (i >= argc) term_err(t, "%s", "usage: hexdump [-s offset] [-n length] file   (default: first 256 bytes)\n");
-		else show_file(&c, argv[i], 3, 0, off, len);
+		else show_file(&c, argv[i], 3, 0, off, len, NULL);
 	}
-	else if (!strcmp(cmd, "md5sum") || !strcmp(cmd, "md5")) { if (argc < 2) term_err(t, "%s", "usage: md5sum file...\n"); cmd_sum(&c, 1); }
+	else if (!strcmp(cmd, "md5sum")) { if (argc < 2) term_err(t, "%s", "usage: md5sum file...\n"); cmd_sum(&c, 1); }
 	else if (!strcmp(cmd, "crc32")) { if (argc < 2) term_err(t, "%s", "usage: crc32 file...\n"); cmd_sum(&c, 0); }
-	else if (!strcmp(cmd, "cp") || !strcmp(cmd, "copy")) cmd_cpmv(&c, 0);
-	else if (!strcmp(cmd, "mv") || !strcmp(cmd, "move") || !strcmp(cmd, "ren")) cmd_cpmv(&c, 1);
-	else if (!strcmp(cmd, "rm") || !strcmp(cmd, "del")) cmd_rm(&c, 0);
+	else if (!strcmp(cmd, "cp")) cmd_cpmv(&c, 0);
+	else if (!strcmp(cmd, "mv")) cmd_cpmv(&c, 1);
+	else if (!strcmp(cmd, "rm")) cmd_rm(&c, 0);
 	else if (!strcmp(cmd, "rmdir")) cmd_rm(&c, 1);
-	else if (!strcmp(cmd, "mkdir") || !strcmp(cmd, "md")) cmd_mkdir(&c);
+	else if (!strcmp(cmd, "mkdir")) cmd_mkdir(&c);
 	else if (!strcmp(cmd, "touch")) cmd_touch(&c);
-	else if (!strcmp(cmd, "vi") || !strcmp(cmd, "vim") || !strcmp(cmd, "edit")) {
+	else if (!strcmp(cmd, "vi")) {
 		if (argc != 2) term_err(t, "%s", "usage: vi file\n");
 		else { char path[PATH_MAX_LEN]; if (!resolve(&c, argv[1], path)) vi_edit(t, path); }
 	}
-	else if (!strcmp(cmd, "df")) cmd_df(&c);
+	else if (!strcmp(cmd, "df")) {
+		if (argc == 1 || (argc == 2 && !strcmp(argv[1], "-h"))) cmd_df(&c);
+		else term_err(t, "usage: df [-h]\n");
+	}
+	else if (!strcmp(cmd, "find") || !strcmp(cmd, "du")) cmd_walk(&c, cmd[0] == 'd');
 	else if (!strcmp(cmd, "cards")) site_cards(s);
 	else if (!strcmp(cmd, "rescan")) { v_rescan(); site_info(s); }
 	else if (!strcmp(cmd, "info")) site_info(s);
@@ -1247,7 +1670,7 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "unzip")) cmd_unzip(&c);
 	else if (!strcmp(cmd, "zip")) cmd_zip(&c);
 	else if (!strcmp(cmd, "backup")) cmd_backup(&c);
-	else if (!strcmp(cmd, "clear") || !strcmp(cmd, "cls")) term_puts(t, "\x1b[2J\x1b[H");
+	else if (!strcmp(cmd, "clear")) term_puts(t, "\x1b[2J\x1b[H");
 	else if (!strcmp(cmd, "passwd")) cmd_passwd(t);
 	else if (!strcmp(cmd, "config")) cmd_config(t, argc, argv);
 	else if (!strcmp(cmd, "restart")) {
@@ -1316,7 +1739,7 @@ static void rl_complete(term *t, char *buf, int *len, int *pos, const char *prom
 		int n = 0;
 		for (int k = plen; k < common && n < 280; k++) {
 			char ch = first->name[k];
-			if (ch == ' ') add[n++] = '\\';
+			if (strchr(" \t\\'\"|&;<>*", ch)) add[n++] = '\\';
 			add[n++] = ch;
 		}
 		if (matches == 1) add[n++] = first->isdir ? '/' : ' ';
@@ -1399,11 +1822,15 @@ static int shell_readline(term *t, const char *prompt, char *buf)
 static void shell_loop(term *t)
 {
 	session *s = t->s;
-	term_printf(t, "gcremote v%s%s shell on GameCube %s. Type help for commands.\n", VERSION, BUILD_MARK, localip);
+	term_printf(t, THEME_BG(THEME_SLATE) THEME_FG(THEME_TEXT) " gcremote v%s%s " THEME_RESET " SSH %s | help: commands\n",
+	            VERSION, BUILD_MARK, localip);
 	update_ask(t);
-	char line[LINE_MAX_LEN], prompt[PATH_MAX_LEN + 64];
+	char line[LINE_MAX_LEN], prompt[PATH_MAX_LEN + 96];
 	for (;;) {
-		snprintf(prompt, sizeof(prompt), "\x1b[36;1mgc\x1b[37m:\x1b[33;1m%s\x1b[37;0m$ ", s->cwd);
+		char folder[PATH_MAX_LEN];
+		snprintf(folder, sizeof(folder), "%s", s->cwd);
+		for (char *p = folder; *p; p++) if ((unsigned char)*p < 32 || (unsigned char)*p == 127) *p = '?';
+		snprintf(prompt, sizeof(prompt), THEME_BG(THEME_SLATE) THEME_FG(THEME_TEXT) "gcremote:%s" THEME_FG(THEME_MINT) "$" THEME_RESET " ", folder);
 		int n = shell_readline(t, prompt, line);
 		if (n < 0) break;
 		s->in_cmd = 1;

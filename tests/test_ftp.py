@@ -551,6 +551,7 @@ def test_copy_format(f):
     refused("format without confirmation", lambda: f.sendcmd("SITE FORMAT sda"))
     refused("format with wrong confirmation", lambda: f.sendcmd(("SITE FORMAT " + D.SDCARD_A + " " + D.SDCARD_SP2)))
     refused("format unknown slot", lambda: f.sendcmd("SITE FORMAT xyz xyz"))
+    refused("format with an unknown file system", lambda: f.sendcmd("SITE FORMAT " + D.SDCARD_A + " " + D.SDCARD_A + " ntfs"))
     check("sda untouched by refused formats", os.path.isdir(disk("sda", "t1")))
     check("alive after copy/format tests", f.voidcmd("NOOP").startswith("200"))
 

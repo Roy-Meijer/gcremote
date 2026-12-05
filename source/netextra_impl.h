@@ -100,6 +100,7 @@ static void clock_set_local(u32 local_unix, const char *source)
 	if (__SYS_GetRTC(&rtc) == 1) SYS_SetCounterBias((local_unix - DIFF_1970_2000) - rtc);
 #endif
 	clock_synced = now_ms() ? now_ms() : 1;
+	log_warning_resolved(WARN_CLOCK);
 	snprintf(clock_source, sizeof(clock_source), "%s", source);
 	time_t t = local_unix;
 	struct tm m;
@@ -222,7 +223,7 @@ static int clock_sync(void)
 	for (unsigned i = 0; i < 2 && !used; i++)
 		if (!ntp_query(inet_addr(fixed[i]), NTP_PORT, &utc)) used = fixed[i];
 #endif
-	if (!used) { log_warn(LS_CLOCK, "no time server answered"); return -1; }
+	if (!used) { log_warning(WARN_CLOCK, LS_CLOCK, "no time server answered"); return -1; }
 	if (tz_auto) tz_lookup();
 	char src[48];
 	snprintf(src, sizeof(src), "internet, %s", used);

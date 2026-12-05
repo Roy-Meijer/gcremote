@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SSH tests with the real OpenSSH client against the host build. usage: test_ssh.py <run dir>"""
 import devnames as D
-import hashlib, os, re, shutil, subprocess, sys, time
+import hashlib, os, re, select, shutil, socket, subprocess, sys, time
 
 RUN = sys.argv[1]
 PORT = str(int(os.environ.get("FTP_PORT", "2121")) + 1)
@@ -44,18 +44,131 @@ def interactive(keys, pw=None, waits=None):
     return p.returncode, out.decode(errors="replace")
 
 
+def shell_features():
+    flippy = "/" + D.FLIPPY + "/shell-features"
+    sd = "/" + D.SDCARD_A
+
+    def run(cmd):
+        return sshcmd(cmd, timeout=15)
+
+    rc, out, err = run("no-such-command")
+    check("unknown command returns a failed SSH exit status", rc != 0 and rc != 255, (rc, out, err))
+    rc, out, err = run("cd /does-not-exist && echo skipped || echo recovered")
+    check("&& and || use the preceding command status", rc == 0 and "recovered\n" in out and "skipped" not in out, (rc, out, err))
+    rc, out, err = run("echo hit | grep miss")
+    check("SSH returns the final pipeline status", rc == 1 and not out, (rc, out, err))
+    rc, out, err = run(r"""echo 'it \ has ; || | && > signs' && echo next""")
+    check("single quotes protect operators and backslashes", (rc, out) == (0, "it \\ has ; || | && > signs\nnext\n"), (rc, out, err))
+
+    sav = f"'{flippy}/RAREDKC1 [A5NP01].sav'"
+    rom = f"'{flippy}/RAREDKC1 [A5NP01].gba'"
+    rc, out, err = run(f"mkdir {flippy} && echo discarded > {sav} && echo save > {sav} && echo more >> {sav} && echo rom > {rom} && cat {sav}")
+    check("redirection truncates, appends, and keeps quoted paths intact", (rc, out) == (0, "save\nmore\n"), (rc, out, err))
+    rc, out, err = run(f"echo keep | grep keep > {sd}/filtered.txt && cat {sd}/filtered.txt")
+    check("pipeline output redirects to SD without terminal formatting", (rc, out) == (0, "keep\n"), (rc, out, err))
+    run(f"""echo completed > "{sd}/game's note.txt" """)
+    rc, out, err = run(f"cd {flippy} && ls *.sav && md5sum *.sav && cp 'RAREDKC1 [A5NP01]'.* {sd}/")
+    check("ls, checksum, and cp expand * and keep game ID brackets literal",
+          rc == 0 and "RAREDKC1 [A5NP01].sav" in out and hashlib.md5(b"save\nmore\n").hexdigest() in out
+          and open(os.path.join(RUN, "sda:", "RAREDKC1 [A5NP01].gba"), "rb").read() == b"rom\n", (rc, out, err))
+    rc, out, err = run(f"cd {flippy} && ls '*.sav'")
+    check("quoted wildcard stays literal", rc != 0 and "no such file" in out, (rc, out, err))
+    rc, out, err = run(f"find {flippy} -maxdepth 1 -name '*.sav' -type f")
+    check("find filters by depth, file type and name", (rc, out) == (0, sav.strip("'") + "\n"), (rc, out, err))
+
+    with open(os.path.join(RUN, "flippyroot", "shell-features", "slow.bin"), "wb") as file:
+        file.write(bytes(512 * 1024))
+    rc, out, err = run(f"rescan && ls -lh {flippy}/slow.bin && du -sh {flippy} && df -h")
+    check("ls -lh, du -sh and df -h report readable units rather than help",
+          rc == 0 and len(re.findall(r"512(?:\.\d+)? KB", out)) >= 2 and "Free" in out, (rc, out, err))
+    rc, out, err = run(f"cp {flippy}/slow.bin {sd}/quiet.bin")
+    check("scripted copy stays quiet", rc == 0 and not out, (rc, out, err))
+
+    proc = subprocess.Popen(["ssh", "-tt"] + OPTS + NOPW + ["gc@127.0.0.1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    transcript = bytearray()
+    prompt = b"$\x1b[0m "
+
+    def until(token, start=0):
+        deadline = time.monotonic() + 8
+        while token not in transcript[start:] and time.monotonic() < deadline:
+            if not select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                break
+            data = os.read(proc.stdout.fileno(), 8192)
+            if not data:
+                break
+            transcript.extend(data)
+        return token in transcript[start:]
+
+    def send(data):
+        proc.stdin.write(data)
+        proc.stdin.flush()
+
+    try:
+        if not until(prompt):
+            check("interactive SSH prompt", False, transcript)
+            return
+        start = len(transcript)
+        send(f"cat {sd}/game\t\r".encode())
+        check("Tab completion quotes apostrophes in filenames", until(b"\r\ncompleted\r\n", start), transcript[start:])
+        until(prompt, start)
+        start = len(transcript)
+        send(f"cp {flippy}/slow.bin {sd}/meter.bin\r".encode())
+        check("interactive copy shows measured intermediate progress",
+              until(b"(100%)", start) and re.search(rb"\([1-9][0-9]?%\)", transcript[start:]), transcript[start:])
+        until(prompt, start)
+        start = len(transcript)
+        send(f"tail -f {sd}/filtered.txt\r".encode())
+        if until(b"\r\nkeep\r\n", start):
+            with open(os.path.join(RUN, "sda:", "filtered.txt"), "a") as file:
+                file.write("more from append\n")
+            check("tail -f streams new bytes without rerunning the command", until(b"more from append\r\n", start), transcript[start:])
+            start = len(transcript)
+            send(b"\x03")
+            check("Ctrl-C leaves follow mode without closing the shell", until(prompt, start), transcript[start:])
+        else:
+            check("tail -f prints initial lines", False, transcript[start:])
+        send(b"exit\r")
+        proc.wait(timeout=8)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+if len(sys.argv) > 2 and sys.argv[2] == "--features":
+    shell_features()
+    print(f"\nSSH shell features: {passes} passed, {len(fails)} failed")
+    sys.exit(bool(fails))
+
+
 # no password set: logs in without one
 def conf_pw():
     import re
     m = re.search(r"^password = (.*)$", open(os.path.join(RUN, "flippyroot/.gcremote/config.ini")).read(), re.M)
     return m.group(1).strip() if m else None
 check("no password at start", conf_pw() == "")
+log_path = os.path.join(RUN, "server.log")
+start = os.path.getsize(log_path)
+with socket.create_connection(("127.0.0.1", int(PORT)), timeout=5) as check_socket:
+    check_socket.shutdown(socket.SHUT_WR)
+    while check_socket.recv(4096):
+        pass
+with open(log_path, "rb") as log_file:
+    log_file.seek(start)
+    recent = log_file.read()
+check("a TCP check closing before SSH login is not a socket error",
+      b"closed the connection before login" in recent and b"handshake ended: socket error" not in recent, recent)
 rc, out, err = sshcmd("pwd")
 check("login without password or key", rc == 0 and out.strip() == "/", (rc, out, err))
+rc, out, err = sshcmd("status; devices --help; help delete")
+check("matching shell aliases work and SSH exec stays plain",
+      rc == 0 and "data flippy:/.gcremote" in out and "show devices and their state" in out and "delete files" in out and "\x1b" not in out, (rc, out, err))
 rc, out, err = sshcmd("pwd", pw="anything")
 check("any password is fine while none is set", rc == 0, (rc, err))
 # set one with passwd
 rc, out = interactive(["passwd\r", "secret1\r", "secret1\r", "exit\r"])
+check("interactive shell uses mint for the branded prompt", "gcremote:/" in out and "\x1b[38;2;111;208;140m$" in out)
 check("passwd sets a password", "assword set" in out, out[-300:])
 check("password saved in config.ini", conf_pw() == "secret1")
 rc, out, err = sshcmd("pwd")

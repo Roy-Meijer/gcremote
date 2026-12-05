@@ -83,6 +83,16 @@ static int ssh_load_keys(void)
 
 /* ---------- wolfSSH callbacks ---------- */
 
+static int ssh_io_failed(term *t, int error)
+{
+	if (!error || error == EPIPE || error == ECONNRESET || error == ENOTCONN || error == ECONNABORTED) {
+		t->ssh_peer_closed = 1;
+		return WS_CBIO_ERR_CONN_CLOSE;
+	}
+	t->ssh_io_error = error;
+	return WS_CBIO_ERR_GENERAL;
+}
+
 static int ssh_io_recv(WOLFSSH *ssh, void *buf, word32 sz, void *ctx)
 {
 	term *t = ctx;
@@ -90,24 +100,36 @@ static int ssh_io_recv(WOLFSSH *ssh, void *buf, word32 sz, void *ctx)
 	for (;;) {
 		if (quitting && t->io_wait < 0) return WS_CBIO_ERR_CONN_CLOSE;   /* bounded waits end by themselves */
 		int left = t->io_wait < 0 ? 1000 : t->io_wait - (int)diff_msec(start, gettime());
-		if (left <= 0) return WS_CBIO_ERR_WANT_READ;
+		if (left <= 0 && t->io_wait) return WS_CBIO_ERR_WANT_READ;
 		if (left > 1000) left = 1000;
 		fd_set rf;
 		FD_ZERO(&rf);
 		FD_SET(t->sock, &rf);
 		struct timeval tv = { left / 1000, (left % 1000) * 1000 };
-		if (net_select(t->sock + 1, &rf, NULL, NULL, &tv) <= 0) continue;
+		if (net_select(t->sock + 1, &rf, NULL, NULL, &tv) <= 0) {
+			if (!t->io_wait) return WS_CBIO_ERR_WANT_READ;
+			continue;
+		}
 		int r = net_recv(t->sock, buf, sz, 0);
+		int error = r < 0 ?
+#ifdef GCREMOTE_HOST
+			errno
+#else
+			-r
+#endif
+			: 0;
 		gcremote_entropy_add((u32)gettime());
 		if (r > 0) { net_count_rx((unsigned)r); return r; }
-		return r == 0 ? WS_CBIO_ERR_CONN_CLOSE : WS_CBIO_ERR_GENERAL;
+		if (r < 0 && (error == EINTR || error == EAGAIN || error == EWOULDBLOCK)) continue;
+		return ssh_io_failed(t, error);
 	}
 }
 
 static int ssh_io_send(WOLFSSH *ssh, void *buf, word32 sz, void *ctx)
 {
 	term *t = ctx;
-	return send_all(t->sock, buf, sz) < 0 ? WS_CBIO_ERR_CONN_CLOSE : (int)sz;
+	int r = send_all(t->sock, buf, sz);
+	return r < 0 ? ssh_io_failed(t, -r) : (int)sz;
 }
 
 static int ssh_userauth(byte type, WS_UserAuthData *d, void *ctx)
@@ -193,12 +215,12 @@ static void ssh_finish(term *t, int status)
 
 /* ---------- sessions ---------- */
 
-static void ssh_session(session *s)
+static int ssh_session(session *s)
 {
 	term *t = calloc(1, sizeof(term));
-	if (!t) return;
+	if (!t) { log_c_err(s, "out of memory"); return 0; }
 	WOLFSSH *ssh = wolfSSH_new(ssh_ctx);
-	if (!ssh) { free(t); log_c_err(s, "out of memory"); return; }
+	if (!ssh) { free(t); log_c_err(s, "out of memory"); return 0; }
 	t->s = s;
 	t->sock = s->ctrl;
 	t->cols = 80;
@@ -219,11 +241,17 @@ static void ssh_session(session *s)
 	while ((r = wolfSSH_accept(ssh)) != WS_SUCCESS) {
 		int err = wolfSSH_get_error(ssh);
 		if ((err == WS_WANT_READ || err == WS_WANT_WRITE) && diff_msec(t0, gettime()) < 60000 && !quitting) continue;
-		log_c(s, "handshake ended: %s", wolfSSH_get_error_name(ssh));
+		if (t->ssh_io_error) log_c_err(s, "handshake I/O failed: %s", strerror(t->ssh_io_error));
+		else if (t->ssh_peer_closed) log_c(s, "%s closed the connection before login", s->peer);
+		else if (!quitting) {
+			if (err == WS_WANT_READ || err == WS_WANT_WRITE) log_c(s, "%s timed out before login", s->peer);
+			else log_c(s, "handshake ended: %s", wolfSSH_get_error_name(ssh));
+		}
 		wolfSSH_free(ssh);
 		free(t);
-		return;
+		return 0;
 	}
+	log_c(s, "%s connected", s->peer);
 	u32 hs_ms = diff_msec(t0, gettime());
 	WS_SessionType type = wolfSSH_GetSessionType(ssh);
 	if (ssh->widthChar >= 20) t->cols = ssh->widthChar;
@@ -240,7 +268,7 @@ static void ssh_session(session *s)
 		if (!strncmp(cmd, "scp ", 4)) scp_serve(t, cmd + 4);       /* the classic SCP protocol */
 		else shell_run(t, cmd);
 		s->in_cmd = 0;
-		ssh_finish(t, 0);
+		ssh_finish(t, t->failed);
 	} else if (type == WOLFSSH_SESSION_SHELL || type == WOLFSSH_SESSION_TERMINAL) {
 		s->svc = "Shell";
 		{ char tm[24]; log_c(s, "%s opened a shell (handshake %s)", s->peer, fmt_time(tm, hs_ms)); }
@@ -259,6 +287,7 @@ static void ssh_session(session *s)
 	wolfSSH_shutdown(ssh);
 	wolfSSH_free(ssh);
 	free(t);
+	return 1;
 }
 
 static void *ssh_thread(void *arg)
@@ -267,11 +296,10 @@ static void *ssh_thread(void *arg)
 	for (;;) {
 		LWP_SemWait(s->wake);
 		s->svc = "SSH";
-		log_c(s, "%s connected", s->peer);
-		ssh_session(s);
+		int connected = ssh_session(s);
 		close_gently(s->ctrl);
 		s->svc = LS_SSH;                                          /* the session ends under the tag it began with */
-		log_c(s, "%s disconnected", s->peer);
+		if (connected) log_c(s, "%s disconnected", s->peer);
 		LWP_MutexLock(sess_lock);
 		s->active = 0;
 		LWP_MutexUnlock(sess_lock);
@@ -346,7 +374,7 @@ static int ssh_start_now(void)
 	}
 	lwp_t th;
 	if (start_thread(&th, ssh_accept_thread, NULL, 32 * 1024, "the SSH listener")) return -1;
-	log_info(LS_SSH, "ready");                                  /* the key is on the settings page and in SITE INFO */
+	log_info(LS_SSH, "ready");                                  /* fingerprint is on Status and in SITE INFO */
 	return 0;
 }
 
@@ -359,20 +387,20 @@ static void cmd_passwd(term *t)
 	int n = 0;
 	for (int round = 0; round < 2; round++) {
 		char *dst = round ? b : a;
-		term_puts(t, round ? "Again: " : "New password (4 or more characters, or just Enter for none): ");
+		term_puts(t, round ? "Again: " : "New password (Enter for none): ");
 		n = 0;
 		for (;;) {
 			int k = term_key(t);
 			if (k < 0 || k == 3) { term_puts(t, "\n"); return; }
 			if (k == '\r' || k == '\n') break;
 			if ((k == 127 || k == 8) && n) { n--; continue; }
-			if (k >= 32 && k < 127 && n < 62) dst[n++] = k;
+			if (k >= 32 && k < 127 && n < (int)sizeof(a) - 1) dst[n++] = k;
 		}
 		dst[n] = 0;
 		term_puts(t, "\n");
 	}
 	if (strcmp(a, b)) { term_err(t, "%s", "They differ, nothing changed.\n"); return; }
-	if (set_password(a)) term_err(t, "%s", "Not changed: use 4 to 62 characters (and a card must be in).\n");
+	if (set_password(a)) term_err(t, "%s", "Not changed: settings must be writable, and the password cannot contain semicolons or edge spaces.\n");
 	else if (!a[0]) { term_puts(t, "Password removed: FTP and SSH need none now, SMB uses \"" SMB_DEFAULT_PW "\".\n"); log_info(LS_GCREMOTE, "password removed"); }
 	else { term_puts(t, "Password set for FTP, SSH, SFTP and SMB. It is also on the TV.\n"); log_info(LS_GCREMOTE, "password set"); }
 }

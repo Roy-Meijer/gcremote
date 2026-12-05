@@ -1,5 +1,5 @@
 /*
- * config_impl.h - settings: /<card>/.gcremote/config.ini on the card gcremote was started from,
+ * config_impl.h - settings: /<card>/.gcremote/config.ini on the card gcremote was started from or the first card that has them,
  * included into main.c after memcard_impl.h. Missing keys keep their defaults.
  */
 
@@ -81,7 +81,7 @@ static int conf_rename(const char *from, const char *to)
 	int dev = split_path(p1, r1), r;
 	split_path(p2, r2);
 	if (dev < 0) r = -1;
-	else if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
+	else if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename_cached(r1, r2);
 	else {
 		char f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
 		fat_path(dev, r1, f1, sizeof(f1));
@@ -149,7 +149,7 @@ static void conf_migrate(void)
 		int dev = split_path(olddir, r1);
 		split_path(newdir, r2);
 		int r;
-		if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
+		if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename_cached(r1, r2);
 		else {
 			char f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
 			fat_path(dev, r1, f1, sizeof(f1));
@@ -160,39 +160,6 @@ static void conf_migrate(void)
 		else log_info(LS_SETTINGS, "moved %s to %s", olddir, newdir);
 	}
 	if (x_isdir(newdir)) hide_dir(newdir);
-	ST_UNLOCK();
-}
-
-/* A card without settings takes a copy of another card's, so the SSH key stays the same */
-static void conf_adopt(void)
-{
-	char mine[64], src[64], from[PATH_MAX_LEN], to[PATH_MAX_LEN];
-	snprintf(mine, sizeof(mine), "/%s/%s", conf_card, conf_dir);
-	ST_LOCK();
-	for (int i = 0; i < NDEV && !x_isdir(mine); i++) {
-		if (!devices[i].mounted || devices[i].kind > DEV_FAT || !strcmp(devices[i].folder, conf_card)) continue;
-		for (int k = 0; k < 2; k++) {
-			snprintf(src, sizeof(src), "/%s/%s", devices[i].folder, k ? "gcremote" : ".gcremote");
-			dirlist dl = { 0 };
-			if (!x_isdir(src) || x_listdir(src, &dl) || x_mkdir(mine)) { free(dl.e); continue; }
-			hide_dir(mine);
-			for (int j = 0; j < dl.n; j++) {
-				vfile vf;
-				if (dl.e[j].isdir || dl.e[j].size > sizeof(conf_buf)) continue;
-				snprintf(from, sizeof(from), "%s/%s", src, dl.e[j].name);
-				snprintf(to, sizeof(to), "%s/%s", mine, dl.e[j].name);
-				u32 n = (u32)dl.e[j].size;
-				if (x_open(from, &vf, &conf_fi, 0, 0)) continue;
-				int r = n ? x_read(&vf, conf_buf, n, 0) : 0;
-				x_close(&vf);
-				if (r || x_open(to, &vf, &conf_fi, 1, 0)) continue;
-				if ((n && x_write(&vf, conf_buf, n, 0)) | x_close(&vf)) x_delete(to);
-			}
-			free(dl.e);
-			log_info(LS_SETTINGS, "copied from %s to %s", src, mine);
-			break;
-		}
-	}
 	ST_UNLOCK();
 }
 
@@ -246,6 +213,7 @@ static int ini_set(const char *text, const char *section, const char *key, const
 		if (*l == '[') {
 			if (in && !done) {                     /* key missing in its section: add it at the end of it */
 				o += snprintf(out + o, max - o, "%s = %s\n", key, value);
+				if (o >= max) return -1;
 				done = 1;
 			}
 			char *e = strchr(l, ']');
@@ -256,6 +224,7 @@ static int ini_set(const char *text, const char *section, const char *key, const
 				*eq = 0;
 				if (!strcasecmp(ini_trim(l), key)) {
 					o += snprintf(out + o, max - o, "%s = %s\n", key, value);
+					if (o >= max) return -1;
 					done = 1;
 					continue;
 				}
@@ -392,6 +361,7 @@ static void conf_recover(void)
 		if (conf_exists("config.ini.new")) { conf_remove("config.ini.new"); log_info(LS_SETTINGS, "removed a leftover config.ini.new (a change that did not finish)"); }
 		return;
 	}
+	if (sz < 0 && !conf_exists("config.ini.new") && !conf_exists("config.ini.bak")) return;   /* a first start: the defaults, nothing to warn about */
 	const char *what = sz < 0 ? "missing" : "empty";
 	char *buf = malloc(CONF_MAX);
 	if (!buf) return;
@@ -403,7 +373,7 @@ static void conf_recover(void)
 	else if (cut) n = 0;
 	if (n > 0) {
 		if (conf_write_ini((const u8 *)buf, n)) log_err(LS_SETTINGS, "config.ini is %s and %s could not be put back", what, use);
-		else { log_warn(LS_SETTINGS, "config.ini was %s, restored from %s", what, use); conf_src = TV_CONF_RESTORED; }
+		else { log_warning(WARN_HISTORY, LS_SETTINGS, "config.ini was %s, restored from %s", what, use); conf_src = TV_CONF_RESTORED; }
 	} else log_warn(LS_SETTINGS, "config.ini is %s and there is nothing to restore it from (config.ini.new): the defaults are used", what);
 	free(buf);
 }
@@ -416,19 +386,34 @@ static int conf_text(char *buf, int max)
 	return n;
 }
 
-/* changes one setting in config.ini */
-static int conf_set(const char *section, const char *key, const char *value)
+typedef struct { const char *section, *key, *value; } conf_change;
+
+static int conf_set_batch(const conf_change *change, int count)
 {
-	char *in = malloc(CONF_MAX), *out = malloc(CONF_MAX + 256);
+	if (!conf_card[0]) return -1;
+	char *in = malloc(CONF_MAX), *out = malloc(CONF_MAX);
 	int r = -1;
 	if (in && out) {
-		if (conf_text(in, CONF_MAX) < 0) snprintf(in, CONF_MAX, "%s", conf_default);
-		int n = ini_set(in, section, key, value, out, CONF_MAX);
-		if (n > 0) r = conf_write("config.ini", (const u8 *)out, n);
+		ST_LOCK();
+		int have = conf_text(in, CONF_MAX) >= 0;
+		int n = 0;
+		for (int i = 0; have && i < count; i++) {
+			n = ini_set(in, change[i].section, change[i].key, change[i].value, out, CONF_MAX);
+			if (n <= 0) break;
+			char *swap = in; in = out; out = swap;
+		}
+		if (n > 0) r = conf_write("config.ini", (const u8 *)in, n);
+		ST_UNLOCK();
 	}
 	free(in);
 	free(out);
 	return r;
+}
+
+static int conf_set(const char *section, const char *key, const char *value)
+{
+	conf_change change = { section, key, value };
+	return conf_set_batch(&change, 1);
 }
 
 /* ---------- loading ---------- */
@@ -444,7 +429,7 @@ static int conf_ip(const char *v)
 {
 	unsigned a, b, c, d;
 	char x;
-	return sscanf(v, "%u.%u.%u.%u%c", &a, &b, &c, &d, &x) == 4 && a < 256 && b < 256 && c < 256 && d < 256;
+	return sscanf(v, "%u.%u.%u.%u%c", &a, &b, &c, &d, &x) == 4 && a < 256 && b < 256 && c < 256 && d < 256 && (a | b | c | d);
 }
 
 static void conf_apply_name(const char *v);
@@ -454,12 +439,17 @@ static void conf_load(const char *text)
 {
 	char v[96];
 #define B(sec, key, field) if (!ini_get(text, sec, key, v, sizeof(v))) cfg.field = conf_bool(v, cfg.field)
-#define IP(sec, key, field) if (!ini_get(text, sec, key, v, sizeof(v)) && conf_ip(v)) snprintf(cfg.field, sizeof(cfg.field), "%s", v)
+#define IP(key, field) do { \
+	if (!ini_get(text, "network", key, v, sizeof(v)) && v[0]) { \
+		if (conf_ip(v)) snprintf(cfg.field, sizeof(cfg.field), "%s", v); \
+		else log_warn(LS_SETTINGS, "invalid " key ", using %s", cfg.field[0] ? cfg.field : "the gateway"); \
+	} \
+} while (0)
 	B("network", "dhcp", dhcp);
-	IP("network", "address", address);
-	IP("network", "netmask", netmask);
-	IP("network", "gateway", gateway);
-	IP("network", "dns", dns);
+	IP("address", address);
+	IP("netmask", netmask);
+	IP("gateway", gateway);
+	IP("dns", dns);
 	B("ftp", "enabled", ftp);
 	B("ssh", "enabled", ssh);
 	B("smb", "enabled", smb);
@@ -470,37 +460,69 @@ static void conf_load(const char *text)
 	B("backup", "autobackup_saves", save_backup);
 	B("backup", "cache_roms", rom_cache);
 	if (!ini_get(text, "backup", "save_backups_kept", v, sizeof(v)) && isdigit((unsigned char)v[0])) cfg.save_keep = atoi(v);
-	B("memcard", "replace", mc_replace);
 	B("disc", "enabled", disc);
 	if (!ini_get(text, "cards", "sd_sectors", v, sizeof(v))) {
 		int n = atoi(v);
-		if (n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;
+		if (!strcasecmp(v, "auto") || n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;
 	}
 	if (!ini_get(text, "update", "mode", v, sizeof(v))) cfg.update_mode = !strcasecmp(v, "off") ? UPD_OFF : !strcasecmp(v, "auto") ? UPD_AUTO : UPD_PROMPT;
-	B("gba", "enabled", gba);
 	B("security", "remote_pad", remote_pad);
 	if (!ini_get(text, "screen", "margin", v, sizeof(v))) cfg.margin = tv_margin_parse(v, cfg.margin);       /* `auto` or a number 0..15; a number from an earlier build keeps meaning that number */
-	if (!ini_get(text, "gameboy", "player", v, sizeof(v))) cfg.gb_player = !strcasecmp(v, "off") ? 0 : !strcasecmp(v, "gba") ? 1 : 2;
+	if (!ini_get(text, "screen", "video", v, sizeof(v))) {
+		static const char *const modes[] = { "auto", "240p", "480i", "480p", "288p", "576i", "576p" };   /* VID_* order */
+		for (int k = 0; k < 7; k++) if (!strcasecmp(v, modes[k])) cfg.video = k;
+	}
 #undef B
 #undef IP
-	if (!cfg.dhcp && !conf_ip(cfg.address)) { cfg.dhcp = 1; log_warn(LS_SETTINGS, "DHCP is off but there is no address, using DHCP"); }
 	if (!ini_get(text, "network", "name", v, sizeof(v)) && v[0]) conf_apply_name(v);
 	if (!ini_get(text, "clock", "timezone", v, sizeof(v)) && v[0]) conf_apply_timezone(v);
-	if (!ini_get(text, "security", "password", v, sizeof(v))) snprintf(ssh_password, sizeof(ssh_password), "%s", strlen(v) >= 4 ? v : "");
+	ini_get(text, "security", "password", ssh_password, sizeof(ssh_password));
+}
+
+static int conf_data_candidate(int i, int existing)
+{
+	if (!devices[i].mounted || devices[i].kind > DEV_FAT) return 0;
+	char folder[64], probe[96];
+	snprintf(folder, sizeof(folder), "/%s/%s", devices[i].folder, conf_dir);
+	int has_data = x_isdir(folder);
+	if (existing && !has_data) {                                   /* settings from before the folder was hidden count too */
+		char old[64];
+		snprintf(old, sizeof(old), "/%s/gcremote", devices[i].folder);
+		if (!x_isdir(old)) return 0;
+	}
+	if (!existing && !has_data && x_exists(folder)) return 0;
+	if (!has_data) snprintf(folder, sizeof(folder), "/%s", devices[i].folder);
+	snprintf(probe, sizeof(probe), "%s/.gc-test-%08x", folder, (unsigned)gettime());
+	if (x_mkdir(probe)) return 0;
+	if (!x_delete(probe)) return 1;
+	log_warn(LS_SETTINGS, "could not remove the write test folder on %s", devices[i].folder);
+	return 0;
 }
 
 /* Picks the settings card, moves older settings into config.ini and loads it. Before the network. */
 static void conf_init(void)
 {
-	int home = home_dev();
+	/* One set of settings, never copied: the start card's own .gcremote, else the first card that has one,
+	 * else a fresh one on the start card (or the first writable card) */
+	ST_LOCK();
+	int found = 0;
+	if (launch_dev >= 0 && conf_data_candidate(launch_dev, 1)) data_dev = launch_dev, found = 1;
+	for (int k = 0; k < NDEV && data_dev < 0; k++)
+		if (dev_order[k] != launch_dev && conf_data_candidate(dev_order[k], 1)) data_dev = dev_order[k], found = 1;
+	if (data_dev < 0 && launch_dev >= 0 && conf_data_candidate(launch_dev, 0)) data_dev = launch_dev;
+	for (int k = 0; k < NDEV && data_dev < 0; k++) {
+		int i = dev_order[k];
+		if (i != launch_dev && (devices[i].kind == DEV_FAT || devices[i].kind == DEV_FLIPPY) && conf_data_candidate(i, 0)) data_dev = i;
+	}
+	ST_UNLOCK();
+	int home = data_dev;
 	if (home < 0) { log_info(LS_SETTINGS, "no card, using the defaults"); return; }
 	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].folder);
-	/* the settings card is the card gcremote was started from (the one the `*` marks on the TV); the first card only when that is not known or cannot be used: the log says which */
-	if (launch_dev >= 0 && home == launch_dev) log_info(LS_SETTINGS, "on %s, the card gcremote was started from", conf_card);
+	if (launch_dev >= 0 && home == launch_dev) log_info(LS_SETTINGS, "on %s, the card gcremote was started from%s", conf_card, found ? "" : " (new)");
 	else if (launch_dev < 0) log_info(LS_SETTINGS, "gcremote was started without a card name (network, or a loader that gives none), using %s", conf_card);
+	else if (found) log_info(LS_SETTINGS, "on %s, the first card that has them (gcremote was started from %s)", conf_card, devices[launch_dev].folder);
 	else log_info(LS_SETTINGS, "the card gcremote was started from (%s) cannot be used, using %s", devices[launch_dev].folder, conf_card);
 	conf_migrate();
-	conf_adopt();
 	{                                                            /* settings of another card are never used behind the user's back: the log names them */
 		char other[64];
 		ST_LOCK();
@@ -532,7 +554,7 @@ static void conf_init(void)
 		}
 		n = conf_read("ssh_password", (u8 *)v, sizeof(v) - 1);
 		while (n > 0 && (v[n - 1] == '\n' || v[n - 1] == '\r' || v[n - 1] == ' ')) n--;
-		if (out && n >= 4) {
+		if (out && n > 0) {
 			v[n] = 0;
 			if (ini_set(text, "security", "password", v, out, CONF_MAX) > 0) snprintf(text, CONF_MAX, "%s", out);
 		}
@@ -554,7 +576,8 @@ static void conf_init(void)
 /* "" removes the password */
 static int set_password(const char *pw)
 {
-	if (*pw && (strlen(pw) < 4 || strlen(pw) >= sizeof(ssh_password) || strpbrk(pw, ";\r\n"))) return -1;
+	size_t n = strlen(pw);
+	if (n >= sizeof(ssh_password) || (n && (pw[0] == ' ' || pw[n - 1] == ' ' || strpbrk(pw, ";\t\r\n")))) return -1;
 	if (conf_set("security", "password", pw)) return -1;
 	snprintf(ssh_password, sizeof(ssh_password), "%s", pw);
 	return 0;

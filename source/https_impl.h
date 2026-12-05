@@ -629,7 +629,7 @@ static void update_poll(void)
 	static u32 next;
 	static int scheduled;
 	static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
-	if (cfg.update_mode == UPD_OFF || !server_ready) return;
+	if (cfg.update_mode == UPD_OFF || !network_ready) return;
 	u32 now = now_ms();
 	if (!scheduled) {
 		u32 first = 60000;
@@ -728,7 +728,7 @@ static void update_tick(void)
 #ifdef GCREMOTE_HOST
 	if (getenv("GCREMOTE_TEST_PROMOTE_MS")) wait = atoi(getenv("GCREMOTE_TEST_PROMOTE_MS"));
 #endif
-	if (!update_target[0] || !server_ready || now_ms() < wait) return;
+	if (!update_target[0] || !network_ready || now_ms() < wait) return;
 	char me[PATH_MAX_LEN];
 	u32 len;
 	u8 *img = own_path(me) ? NULL : web_slurp(me, MAX_DOL_SIZE, &len);

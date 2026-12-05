@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <gccore.h>
+#include <ogc/card.h>
 #include <ogc/timesupp.h>
 #include <network.h>
 #include <fat.h>
@@ -28,12 +29,10 @@
 #include <ogc/mmce.h>
 #include "flippy.h"
 
-/* While the real drive has the disc bus (a disc in use, dvd_impl.h), FlippyDrive calls are
- * refused; the bus goes back once the disc has been idle a while (main loop). */
+/* FlippyDrive takes the bus only for actual I/O, and cannot preempt an open disc file. */
 static int di_flippy_ok(void);
 static int disc_has_bus(void);
 static int disc_free(void);
-static void di_idle_tick(void);
 #ifndef GCREMOTE_HOST
 static void di_take_back(void);
 #endif
@@ -44,9 +43,6 @@ static void di_take_back(void);
 #define flippy_opendir(...)   (di_flippy_ok() ? flippy_opendir(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
 #define flippy_readdir(...)   (di_flippy_ok() ? flippy_readdir(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
 #define flippy_closedir(...)  (di_flippy_ok() ? flippy_closedir(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
-#define flippy_mkdir(...)     (di_flippy_ok() ? flippy_mkdir(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
-#define flippy_unlink(...)    (di_flippy_ok() ? flippy_unlink(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
-#define flippy_rename(...)    (di_flippy_ok() ? flippy_rename(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
 #define flippy_closefrom(...) (di_flippy_ok() ? flippy_closefrom(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
 #include "dolrun.h"
 #include "format.h"
@@ -55,7 +51,7 @@ static void di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-05a"
+#define BUILD         "2026-12-05nn"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -78,7 +74,7 @@ static void di_take_back(void);
 #define MAX_SESSIONS  3
 #define MAX_DOL_SIZE  (12 * 1024 * 1024)
 #define LOG_SIZE      16384
-#define RESCAN_MS     3000      /* look for inserted/removed cards at most this often */
+#define RESCAN_MS     1000      /* look for inserted/removed devices at most this often */
 #define SD_CACHE_PAGES 16
 static int sd_page_sectors = 8;  /* sectors per card read; [cards] sd_sectors in config.ini (some adapters fail at 64) */
 #ifndef IDLE_KICK_MS
@@ -92,6 +88,7 @@ static u64 boot_time;
 static atomic_uint free_gen;               /* counts the writes, deletes and formats that finished: the free space of the cards is read again (status_refresh, item 12) */
 static void free_dirty(void) { atomic_fetch_add(&free_gen, 1); }
 static int launch_dev = -1;               /* card gcremote was started from, if known */
+static int data_dev = -1;                 /* writable data card selected at start */
 static char ssh_password[64];             /* one password for every service; "" = none (config.ini) */
 
 enum { UPD_OFF, UPD_PROMPT, UPD_AUTO };
@@ -100,18 +97,24 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int dhcp;
 	char address[16], netmask[16], gateway[16], dns[16];
 	int ftp, ssh, smb, smb_guest, netbios, clock_sync;
-	int save_backup, mc_replace;          /* [backup] autobackup_saves, [memcard] replace */
+	int save_backup;
 	int sd_sectors;
 	int disc;
-	int gba;
-	int gb_player, rom_cache;             /* [gameboy] player: GBPL_OFF / GBPL_GBA / GBPL_GB; [backup] cache_roms */
+	int rom_cache;
 	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
 	int remote_pad;                       /* [security] remote_pad: SITE PAD and the pad command press controller keys; off by default */
 	int margin;                           /* [screen] margin: TV_MARGIN_AUTO (-1, `auto`) = per video mode, else the percent of the picture left empty on EACH side, 0..15 */
+	int video;                            /* [screen] video: VID_* */
 } settings;
+enum { VID_AUTO, VID_240P, VID_480I, VID_480P, VID_288P, VID_576I, VID_576P };
+static const char *video_name(void);
 
-static settings cfg = { 1, "", "255.255.255.0", "", "", 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 0, 20, 1, 0, TV_MARGIN_AUTO };
+static settings cfg = {
+	.dhcp = 1, .address = "192.168.1.250", .netmask = "255.255.255.0", .gateway = "192.168.1.1",
+	.ftp = 1, .ssh = 1, .smb = 1, .smb_guest = 1, .netbios = 1, .clock_sync = 1, .save_backup = 1, .disc = 1,
+	.save_keep = 20, .update_mode = UPD_PROMPT, .margin = TV_MARGIN_AUTO,
+};
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
 static atomic_int smb_conns;
@@ -130,8 +133,8 @@ static int update_tv_later;               /* B on the home page hid the update n
 static int tv_update_ask;                 /* the first A on the settings Install row was pressed: the install waits for a second A */
 static char tv_save_note[80];             /* "<save> on <folder>" while a save write is unfinished (hot-swap work fills it), "" = none */
 #endif
-static char launch_path[128] = "unknown";
-static char launch_text[160] = "unknown";   /* the same as a folder path (/sdcard-a/apps/gcremote/default.dol) for the log and SITE INFO; launch_path stays what the loader gave */
+static char launch_path[PATH_MAX_LEN + 8] = "unknown";
+static char launch_text[PATH_MAX_LEN + 32] = "unknown";   /* normalized folder path for the log and SITE INFO */
 static atomic_int nbns_state;                     /* the NetBIOS name service: 0 not tried yet, 1 running, -1 port 137 could not be opened (the SMB row then shows the address) */
 static char net_adapter[24] = "Network adapter";   /* which adapter came up (tv_adapter_name), set once after network_up() */
 static char net_gateway[16];                      /* the gateway network_up() found, "" = unknown */
@@ -156,11 +159,16 @@ static inline void net_count_tx(unsigned n) { atomic_fetch_add_explicit(&net_tx_
 static inline void net_count_rx(unsigned n) { atomic_fetch_add_explicit(&net_rx_bytes, n, memory_order_relaxed); }
 
 static atomic_uint log_err_count, log_warn_count;     /* errors and warnings said since start (the status page and the blinking box, PLAN-crt-video.md 5.7 and 5.8) */
+enum {
+	WARN_HISTORY = 0, WARN_GENERAL = 1u << 0, WARN_PLAYER_READ = 1u << 1,
+	WARN_PLAYER_SETUP = 1u << 2, WARN_NETWORK = 1u << 3, WARN_CLOCK = 1u << 4
+};
+static unsigned log_pending_warn;                  /* unseen issues only, under log_lock */
 static char log_last_err[96], log_last_warn[96];      /* the text of the last error and warning, and the uptime (seconds) when it was said; under log_lock; Z on the status page clears all four */
 static unsigned log_last_err_s, log_last_warn_s;
 
 /* Ring entry: level, client, timestamp marker and time, then the sanitised text and newline. The Home page omits the time. */
-static void say_level(int level, int client, const char *subject, const char *fmt, va_list ap)
+static void say_level_alert(int level, int client, unsigned warning, const char *subject, const char *fmt, va_list ap)
 {
 	char line[320];
 	int n = snprintf(line, sizeof(line), "%s: ", subject);          /* every line is "<subject>: <text>" (logfmt.h) */
@@ -182,9 +190,12 @@ static void say_level(int level, int client, const char *subject, const char *fm
 	if (!level) level = TV_LV_INFO;                       /* the level is chosen at the call (log_info, log_warn, log_err), never from the words of the text */
 	char prefix[3 + LOG_STAMP_LEN + 1] = { (char)level, (char)client, TV_LOG_STAMP };
 	fmt_log_stamp(prefix + 3, time(NULL));
-	if (level == TV_LV_ERR) atomic_fetch_add(&log_err_count, 1);
-	else if (level == TV_LV_WARN) atomic_fetch_add(&log_warn_count, 1);
 	LWP_MutexLock(log_lock);
+	if (level == TV_LV_ERR) atomic_fetch_add(&log_err_count, 1);
+	else if (level == TV_LV_WARN) {
+		atomic_fetch_add(&log_warn_count, 1);
+		log_pending_warn |= warning;
+	}
 	if (level == TV_LV_ERR || level == TV_LV_WARN) {
 		char *dst = level == TV_LV_ERR ? log_last_err : log_last_warn;
 		snprintf(dst, sizeof(log_last_err), "%.*s", n > 0 && line[n - 1] == '\n' ? n - 1 : n, line);
@@ -208,6 +219,30 @@ static void say_level(int level, int client, const char *subject, const char *fm
 	log_fill += n + sizeof(prefix) - 1;
 	if (log_fill > LOG_SIZE) log_fill = LOG_SIZE;
 	log_lines++;
+	LWP_MutexUnlock(log_lock);
+}
+
+static void say_level(int level, int client, const char *subject, const char *fmt, va_list ap)
+{
+	say_level_alert(level, client, WARN_GENERAL, subject, fmt, ap);
+}
+
+static void log_warning(unsigned warning, const char *subject, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void log_warning(unsigned warning, const char *subject, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	say_level_alert(TV_LV_WARN, TV_CL_NONE, warning, subject, fmt, ap);
+	va_end(ap);
+}
+
+static void log_warning_resolved(unsigned warning)
+{
+	LWP_MutexLock(log_lock);
+	if (log_pending_warn & warning) {
+		log_pending_warn &= ~warning;
+		log_dirty = 1;
+	}
 	LWP_MutexUnlock(log_lock);
 }
 
@@ -246,14 +281,83 @@ static DISC_INTERFACE *get_io_mmca(void) { return &__io_mmcea; }
 static DISC_INTERFACE *get_io_mmcb(void) { return &__io_mmceb; }
 static DISC_INTERFACE *get_io_mmc2(void) { return &__io_mmce2; }
 
+/* The SD adapters in the memory card slots and SP2, with failed sector reads and writes tried again.
+ * Slot A shares EXI channel 0 with the Broadband Adapter: during network traffic a few transfers fail
+ * (uploads to slot A broke off). Sectors can be read and written again safely; after two failures the
+ * card is started again first. The library drivers find their slot from the interface they are given,
+ * so they always get their own. */
+static atomic_int sd_retried[3];
+#ifndef GCREMOTE_HOST
+typedef struct {
+	uint32_t ioType, features;
+	FN_MEDIUM_STARTUP startup;
+	FN_MEDIUM_ISINSERTED isInserted;
+	FN_MEDIUM_READSECTORS readSectors;
+	FN_MEDIUM_WRITESECTORS writeSectors;
+	FN_MEDIUM_ERASESECTORS eraseSectors;
+	FN_MEDIUM_FLUSH flush;
+	FN_MEDIUM_SHUTDOWN shutdown;
+	sec_t numberOfSectors;
+	uint32_t sectorsPerBlock, bytesPerSector;
+} disc_rw;
+_Static_assert(sizeof(disc_rw) == sizeof(DISC_INTERFACE), "DISC_INTERFACE layout");
+static disc_rw sd_wrap[3];
+static DISC_INTERFACE *sd_orig[3];
+
+static int sd_slot(DISC_INTERFACE *d) { return (disc_rw *)d - sd_wrap; }
+static void sd_sync(int s) { sd_wrap[s].numberOfSectors = sd_orig[s]->numberOfSectors; sd_wrap[s].sectorsPerBlock = sd_orig[s]->sectorsPerBlock; sd_wrap[s].bytesPerSector = sd_orig[s]->bytesPerSector; }
+static bool sd_w_startup(DISC_INTERFACE *d) { int s = sd_slot(d); bool r = sd_orig[s]->startup(sd_orig[s]); sd_sync(s); return r; }
+static bool sd_w_inserted(DISC_INTERFACE *d) { int s = sd_slot(d); return sd_orig[s]->isInserted(sd_orig[s]); }
+static bool sd_w_flush(DISC_INTERFACE *d) { int s = sd_slot(d); return !sd_orig[s]->flush || sd_orig[s]->flush(sd_orig[s]); }
+static bool sd_w_shutdown(DISC_INTERFACE *d) { int s = sd_slot(d); return sd_orig[s]->shutdown(sd_orig[s]); }
+static bool sd_w_erase(DISC_INTERFACE *d, sec_t sec, sec_t n) { int s = sd_slot(d); return sd_orig[s]->eraseSectors && sd_orig[s]->eraseSectors(sd_orig[s], sec, n); }
+
+static bool sd_retry(int s, int write, sec_t sec, sec_t n, void *buf)
+{
+	DISC_INTERFACE *o = sd_orig[s];
+	for (int i = 0; i < 4; i++) {
+		if (i == 2) { o->shutdown(o); if (!o->startup(o)) return false; sd_sync(s); }
+		else if (i) usleep(2000);
+		if (write ? o->writeSectors(o, sec, n, buf) : o->readSectors(o, sec, n, buf)) {
+			if (i) atomic_fetch_add(&sd_retried[s], 1);
+			return true;
+		}
+	}
+	return false;
+}
+static bool sd_w_read(DISC_INTERFACE *d, sec_t sec, sec_t n, void *buf) { return sd_retry(sd_slot(d), 0, sec, n, buf); }
+static bool sd_w_write(DISC_INTERFACE *d, sec_t sec, sec_t n, const void *buf) { return sd_retry(sd_slot(d), 1, sec, n, (void *)buf); }
+
+static DISC_INTERFACE *sd_wrapped(int s, DISC_INTERFACE *o)
+{
+	if (!sd_orig[s]) {
+		memcpy(&sd_wrap[s], o, sizeof(sd_wrap[s]));
+		sd_wrap[s].startup = sd_w_startup;
+		sd_wrap[s].isInserted = sd_w_inserted;
+		sd_wrap[s].readSectors = sd_w_read;
+		sd_wrap[s].writeSectors = sd_w_write;
+		sd_wrap[s].eraseSectors = sd_w_erase;
+		sd_wrap[s].flush = sd_w_flush;
+		sd_wrap[s].shutdown = sd_w_shutdown;
+		sd_orig[s] = o;
+	}
+	return (DISC_INTERFACE *)&sd_wrap[s];
+}
+#else
+static DISC_INTERFACE *sd_wrapped(int s, DISC_INTERFACE *o) { (void)s; return o; }
+#endif
+static DISC_INTERFACE *get_io_sda(void) { return sd_wrapped(0, get_io_gcsda()); }
+static DISC_INTERFACE *get_io_sdb(void) { return sd_wrapped(1, get_io_gcsdb()); }
+static DISC_INTERFACE *get_io_sd2(void) { return sd_wrapped(2, get_io_gcsd2()); }
+
 /* Indexes 0-5 are used by number in places (probe_block, the FlippyDrive is 0, the GC Loader is 6, and main());
  * new devices go at the end. The order the devices are SHOWN in is a separate table: dev_order[] below,
  * built from DEVN_ORDER in devnames.h. Use it for every list shown to a person. */
 static device devices[] = {
 	{ "flippy", DEVN_FLIPPY,   DEVL_FLIPPY,   DEV_FLIPPY, NULL,         0 },
-	{ "sda",    DEVN_SDCARD_A, DEVL_SDCARD_A, DEV_FAT,    get_io_gcsda, 0 },
-	{ "sdb",    DEVN_SDCARD_B, DEVL_SDCARD_B, DEV_FAT,    get_io_gcsdb, 0 },
-	{ "sd2",    DEVN_SDCARD_SP2, DEVL_SDCARD_SP2, DEV_FAT, get_io_gcsd2, 0 },
+	{ "sda",    DEVN_SDCARD_A, DEVL_SDCARD_A, DEV_FAT,    get_io_sda,   0 },
+	{ "sdb",    DEVN_SDCARD_B, DEVL_SDCARD_B, DEV_FAT,    get_io_sdb,   0 },
+	{ "sd2",    DEVN_SDCARD_SP2, DEVL_SDCARD_SP2, DEV_FAT, get_io_sd2,  0 },
 	{ "mca",    DEVN_MEMCARD_A, DEVL_MEMCARD_A, DEV_MEMCARD, NULL,      0 },
 	{ "mcb",    DEVN_MEMCARD_B, DEVL_MEMCARD_B, DEV_MEMCARD, NULL,      0 },
 	{ "gcl",    DEVN_GCLOADER, DEVL_GCLOADER, DEV_FAT,    get_io_gcl,   0 },
@@ -265,6 +369,7 @@ static device devices[] = {
 };
 #define NDEV ((int)(sizeof(devices) / sizeof(devices[0])))
 #define GBA_DEV (NDEV - 1)
+#define DVD_DEV (NDEV - 2)
 
 /* Display order: device indexes in the order of DEVN_ORDER (devnames.h). The GBA device is found by its kind,
  * because its folder changes (gbplayer, gbalink-2..4). Built once at the start of main(). */
@@ -305,6 +410,10 @@ static const char *probe_block(int i)
 #define DIFF_SEC_1970_2000_MC 946684800u
 static int mc_try_mount(int dev);
 static int dvd_hw_present(void);
+static void dvd_check_media(void);
+static void dvd_request_probe(void);
+static int xfers_active(void);
+static atomic_int dev_handles[NDEV];
 static void mc_unmount(int dev);
 
 /* One lock for all card access. The x_ functions expect it to be held;
@@ -319,7 +428,10 @@ static flippyfilestat g_ent   ATTRIBUTE_ALIGN(32);
 static flippyfileinfo g_probe ATTRIBUTE_ALIGN(32);
 static u64 last_rescan;
 static u8 fat_sick[NDEV];                  /* an SD card gave an I/O error: started again at the next look */
+static int fat_read_sectors[NDEV];          /* cache size last used for each mounted card */
 static u8 fat_unformatted[NDEV];           /* the card answers, but no FAT or exFAT volume can be mounted on it (shown on the status page only) */
+static const char *fat_found_fs[NDEV];     /* such a card: what is on it ("NTFS"), "" nothing at all, NULL not known */
+static u8 fat_only8[NDEV];                 /* sd_sectors auto: this card failed with more, so 8 until it is taken out */
 
 static void fat_unmount_all(int dev)
 {
@@ -348,7 +460,7 @@ static u32 le32at(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3
 /* Fallback when the library's own detection gives up (it rejects partition tables
  * with leftover bytes in unused entries, which Windows and Swiss accept):
  * read the table ourselves and mount the first FAT or exFAT volume. */
-static int fat_mount_manual(int dev, DISC_INTERFACE *io)
+static int fat_mount_manual(int dev, DISC_INTERFACE *io, int sectors)
 {
 	static u8 sec[512] ATTRIBUTE_ALIGN(32);
 	sec_t cand[5];
@@ -356,7 +468,7 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 
 	DCInvalidateRange(sec, sizeof(sec));
 	if (!io->readSectors(io, 0, 1, sec)) { log_info(devices[dev].folder, "manual: read sector 0 failed"); return 0; }
-	if (sec[510] != 0x55 || sec[511] != 0xAA) { log_info(devices[dev].folder, "manual: no boot signature"); return 0; }
+	if (sec[510] != 0x55 || sec[511] != 0xAA) { fat_found_fs[dev] = ""; log_info(devices[dev].folder, "manual: no boot signature"); return 0; }
 	if (sec[0] == 0xEB || sec[0] == 0xE9) cand[n++] = 0;           /* no partition table, volume starts at 0 */
 	for (int p = 0; p < 4; p++) {
 		const u8 *e = sec + 446 + 16 * p;
@@ -373,9 +485,15 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 			continue;
 		}
 		const char *fstype = !memcmp(sec + 3, "EXFAT   ", 8) ? "exfat" : "vfat";
+		const char *other = !memcmp(sec + 3, "NTFS    ", 8) ? "NTFS" : !memcmp(sec + 3, "HFS", 3) ? "HFS" : NULL;
+		if (other) {                                                  /* no driver to try: say what it is */
+			fat_found_fs[dev] = other;
+			log_warning(WARN_HISTORY, devices[dev].folder, "has an %s volume, use FAT32 or exFAT (format makes FAT32)", other);
+			continue;
+		}
 		DvmDisc *disc = dvmDiscCreate(io);
 		if (!disc) { log_info(devices[dev].folder, "manual: could not open the card as a disc"); return 0; }
-		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, sd_page_sectors);
+		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, sectors);
 		if (!cached) { log_info(devices[dev].folder, "manual: could not make the sector cache"); disc->vt->destroy(disc); return 0; }
 		if (dvmMountVolume(devices[dev].name, cached, cand[c], fstype)) {
 			if (root_opens(dev)) {
@@ -394,18 +512,35 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io)
 #endif
 
 /* Mount an SD card slot if a usable card is in it. Caller holds st_lock. */
-static int fat_try_mount(int dev)
+static int fat_mount_at(int dev, int sectors)
 {
 	fat_unformatted[dev] = 0;
+	fat_found_fs[dev] = NULL;
 	DISC_INTERFACE *io = devices[dev].iface();
 	if (!io) return 0;
-	if (dvmProbeMountDiscIface(devices[dev].name, io, SD_CACHE_PAGES, sd_page_sectors)) {
-		if (root_opens(dev)) return 1;
+	if (dvmProbeMountDiscIface(devices[dev].name, io, SD_CACHE_PAGES, sectors)) {
+		if (root_opens(dev)) { fat_read_sectors[dev] = sectors; return 1; }
 		fat_unmount_all(dev);               /* only an odd partition got mounted: not usable */
 	}
 #ifndef GCREMOTE_HOST
-	if (io->startup(io) && io->isInserted(io)) { int r = fat_mount_manual(dev, io); fat_unformatted[dev] = !r; return r; }
+	if (io->startup(io) && io->isInserted(io)) {
+		int r = fat_mount_manual(dev, io, sectors);
+		fat_unformatted[dev] = !r;
+		if (r) fat_read_sectors[dev] = sectors;
+		return r;
+	}
 #endif
+	return 0;
+}
+
+static int fat_try_mount(int dev)
+{
+	if (fat_mount_at(dev, fat_only8[dev] ? 8 : sd_page_sectors)) return 1;
+	if (sd_page_sectors > 8 && !fat_only8[dev] && fat_unformatted[dev] && fat_mount_at(dev, 8)) {
+		fat_only8[dev] = 1;
+		log_warning(WARN_HISTORY, devices[dev].folder, "does not work with %d sectors, using 8", sd_page_sectors);
+		return 1;
+	}
 	return 0;
 }
 
@@ -428,15 +563,65 @@ static void probe_devices(void)
 }
 
 /* Notice SD cards that were inserted or pulled out since the last look. Caller holds st_lock. */
+#define CARD_CHECK_MS 3000
+#ifndef GCREMOTE_HOST
+static u64 card_checked[NDEV];
+#endif
+static u32 now_ms(void);
+static atomic_uint gb_reader_until;          /* now_ms() before which the Game Boy reader may hold interrupts off (gba_impl.h) */
+
+/* An SD Gecko or SD2SP2 says a card is in as long as the adapter is: every few seconds one sector is read
+ * past the cache. Two failures in a row mean the card is gone (one can be a hiccup on a shared bus). */
+static int fat_card_answers(int dev, DISC_INTERFACE *io)
+{
+#ifdef GCREMOTE_HOST
+	return 1;
+#else
+	const char *f = devices[dev].folder;
+	if (!io || (strcmp(f, DEVN_SDCARD_A) && strcmp(f, DEVN_SDCARD_B) && strcmp(f, DEVN_SDCARD_SP2))) return 1;
+	if ((s32)(atomic_load(&gb_reader_until) - now_ms()) > 0) return 1;   /* its interrupt pauses fail card reads: not a removed card */
+	u64 now = gettime();
+	if (card_checked[dev] && diff_msec(card_checked[dev], now) < CARD_CHECK_MS) return 1;
+	card_checked[dev] = now;
+	static u8 sec[512] ATTRIBUTE_ALIGN(32);
+	for (int tries = 0; tries < 2; tries++) {
+		DCInvalidateRange(sec, sizeof(sec));
+		if (io->readSectors(io, 0, 1, sec)) return 1;
+		usleep(50000);
+	}
+	card_checked[dev] = 0;
+	return 0;
+#endif
+}
+
 static void x_rescan(int force)
 {
 	u64 now = gettime();
 	if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
 	last_rescan = now;
+	static int retried_shown[3];
+	static u64 retried_at;
+	for (int s = 0; s < 3; s++) {
+		int n = atomic_load(&sd_retried[s]);
+		if (n != retried_shown[s] && (!retried_at || diff_msec(retried_at, now) >= 30000)) {
+			log_info(s == 0 ? DEVN_SDCARD_A : s == 1 ? DEVN_SDCARD_B : DEVN_SDCARD_SP2, "%d card reads or writes worked on a second try", n);
+			retried_shown[s] = n;
+			retried_at = now;
+		}
+	}
+	int network_busy = xfers_active() > 0;
 	for (int i = 1; i < NDEV; i++) {
-		if (devices[i].kind == DEV_DVD || devices[i].kind == DEV_GBA) continue;   /* the disc is read on listing; the GBA worker looks after the GBA */
+		if (dev_handles[i] || (network_busy && (i == 1 || i == 4 || !strcmp(devices[i].folder, DEVN_MMCE_A)))) continue;
+		if (devices[i].kind == DEV_GBA || probe_block(i)) continue;
+		if (devices[i].kind == DEV_DVD) {
+#ifdef GCREMOTE_HOST
+			devices[i].mounted = cfg.disc && !devices[6].mounted && dvd_hw_present();
+#endif
+			if (devices[i].mounted) dvd_check_media();
+			continue;
+		}
 		if (devices[i].kind == DEV_MEMCARD) {
-			int present = !probe_block(i) && CARD_Probe(i == 4 ? 0 : 1) > 0;
+			int present = CARD_Probe(i == 4 ? 0 : 1) > 0;
 			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; log_info(devices[i].folder, "removed"); }
 			else if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].folder, "found"); }
 			continue;
@@ -446,18 +631,34 @@ static void x_rescan(int force)
 			if (io && !io->isInserted(io)) {
 				fat_unmount_all(i);
 				devices[i].mounted = 0;
+				fat_only8[i] = 0;
+				log_info(devices[i].folder, "removed");
+			} else if (!force && !fat_card_answers(i, io)) {   /* pulled out of an adapter that stays in: the adapter cannot tell */
+				fat_unmount_all(i);
+#ifndef GCREMOTE_HOST
+				io->shutdown(io);
+#endif
+				devices[i].mounted = 0;
+				fat_only8[i] = 0;
 				log_info(devices[i].folder, "removed");
 			} else if (fat_sick[i] || (force && !root_opens(i))) {   /* stuck after an error: start the card again */
 				fat_unmount_all(i);
 #ifndef GCREMOTE_HOST
 				if (io) io->shutdown(io);
 #endif
-				devices[i].mounted = fat_try_mount(i);
-				(devices[i].mounted ? log_warn : log_err)(devices[i].folder, "error, %s", devices[i].mounted ? "started again, it works" : "started again, still not readable");
+				if (fat_sick[i] && !cfg.sd_sectors && fat_read_sectors[i] > 8) {
+					int sectors = fat_read_sectors[i];
+					fat_only8[i] = 1;
+					devices[i].mounted = fat_mount_at(i, 8);
+					if (devices[i].mounted) log_warning(WARN_HISTORY, devices[i].folder, "does not work with %d sectors, using 8", sectors);
+				} else devices[i].mounted = fat_try_mount(i);
+				if (devices[i].mounted) log_warning(WARN_HISTORY, devices[i].folder, "error, started again, it works");
+				else log_err(devices[i].folder, "error, started again, still not readable");
 			}
 			fat_sick[i] = 0;
-		} else if (!probe_block(i)) {
+		} else {
 			u8 was = fat_unformatted[i];
+			if (!force && was && io && io->isInserted(io)) continue;
 			if (fat_try_mount(i)) {
 				devices[i].mounted = 1;
 				log_info(devices[i].folder, "found");
@@ -492,6 +693,7 @@ static void fat_path(int dev, const char *rest, char *out, int outlen)
 
 /* ---------- internal operations: caller holds st_lock ---------- */
 
+struct vmc_save;
 typedef struct {
 	int dev;
 	int fd;                  /* SD library only */
@@ -502,6 +704,9 @@ typedef struct {
 	u32 mlen;                /* allocated so far (uploads grow) */
 	int mwrite;
 	char mext[8];            /* memory card upload: the file's extension (.gci .gcs .sav) */
+	struct vmc_save *virtual_save;
+	char *virtual_upload;
+	int virtual_failed;
 } vfile;
 
 static void ram_release(void);           /* gba_impl.h: drops ROM copies kept in RAM */
@@ -539,55 +744,133 @@ static int mc_open_read(int dev, const char *name, vfile *vf);
 static int mc_open_write(int dev, const char *name, vfile *vf);
 static int mc_close_write(int dev, vfile *vf);
 static int mc_delete(int dev, const char *name);
+static int vmc_prepare(vfile *vf, const char *name);
+static s64 vmc_filesize(int dev, const char *raw, const char *name);
+static int vmc_read(vfile *vf, void *buf, u32 len, u32 off);
+static int vmc_open_write(int dev, const char *raw, const char *name, vfile *vf, u32 offset);
+static int vmc_update(int dev, const char *raw, vfile *upload, const char *remove);
 /* save writes in progress (memory cards, GBA and Game Boy cartridges): a stop, restart or update waits for them to end */
 #define SAVE_RESULT_STOPPING 99          /* refused: gcremote is stopping or restarting */
-static int save_write_begin(void);       /* 0 = go ahead (every success needs one save_write_end), else SAVE_RESULT_STOPPING */
-static void save_write_end(void);
+static int save_write_begin(int kind);
+static void save_write_end(int kind);
 
 /* the disc drive (dvd_impl.h, included after the listing code) */
 #define DVD_GC_SIZE   1459978240ULL          /* a full GameCube disc image */
 static u64 dvd_size = DVD_GC_SIZE;
-static int flippy_open_files;                /* FlippyDrive files open through the x_ layer */
+static atomic_int flippy_open_files;
+static int flippy_writers;
+static atomic_int flippy_index_warming;
+static int flippy_index_stat(const char *path, s64 *size, int *isdir);
+static void flippy_index_invalidate(const char *path);
+static int flippy_mkdir_cached(const char *path);
+static int flippy_unlink_cached(const char *path);
 static int dvd_is_image(const char *name);
 static int dvd_read(void *buf, u32 len, u64 off);
+static void dvd_verify(void);
 
-static int x_isdir(const char *path)
+static int flippy_isdir_live(const char *rest)
 {
-	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
-	int dev = split_path(path, rest);
-	if (dev == -1) return 1;
-	if (dev < 0) return 0;
+	if (flippy_opendir(&g_dir, rest) != FLIPPY_RESULT_OK) return 0;
+	flippy_closedir(&g_dir);
+	return 1;
+}
+
+#define VMC_SUFFIX ".contents"
+static u32 mc_image_blocks(s64 size);
+
+static int x_storage_isdir(int dev, const char *rest)
+{
+	if (!strcmp(rest, "/")) return 1;
 	if (devices[dev].kind == DEV_FLIPPY) {
-		if (!strcmp(rest, "/")) return 1;
-		if (flippy_opendir(&g_dir, rest) != FLIPPY_RESULT_OK) return 0;
-		flippy_closedir(&g_dir);
-		return 1;
+		int isdir = 0;
+		s64 size;
+		int cached = flippy_index_stat(rest, &size, &isdir);
+		return cached >= 0 ? isdir : flippy_isdir_live(rest);
 	}
-	if (!strcmp(rest, "/")) return 1;        /* a mounted card's root; FatFs cannot stat it */
 	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD || devices[dev].kind == DEV_GBA) return 0;   /* no folders inside */
+	char fp[PATH_MAX_LEN + 8];
 	fat_path(dev, rest, fp, sizeof(fp));
 	struct stat st;
 	return stat(fp, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-/* Size of a regular file, or -1 if there is none at that path. */
-static s64 x_filesize(const char *path)
+static s64 x_storage_filesize(int dev, const char *rest)
 {
-	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
-	int dev = split_path(path, rest);
-	if (dev < 0 || !strcmp(rest, "/") || x_isdir(path)) return -1;
 	if (devices[dev].kind == DEV_FLIPPY) {
+		int isdir = 0;
+		s64 size = -1;
+		int cached = flippy_index_stat(rest, &size, &isdir);
+		if (cached >= 0) return cached && !isdir ? size : -1;
 		if (flippy_open(&g_probe, rest, FLIPPY_FLAG_DEFAULT) != FLIPPY_RESULT_OK) return -1;
-		s64 size = g_probe.file.size;
+		size = g_probe.file.size;
 		flippy_close(&g_probe);
 		return size;
 	}
+	char fp[PATH_MAX_LEN + 8];
+	fat_path(dev, rest, fp, sizeof(fp));
+	struct stat st;
+	return stat(fp, &st) == 0 && S_ISREG(st.st_mode) ? (s64)st.st_size : -1;
+}
+
+/* Find a synthetic folder component without opening the image. Real names take precedence. */
+static const char *vmc_resolve(int dev, const char *rest, char *raw)
+{
+	if (devices[dev].kind != DEV_FLIPPY && devices[dev].kind != DEV_FAT) return NULL;
+	static const char ending[] = ".raw" VMC_SUFFIX;
+	for (const char *name = rest + 1; *name;) {
+		const char *end = strchr(name, '/');
+		if (!end) end = name + strlen(name);
+		if (end - name > (int)sizeof(ending) - 1 &&
+		    !strncasecmp(end - (sizeof(ending) - 1), ending, sizeof(ending) - 1)) {
+			size_t len = end - rest;
+			memcpy(raw, rest, len);
+			size_t base = len - (sizeof(VMC_SUFFIX) - 1);
+			raw[base] = 0;
+			if (mc_image_blocks(x_storage_filesize(dev, raw))) {
+				raw[base] = rest[base];
+				raw[len] = 0;
+				if (!x_storage_isdir(dev, raw) && x_storage_filesize(dev, raw) < 0) {
+					raw[base] = 0;
+					return *end ? end + 1 : end;
+				}
+			}
+		}
+		name = *end ? end + 1 : end;
+	}
+	return NULL;
+}
+
+static int v_is_virtual(const char *path)
+{
+	char rest[PATH_MAX_LEN], raw[PATH_MAX_LEN];
+	ST_LOCK();
+	int dev = split_path(path, rest);
+	int virtual = dev >= 0 && vmc_resolve(dev, rest, raw);
+	ST_UNLOCK();
+	return virtual;
+}
+
+static int x_isdir(const char *path)
+{
+	char rest[PATH_MAX_LEN], raw[PATH_MAX_LEN];
+	int dev = split_path(path, rest);
+	if (dev < 0) return dev == -1;
+	const char *leaf = vmc_resolve(dev, rest, raw);
+	return leaf ? !*leaf : x_storage_isdir(dev, rest);
+}
+
+/* Size of a regular file, or -1 if there is none at that path. */
+static s64 x_filesize(const char *path)
+{
+	char rest[PATH_MAX_LEN], raw[PATH_MAX_LEN];
+	int dev = split_path(path, rest);
+	if (dev < 0 || !strcmp(rest, "/")) return -1;
 	if (devices[dev].kind == DEV_MEMCARD) return strchr(rest + 1, '/') ? -1 : mc_filesize(dev, rest + 1);
 	if (devices[dev].kind == DEV_DVD) return !strchr(rest + 1, '/') && dvd_is_image(rest + 1) ? (s64)dvd_size : -1;
 	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? -1 : gba_filesize(rest + 1);
-	fat_path(dev, rest, fp, sizeof(fp));
-	struct stat st;
-	return stat(fp, &st) == 0 ? (s64)st.st_size : -1;
+	const char *leaf = vmc_resolve(dev, rest, raw);
+	if (!leaf) return x_storage_filesize(dev, rest);
+	return *leaf && !strchr(leaf, '/') ? vmc_filesize(dev, raw, leaf) : -1;
 }
 
 static int x_exists(const char *path)
@@ -596,19 +879,19 @@ static int x_exists(const char *path)
 }
 
 /* Error codes reported to the client: flippy result codes, or 100+errno for the SD library. */
-static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
+static int x_open_file(int dev, const char *rest, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
 {
-	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
-	int dev = split_path(path, rest);
-	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_NO_FILE;
+	char fp[PATH_MAX_LEN + 8];
 	/* A folder is never read, replaced or truncated through a file command.
 	 * (Without this, an upload named like an empty folder would delete it.) */
-	if (x_isdir(path)) return FLIPPY_RESULT_DENIED;
+	if (!(write && devices[dev].kind == DEV_FLIPPY) && x_storage_isdir(dev, rest)) return FLIPPY_RESULT_DENIED;
 	vf->dev = dev;
 	vf->fd = -1;
 	vf->fi = fi;
 	vf->mem = NULL;
 	vf->mwrite = write;
+	vf->virtual_save = NULL;
+	vf->virtual_upload = NULL;
 	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? FLIPPY_RESULT_NO_PATH : gba_open(rest + 1, vf, write, offset);
 	if (devices[dev].kind == DEV_MEMCARD) {
 		if (strchr(rest + 1, '/')) return FLIPPY_RESULT_NO_PATH;
@@ -621,16 +904,26 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 	}
 	if (devices[dev].kind == DEV_DVD) {
 		if (write) return FLIPPY_RESULT_WRITE_PROTECTED;
+		if (!disc_free()) return FLIPPY_RESULT_LOCKED;
+		dvd_verify();                                                 /* not a copy under the name of a disc that was swapped */
 		if (strchr(rest + 1, '/') || !dvd_is_image(rest + 1)) return FLIPPY_RESULT_NO_FILE;
 		vf->size = dvd_size;
 		return 0;
 	}
 	if (devices[dev].kind == DEV_FLIPPY) {
-		if (write && offset == 0) flippy_unlink(rest);   /* no truncate in the API */
+		if (write) {
+			if (!di_flippy_ok()) return FLIPPY_RESULT_LOCKED;
+			if (flippy_isdir_live(rest)) return FLIPPY_RESULT_DENIED;   /* never truncate using cached type information */
+			if (offset == 0) flippy_unlink_cached(rest);                /* no truncate in the API */
+		}
 		int r = flippy_open(fi, rest, write ? (FLIPPY_FLAG_DEFAULT | FLIPPY_FLAG_WRITE) : FLIPPY_FLAG_DEFAULT);
 		if (r != FLIPPY_RESULT_OK) return r;
 		vf->size = fi->file.size;
 		flippy_open_files++;
+		if (write) {
+			flippy_writers++;
+			flippy_index_invalidate(rest);
+		}
 		return 0;
 	}
 	if (fat_sick[dev]) { x_rescan(1); if (!devices[dev].mounted) return FLIPPY_RESULT_NO_FILE; }
@@ -643,9 +936,28 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 	return 0;
 }
 
+static int x_close_file(vfile *vf);
+
+static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
+{
+	char rest[PATH_MAX_LEN], raw[PATH_MAX_LEN];
+	int dev = split_path(path, rest);
+	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_NO_FILE;
+	const char *leaf = vmc_resolve(dev, rest, raw);
+	if (leaf && (!*leaf || strchr(leaf, '/'))) return FLIPPY_RESULT_NO_FILE;
+	int result;
+	if (leaf && write) result = vmc_open_write(dev, raw, leaf, vf, offset);
+	else {
+		result = x_open_file(dev, leaf ? raw : rest, vf, fi, write, offset);
+		if (!result && leaf && (result = vmc_prepare(vf, leaf))) x_close_file(vf);
+	}
+	if (!result) atomic_fetch_add(&dev_handles[vf->dev], 1);
+	return result;
+}
+
 static int x_last;                         /* the last FlippyDrive result or errno behind a failed read/write */
 
-static int x_read(vfile *vf, void *buf, u32 len, u32 off)
+static int x_read_file(vfile *vf, void *buf, u32 len, u32 off)
 {
 	if (devices[vf->dev].kind == DEV_GBA) return gba_read(vf, buf, len, off);
 	if (devices[vf->dev].kind == DEV_MEMCARD) {
@@ -667,10 +979,23 @@ static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 	return 0;
 }
 
+static int x_read(vfile *vf, void *buf, u32 len, u32 off)
+{
+	return vf->virtual_save ? vmc_read(vf, buf, len, off) : x_read_file(vf, buf, len, off);
+}
+
 static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 {
-	if (devices[vf->dev].kind == DEV_MEMCARD || devices[vf->dev].kind == DEV_GBA) {
-		if (mem_grow(vf, (u64)off + len)) return -1;            /* bigger than any memory card, or no memory */
+	if (!vf->mwrite) return -1;
+	if (vf->virtual_upload && (off > vf->size || (u64)off + len > vf->mcap)) {
+		vf->virtual_failed = 1;
+		return -1;
+	}
+	if (vf->virtual_upload || devices[vf->dev].kind == DEV_MEMCARD || devices[vf->dev].kind == DEV_GBA) {
+		if (mem_grow(vf, (u64)off + len)) {
+			if (vf->virtual_upload) vf->virtual_failed = 1;
+			return -1;
+		}
 		memcpy(vf->mem + off, buf, len);
 		if (off + len > vf->size) vf->size = off + len;
 		return 0;
@@ -689,13 +1014,24 @@ static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 	return 0;
 }
 
-static int x_close(vfile *vf)
+static int x_close_file(vfile *vf)
 {
+	if (vf->virtual_upload) {
+		int r = vf->virtual_failed ? FLIPPY_RESULT_DISK_ERR : vmc_update(vf->dev, vf->virtual_upload, vf, NULL);
+		free(vf->virtual_upload);
+		free(vf->mem);
+		vf->virtual_upload = NULL;
+		vf->mem = NULL;
+		return r;
+	}
+	free(vf->virtual_save);
+	vf->virtual_save = NULL;
 	if (devices[vf->dev].kind == DEV_GBA) return gba_close(vf);
 	if (devices[vf->dev].kind == DEV_MEMCARD) {
 		int r = 0;
 		if (vf->mwrite && vf->mem) {
-			if (!(r = save_write_begin())) { r = mc_close_write(vf->dev, vf); save_write_end(); }
+			int kind = vf->dev == 4 ? TV_SAVE_MCA : TV_SAVE_MCB;
+			if (!(r = save_write_begin(kind))) { r = mc_close_write(vf->dev, vf); save_write_end(kind); }
 		}
 		free(vf->mem);
 		vf->mem = NULL;
@@ -703,10 +1039,19 @@ static int x_close(vfile *vf)
 	}
 	if (devices[vf->dev].kind == DEV_DVD) return 0;
 	if (devices[vf->dev].kind == DEV_FLIPPY) {
+		int r = flippy_close(vf->fi);
 		flippy_open_files--;
-		return flippy_close(vf->fi) == FLIPPY_RESULT_OK ? 0 : -1;
+		if (vf->mwrite) flippy_writers--;
+		return r == FLIPPY_RESULT_OK ? 0 : -1;
 	}
 	return close(vf->fd);
+}
+
+static int x_close(vfile *vf)
+{
+	int dev = vf->dev, result = x_close_file(vf);
+	atomic_fetch_sub(&dev_handles[dev], 1);
+	return result;
 }
 
 static int x_mkdir(const char *path)
@@ -714,8 +1059,10 @@ static int x_mkdir(const char *path)
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
 	int dev = split_path(path, rest);
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
+	char raw[PATH_MAX_LEN];
+	if (vmc_resolve(dev, rest, raw)) return FLIPPY_RESULT_WRITE_PROTECTED;
 	if (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_DVD || devices[dev].kind == DEV_GBA) return FLIPPY_RESULT_DENIED;
-	if (devices[dev].kind == DEV_FLIPPY) return flippy_mkdir(rest);
+	if (devices[dev].kind == DEV_FLIPPY) return flippy_mkdir_cached(rest);
 	if (fat_sick[dev]) { x_rescan(1); if (!devices[dev].mounted) return FLIPPY_RESULT_NO_PATH; }
 	fat_path(dev, rest, fp, sizeof(fp));
 	if (mkdir(fp, 0777) == 0) return 0;
@@ -728,16 +1075,20 @@ static int x_delete(const char *path)
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
 	int dev = split_path(path, rest);
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
+	char raw[PATH_MAX_LEN];
+	const char *leaf = vmc_resolve(dev, rest, raw);
+	if (leaf) return !*leaf || strchr(leaf, '/') ? FLIPPY_RESULT_WRITE_PROTECTED : vmc_update(dev, raw, NULL, leaf);
 	if (devices[dev].kind == DEV_MEMCARD) {
-		int r = save_write_begin();
+		int kind = dev == 4 ? TV_SAVE_MCA : TV_SAVE_MCB;
+		int r = save_write_begin(kind);
 		if (r) return r;
 		r = mc_delete(dev, rest + 1);
-		save_write_end();
+		save_write_end(kind);
 		return r;
 	}
 	if (devices[dev].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
 	if (devices[dev].kind == DEV_GBA) return gba_delete(rest + 1);
-	if (devices[dev].kind == DEV_FLIPPY) return flippy_unlink(rest);
+	if (devices[dev].kind == DEV_FLIPPY) return flippy_unlink_cached(rest);
 	fat_path(dev, rest, fp, sizeof(fp));
 	if (unlink(fp) == 0) return 0;
 	if (rmdir(fp) == 0) return 0;
@@ -749,6 +1100,7 @@ static int x_delete(const char *path)
 typedef struct {
 	char name[256];
 	u8 isdir;
+	u8 synthetic;
 	u8 mon, day;
 	u16 year;
 	u64 size;
@@ -771,6 +1123,7 @@ static int dirlist_add(dirlist *dl, const char *name, int isdir, u64 size, int y
 	fentry *e = &dl->e[dl->n++];
 	snprintf(e->name, sizeof(e->name), "%s", name);
 	e->isdir = isdir;
+	e->synthetic = 0;
 	e->size = size;
 	e->year = y;
 	e->mon = (m < 1 || m > 12) ? 1 : m;
@@ -790,14 +1143,35 @@ static void dirlist_drop_hidden(dirlist *dl)
 static int mc_listdir(int dev, dirlist *dl);
 static int dvd_listdir(dirlist *dl);
 static int gba_listdir(dirlist *dl);
+static int vmc_listdir(int dev, const char *raw, dirlist *dl);
 
-/* The FlippyDrive and the disc share one bus: while one is in use the other is not shown */
+#include "flippy_index_impl.h"
+
 static int dev_shown(int i)
 {
-	if (!devices[i].mounted) return 0;
-	if (devices[i].kind == DEV_FLIPPY) return !disc_has_bus();
-	if (devices[i].kind == DEV_DVD) return disc_free();
-	return 1;
+	return devices[i].mounted;
+}
+
+static int vmc_add_folders(const char *path, dirlist *dl)
+{
+	size_t prefix = strlen(path) + 1;
+	int n = dl->n;
+	for (int i = 0; i < n; i++) {
+		const fentry *e = &dl->e[i];
+		size_t len = strlen(e->name);
+		if (e->isdir || len <= 4 || strcasecmp(e->name + len - 4, ".raw") ||
+		    !mc_image_blocks(e->size)) continue;
+		char folder[sizeof(e->name)];
+		if (len + sizeof(VMC_SUFFIX) > sizeof(folder) ||
+		    prefix + len + sizeof(VMC_SUFFIX) >= PATH_MAX_LEN) continue;
+		snprintf(folder, sizeof(folder), "%s" VMC_SUFFIX, e->name);
+		int j = 0;
+		while (j < n && strcasecmp(dl->e[j].name, folder)) j++;
+		if (j < n) continue;
+		if (dirlist_add(dl, folder, 1, 0, e->year, e->mon, e->day) < 0) return -1;
+		dl->e[dl->n - 1].synthetic = 1;
+	}
+	return 0;
 }
 
 static int x_listdir(const char *path, dirlist *dl)
@@ -816,20 +1190,12 @@ static int x_listdir(const char *path, dirlist *dl)
 	if (devices[dev].kind == DEV_DVD) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : dvd_listdir(dl);
 	if (devices[dev].kind == DEV_GBA) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : gba_listdir(dl);
 
+	char raw[PATH_MAX_LEN];
+	const char *leaf = vmc_resolve(dev, rest, raw);
+	if (leaf) return *leaf ? FLIPPY_RESULT_NO_PATH : vmc_listdir(dev, raw, dl);
 	if (devices[dev].kind == DEV_FLIPPY) {
-		int r = flippy_opendir(&g_dir, rest);
-		if (r != FLIPPY_RESULT_OK) return r;
-		flippyfilestat *res;
-		int fail = 0;
-		while (!fail && flippy_readdir(&g_dir, &g_ent, &res) == FLIPPY_RESULT_OK && res == &g_ent) {
-			if (!g_ent.name[0] || !strcmp(g_ent.name, ".") || !strcmp(g_ent.name, "..") || !strcmp(g_ent.name, "?")) continue;
-			int isdir = g_ent.type == FLIPPY_TYPE_DIR || (g_ent.attributes & FLIPPY_ATTRIBUTE_DIRECTORY);
-			u32 fd = g_ent.date;
-			if (dirlist_add(dl, g_ent.name, isdir, g_ent.size, ((fd >> 9) & 0x7f) + 1980, (fd >> 5) & 0x0f, fd & 0x1f) < 0)
-				fail = 1;
-		}
-		flippy_closedir(&g_dir);
-		return fail ? -1 : 0;
+		int r = flippy_list_cached(rest, dl);
+		return r ? r : vmc_add_folders(path, dl);
 	}
 
 	fat_path(dev, rest, fp, sizeof(fp));
@@ -854,7 +1220,7 @@ static int x_listdir(const char *path, dirlist *dl)
 		if (dirlist_add(dl, de->d_name, isdir, size, y, m, d) < 0) fail = 1;
 	}
 	closedir(dir);
-	return fail ? -1 : 0;
+	return fail ? -1 : vmc_add_folders(path, dl);
 }
 
 /* ---------- locked versions, for everything outside this section ---------- */
@@ -865,8 +1231,8 @@ static s64 v_filesize(const char *path) { ST_LOCK(); s64 r = x_filesize(path); S
 static int v_mkdir(const char *path) { ST_LOCK(); int r = x_mkdir(path); ST_UNLOCK(); return r; }
 static int v_delete(const char *path) { ST_LOCK(); int r = x_delete(path); ST_UNLOCK(); free_dirty(); return r; }
 static int v_listdir(const char *path, dirlist *dl) { ST_LOCK(); int r = x_listdir(path, dl); ST_UNLOCK(); return r; }
-static int dvd_dead;                         /* the disc drive stopped answering (dvd_impl.h) */
-static void v_rescan(void) { ST_LOCK(); dvd_dead = 0; x_rescan(1); ST_UNLOCK(); }
+static atomic_int dvd_dead;                  /* the disc drive stopped answering (dvd_impl.h) */
+static void v_rescan(void) { ST_LOCK(); flippy_index_clear(); dvd_dead = 0; x_rescan(1); dvd_request_probe(); ST_UNLOCK(); }
 static int v_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
 {
 	ST_LOCK(); int r = x_open(path, vf, fi, write, offset); ST_UNLOCK(); return r;
@@ -942,20 +1308,26 @@ static void log_c_done(const session *s, const char *verb, const char *path, con
 static mutex_t sess_lock;
 static int pasv_next;
 static atomic_int quitting;
-static atomic_int server_ready;
+static atomic_int network_ready;
 static const char *status_text = "Starting";
 
 /* What the main thread should do next; set by SITE commands or the START button. */
 enum { ACT_NONE, ACT_EXIT, ACT_REBOOT, ACT_RUN };
 static atomic_int pending_action;
 static atomic_int saves_writing;              /* save writes running right now */
-static int save_write_begin(void)
+static atomic_int save_writes[TV_SAVE_COUNT];
+static int save_write_begin(int kind)
 {
 	atomic_fetch_add(&saves_writing, 1);
 	if (pending_action) { atomic_fetch_sub(&saves_writing, 1); return SAVE_RESULT_STOPPING; }   /* do_action counts after pending_action is set */
+	atomic_fetch_add(&save_writes[kind], 1);
 	return 0;
 }
-static void save_write_end(void) { atomic_fetch_sub(&saves_writing, 1); }
+static void save_write_end(int kind)
+{
+	atomic_fetch_sub(&save_writes[kind], 1);
+	atomic_fetch_sub(&saves_writing, 1);
+}
 
 static atomic_int leave_force;            /* leaving on purpose with something running (the START hold, or a FORCE command): do_action does not wait for a save write. Set only together with the accepted action (request_action_f) */
 static u8 *run_image;
@@ -997,6 +1369,7 @@ static u32 now_ms(void)
 #define XFER_WINDOW_MS TV_XFER_WINDOW_MS
 static atomic_int xfer_used[XFER_SLOTS];
 static atomic_uint xfer_last[XFER_SLOTS];       /* now_ms() of the last data (never 0 while the slot is used) */
+static atomic_int xfer_progress[XFER_SLOTS];    /* percent + 1, 0 = unknown */
 static atomic_int xfer_overflow;                /* transfers that found no slot: always counted until they end */
 static u32 xfer_stamp(void) { u32 t = now_ms(); return t ? t : 1; }
 /* the slot to hand to xfer_touch and xfer_end (-1: the table was full, counted as always active) */
@@ -1014,6 +1387,7 @@ static void xfer_end(int id)
 {
 	if (id < 0) { atomic_fetch_sub(&xfer_overflow, 1); return; }
 	atomic_store(&xfer_last[id], 0);
+	atomic_store(&xfer_progress[id], 0);
 	atomic_store(&xfer_used[id], 0);
 	free_dirty();                                      /* a transfer ended: it may have written (the free space of the cards is read again in the background) */
 }
@@ -1029,6 +1403,19 @@ static int xfers_active(void)
 }
 
 #include "gba_impl.h"
+
+/* Caller holds st_lock and has established that the device is idle. */
+static int fat_space(int dev, u64 *total, u64 *free)
+{
+	struct statvfs st;
+	char root[16];
+	snprintf(root, sizeof(root), "%s:/", devices[dev].name);
+	if (statvfs(root, &st)) return -1;
+	u64 unit = st.f_frsize ? st.f_frsize : st.f_bsize;
+	*total = (u64)st.f_blocks * unit;
+	*free = (u64)st.f_bfree * unit;
+	return 0;
+}
 
 /* Leaving on purpose with something running (a FORCE command, or the START hold): `on` and the warning text for the log. It takes effect only when the action is really accepted,
  * so a FORCE command that fails (a missing file, "already stopping") leaves no flag and no false warning behind. */
@@ -1107,10 +1494,24 @@ static int aio_finish(aio_req *r)
 
 /* ---------- move across cards (copy + delete) ---------- */
 
+static int shell_copy_meter(struct term *t, const char *path, u64 done, u64 total, int finish);
+
+static void copy_report(session *s, int xf, const char *from, u64 done, u64 total, u64 *last, int *shown)
+{
+	if (xf >= 0 && total) atomic_store(&xfer_progress[xf], 1 + (int)(done * 100 / total));
+	u64 now = gettime();
+	if (s->t && diff_msec(*last, now) >= 500) {
+		*shown |= shell_copy_meter(s->t, from, done, total, 0);
+		*last = now;
+	}
+}
+
 static int copy_file_run(session *s, const char *from, const char *to, int xf)
 {
 	vfile in, out;
 	char sz[24];
+	u64 last = gettime();
+	int shown = 0;
 	char fr[PATH_MAX_LEN], tr[PATH_MAX_LEN];
 	int fdev = split_path(from, fr), todev = split_path(to, tr);
 	int r = v_open(from, &in, s->fi, 0, 0);
@@ -1127,9 +1528,11 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 			if (r) break;
 			if (v_write(&out, big, n, (u32)off)) r = FLIPPY_RESULT_DISK_ERR;
 			if (v_close(&out) && !r) r = FLIPPY_RESULT_DISK_ERR;
+			if (!r) copy_report(s, xf, from, off + n, in.size, &last, &shown);
 		}
 		free(big);
 		v_close(&in);
+		if (shown) shell_copy_meter(s->t, from, in.size, in.size, r ? -1 : 1);
 		if (r) v_delete(to);
 		return r;
 	}
@@ -1146,16 +1549,22 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 			r = FLIPPY_RESULT_DISK_ERR;
 		}
 		xfer_touch(xf);
-		off += n;
+		if (!r) {
+			off += n;
+			copy_report(s, xf, from, off, in.size, &last, &shown);
+		}
 	}
 	v_close(&in);
+	int virtual_upload = out.virtual_upload != NULL;
+	if (r && virtual_upload) out.virtual_failed = 1;
 	int cr = v_close(&out);
 	if (cr && !r) r = cr > 0 ? cr : FLIPPY_RESULT_DISK_ERR;
+	if (shown) shell_copy_meter(s->t, from, off, in.size, r ? -1 : 1);
 	/* do not leave a half-copied file behind; a memory card save is only written when complete,
 	 * and deleting there would remove the save that was already on the card */
 	char rest[PATH_MAX_LEN];
 	int tdev = split_path(to, rest);
-	if (r && !(tdev >= 0 && (devices[tdev].kind == DEV_MEMCARD || devices[tdev].kind == DEV_GBA))) v_delete(to);
+	if (r && !virtual_upload && !(tdev >= 0 && (devices[tdev].kind == DEV_MEMCARD || devices[tdev].kind == DEV_GBA))) v_delete(to);
 	return r;
 }
 
@@ -1182,6 +1591,7 @@ static int copy_tree(session *s, const char *from, const char *to, int depth, in
 	r = v_listdir(from, &dl);
 	if (r < 0) r = FLIPPY_RESULT_NOT_ENOUGH_CORE;
 	for (int i = 0; !r && i < dl.n; i++) {
+		if (dl.e[i].synthetic) continue;  /* the original image is already part of this tree */
 		char cf[PATH_MAX_LEN], ct[PATH_MAX_LEN];
 		if (snprintf(cf, sizeof(cf), "%s/%s", from, dl.e[i].name) >= (int)sizeof(cf) ||
 		    snprintf(ct, sizeof(ct), "%s/%s", to, dl.e[i].name) >= (int)sizeof(ct)) {
@@ -1204,7 +1614,13 @@ static int do_copy(session *s, const char *from, const char *to)
 	if (!strncasecmp(to, from, fl) && (to[fl] == '/' || to[fl] == 0)) return FLIPPY_RESULT_DENIED;
 	if (!v_exists(from)) return FLIPPY_RESULT_NO_FILE;
 	/* a save on a memory card may be replaced: the old one goes to the backups folder first */
-	if (v_exists(to) && devices[d2].kind != DEV_MEMCARD && devices[d2].kind != DEV_GBA) return FLIPPY_RESULT_EXIST;
+	if (v_exists(to) && devices[d2].kind != DEV_MEMCARD && devices[d2].kind != DEV_GBA) {
+		char raw[PATH_MAX_LEN];
+		ST_LOCK();
+		const char *leaf = vmc_resolve(d2, r2, raw);
+		ST_UNLOCK();
+		if (!leaf || !*leaf || strchr(leaf, '/')) return FLIPPY_RESULT_EXIST;
+	}
 	return copy_tree(s, from, to, 0, 0);
 }
 
@@ -1215,6 +1631,7 @@ static int do_rename(session *s, const char *from, const char *to)
 	if (d1 < 0 || d2 < 0 || !strcmp(r1, "/") || !strcmp(r2, "/")) return FLIPPY_RESULT_DENIED;
 	size_t fl = strlen(from);
 	if (!strncasecmp(to, from, fl) && to[fl] == '/') return FLIPPY_RESULT_DENIED;   /* folder into itself */
+	if (v_is_virtual(from) || v_is_virtual(to)) return FLIPPY_RESULT_WRITE_PROTECTED;
 	if (v_exists(to)) return FLIPPY_RESULT_EXIST;    /* a rename or move never overwrites */
 	if (devices[d1].kind == DEV_GBA || devices[d2].kind == DEV_GBA) return FLIPPY_RESULT_DENIED;   /* a cartridge is copied, never moved */
 	if (d1 != d2) return copy_tree(s, from, to, 0, 1);  /* across cards: copy, then delete */
@@ -1223,7 +1640,7 @@ static int do_rename(session *s, const char *from, const char *to)
 	if (devices[d1].kind == DEV_MEMCARD) return FLIPPY_RESULT_DENIED;   /* saves keep their own names */
 	if (devices[d1].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
 	ST_LOCK();
-	if (devices[d1].kind == DEV_FLIPPY) r = flippy_rename(r1, r2);
+	if (devices[d1].kind == DEV_FLIPPY) r = flippy_rename_cached(r1, r2);
 	else {
 		fat_path(d1, r1, f1, sizeof(f1));
 		fat_path(d2, r2, f2, sizeof(f2));
@@ -1240,7 +1657,12 @@ static int send_all(s32 sock, const void *data, int len)
 	const u8 *p = data;
 	while (len > 0) {
 		int n = net_send(sock, p, len > 32768 ? 32768 : len, 0);
-		if (n <= 0) return -1;
+		if (!n) return -EPIPE;
+#ifdef GCREMOTE_HOST
+		if (n < 0) return -errno;
+#else
+		if (n < 0) return n;
+#endif
 		net_count_tx((unsigned)n);
 		p += n;
 		len -= n;
@@ -1248,7 +1670,7 @@ static int send_all(s32 sock, const void *data, int len)
 	return 0;
 }
 
-static void term_line(struct term *t, const char *text);
+static void term_line(struct term *t, const char *text, int failure);
 
 static void reply(session *s, const char *fmt, ...)
 {
@@ -1260,9 +1682,13 @@ static void reply(session *s, const char *fmt, ...)
 	if (n < 0) return;
 	if (s->t) {                                   /* shell: the text without the FTP reply code */
 		const char *p = buf;
-		if (n >= 4 && isdigit((unsigned char)p[0]) && isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2]) && (p[3] == ' ' || p[3] == '-')) p += 4;
+		int failure = 0;
+		if (n >= 4 && isdigit((unsigned char)p[0]) && isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2]) && (p[3] == ' ' || p[3] == '-')) {
+			failure = p[0] == '4' || p[0] == '5';
+			p += 4;
+		}
 		if (*p == ' ') p++;
-		term_line(s->t, p);
+		term_line(s->t, p, failure);
 		return;
 	}
 	if (n > (int)sizeof(buf) - 3) n = sizeof(buf) - 3;
@@ -1463,8 +1889,9 @@ static const char *reason_text(int r)
 	case FLIPPY_RESULT_EXIST: return "already exists";
 	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return "out of memory";
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
-	case FLIPPY_RESULT_LOCKED: return "busy: the FlippyDrive and the disc share one bus, each is free again 20 s after the other was last used";
-	case MC_RESULT_NO_BACKUP: return "could not make a backup of the old save, so nothing was changed";
+	case FLIPPY_RESULT_LOCKED: return "busy";
+	case MC_RESULT_NO_BACKUP: return home_dev() < 0 ? "no writable data card for the backup, so nothing was changed" :
+	                                                "could not make a backup of the old save, so nothing was changed";
 	case GBA_RESULT_INUSE: return "another transfer is changing this save, try again when it is done";
 	case GBA_RESULT_BUSY: return "the cartridge is being read, try again when that is done";
 	case GBA_RESULT_SIZE: return "wrong size: a save must be exactly as big as the cartridge's save";
@@ -1486,7 +1913,6 @@ static const char *upload_reason(int r)
 {
 	const char *t;
 	switch (r) {
-	case FLIPPY_RESULT_EXIST: t = "that save is already on the memory card and replacing is off (config.ini): delete it first"; break;
 	case FLIPPY_RESULT_INVALID_PARAMETER: t = "not a memory card save (.gci, .gcs, .sav) or card image (.raw)"; break;
 	case FLIPPY_RESULT_DENIED: t = "not enough room on the " LW_MEMCARD; break;
 	case MC_RESULT_NO_BACKUP: case GBA_RESULT_INUSE: case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: case GBA_RESULT_TYPE: case GBA_RESULT_VERIFY:
@@ -1533,6 +1959,7 @@ static void cmd_retr(session *s, const char *arg)
 	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
+	if (xf >= 0 && off < vf.size) atomic_store(&xfer_progress[xf], 1);
 	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
 	u8 *b[2] = { s->buf, s->buf2 };
 	aio_req rq;
@@ -1557,6 +1984,7 @@ static void cmd_retr(session *s, const char *arg)
 		if (send_all(d, b[cur], got) < 0) { fail = 1; break; }
 		xfer_touch(xf);
 		off = next;
+		if (xf >= 0 && vf.size > start) atomic_store(&xfer_progress[xf], 1 + (int)((off - start) * 100 / (vf.size - start)));
 		cur ^= 1;
 	}
 	if (pending) aio_finish(&rq);
@@ -1627,6 +2055,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 		card_ms += diff_msec(c0, gettime());
 	}
 	c0 = gettime();
+	if (fail && vf.virtual_upload) vf.virtual_failed = 1;
 	int cr = v_close(&vf);
 	card_ms += diff_msec(c0, gettime());
 	net_close(d);
@@ -1674,6 +2103,12 @@ static void site_info(session *s)
 	reply(s, " ip %s", localip);
 	reply(s, " uptime %u s", now_ms() / 1000);
 	reply(s, " cards%s", cards);
+	if (devices[0].mounted && devices[DVD_DEV].mounted) reply(s, " disc bus %s", disc_has_bus() ? DEVN_DISC : DEVN_FLIPPY);
+#ifndef GCREMOTE_HOST
+	reply(s, " video %s, digital AV port %s", video_name(), VIDEO_HaveComponentCable() ? "in use" : "free");
+#endif
+	if (home_dev() >= 0) reply(s, " data %s:/%s", conf_card, conf_dir);
+	else reply(s, " data none");
 	reply(s, " started from %s", launch_text);
 	reply(s, " ssh %s", ssh_ready > 0 ? ssh_fingerprint : "off");
 	if (update_offer[0]) reply(s, " update %s is available (this is v%s%s)", update_offer, VERSION, BUILD_MARK);
@@ -1690,7 +2125,9 @@ static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out,
 	static char why[96];
 	vfile vf;
 	if (pending_action) return "already stopping or restarting";
-	ST_LOCK(); di_to_flippy(); ST_UNLOCK();      /* a restart or new program may come from the FlippyDrive */
+	if (ef && ef->on && !strncasecmp(path, "/" DEVN_FLIPPY "/", sizeof("/" DEVN_FLIPPY "/") - 1)) {
+		ST_LOCK(); di_to_flippy(); ST_UNLOCK();   /* a forced launch may cut off an active disc read */
+	}
 	int r = v_open(path, &vf, fi, 0, 0);
 	if (r) { snprintf(why, sizeof(why), "cannot open %s: %s", path, reason_text(r)); return why; }
 	if (vf.size < 256 || vf.size > MAX_DOL_SIZE) {
@@ -1806,7 +2243,11 @@ static void site_cards(session *s)
 	for (int k = 0; k < NDEV; k++) {
 		int i = dev_order[k];
 		if (devices[i].kind == DEV_FLIPPY) { reply(s, " %s: %s", devices[i].folder, devices[i].mounted ? "mounted" : "not found"); continue; }
-		if (devices[i].kind == DEV_DVD) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, devices[i].mounted ? dvd_state : "not found"); continue; }
+		if (devices[i].kind == DEV_DVD) {
+			reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, !devices[i].mounted ? "not found" :
+			      !disc_free() ? "busy" : dvd_media == DVD_MEDIA_EMPTY ? "no disc" : dvd_state);
+			continue;
+		}
 		if (devices[i].kind == DEV_GBA) {
 			gba_info_t g;
 			gba_snapshot(&g);
@@ -1908,11 +2349,14 @@ static void fmt_progress(void *c, u32 sector)
 
 static void site_format(session *s, char *arg)
 {
-	char *a = arg, *b = strchr(arg, ' ');
+	char *a = arg, *b = strchr(arg, ' '), *c;
 	if (b) { *b++ = 0; while (*b == ' ') b++; } else b = "";
+	if ((c = strchr(b, ' '))) { *c++ = 0; while (*c == ' ') c++; } else c = "";
 	int dev = -1;
 	for (int i = 0; i < NDEV; i++) if (!strcasecmp(a, devices[i].folder)) dev = i;
-	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again>, e.g. " DEVN_SDCARD_B " " DEVN_SDCARD_B); return; }
+	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again> [fat32|exfat], e.g. " DEVN_SDCARD_B " " DEVN_SDCARD_B); return; }
+	int exfat = !strcasecmp(c, "exfat");
+	if (*c && !exfat && strcasecmp(c, "fat32")) { reply(s, "501 The file system is fat32 (the default) or exfat"); return; }
 	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive cannot be formatted from here"); return; }
 	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (" DEVN_FORMAT_LIST ")"); return; }
 	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_text); return; }
@@ -1936,20 +2380,21 @@ static void site_format(session *s, char *arg)
 		return;
 	}
 	fmt_plan plan;
-	const char *why = fat32_plan(total, &plan);
+	const char *why = exfat ? exfat_plan(total, &plan) : fat32_plan(total, &plan);
 	if (why) { devices[dev].mounted = fat_try_mount(dev); ST_UNLOCK(); reply(s, "550 %s", why); return; }
-	{ char sz[24], cl[24]; log_info(devices[dev].folder, "formatting %s as FAT32, %s clusters", fmt_size(sz, (u64)total * 512), fmt_size(cl, (u64)plan.sec_per_clus * 512)); };
+	const char *fsname = exfat ? "exFAT" : "FAT32";
+	{ char sz[24], cl[24]; log_info(devices[dev].folder, "formatting %s as %s, %s clusters", fmt_size(sz, (u64)total * 512), fsname, fmt_size(cl, (u64)plan.sec_per_clus * 512)); };
 	u8 *buf = memalign(32, 64 * 512);
 	fmt_ctx ctx = { io, total, 0, devices[dev].folder };
 	fmt_disk disk = { &ctx, fmt_write, fmt_flush, fmt_progress };
-	int r = buf ? fat32_format(&disk, total, "GAMECUBE", (u32)gettime(), buf, &why) : -1;
+	int r = buf ? (exfat ? exfat_format : fat32_format)(&disk, total, "GAMECUBE", (u32)gettime(), buf, &why) : -1;
 	free(buf);
 	devices[dev].mounted = fat_try_mount(dev);
 	int mounted = devices[dev].mounted;
 	ST_UNLOCK();
 	if (r) { log_err(devices[dev].folder, "format failed: %s", why ? why : "out of memory"); reply(s, "451 Format failed: %s", why ? why : "out of memory"); return; }
 	(mounted ? log_info : log_warn)(devices[dev].folder, "formatted%s", mounted ? ", mounted again" : ", but it does not mount");
-	{ char sz[24], cl[24]; reply(s, "200 %s formatted: FAT32, %s, %s clusters, label GAMECUBE%s", devices[dev].label, fmt_size(sz, (u64)total * 512),
+	{ char sz[24], cl[24]; reply(s, "200 %s formatted: %s, %s, %s clusters, label GAMECUBE%s", devices[dev].label, fsname, fmt_size(sz, (u64)total * 512),
 	      fmt_size(cl, (u64)plan.sec_per_clus * 512), mounted ? "" : " (it did not mount afterwards)"); }
 #endif
 }
@@ -2026,7 +2471,7 @@ static void cmd_site(session *s, char *arg)
 			else reply(s, "450 Already stopping or restarting");
 		}
 	}
-	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> | RUN <file.dol> [FORCE] | RESTART [FORCE] | SCREENSHOT [SMALL | TINY] | PAD <key>[:ms] ... | EXIT [FORCE] | REBOOT [FORCE]");
+	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> [EXFAT] | RUN <file.dol> [FORCE] | RESTART [FORCE] | SCREENSHOT [SMALL | TINY] | PAD <key>[:ms] ... | EXIT [FORCE] | REBOOT [FORCE]");
 	else reply(s, "502 Unknown SITE command (try SITE HELP)");
 }
 
@@ -2112,7 +2557,6 @@ static void handle_session(session *s)
 			int r = join_path(s->cwd, arg, path) == 0 ? v_delete(path) : FLIPPY_RESULT_INVALID_NAME;
 			log_c_done(s, LV_DELETE, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, NULL, r);
 			if (r == 0) reply(s, "250 Deleted");
-			else if (r == MC_RESULT_NO_BACKUP) reply(s, "550 Could not make a backup of the save, so it was not deleted");
 			else if (r >= GBA_RESULT_INUSE && r <= SAVE_RESULT_STOPPING) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); }   /* a save change that was refused or failed */
 			else reply(s, "550 Delete failed: %s", reason_text(r));
 		}
@@ -2176,7 +2620,6 @@ static void *accept_thread(void *arg)
 		return NULL;
 	}
 	log_info(LS_FTP, "ready for clients");
-	server_ready = 1;
 
 	for (;;) {
 		struct sockaddr_in c;
@@ -2242,25 +2685,61 @@ static void *accept_thread(void *arg)
 /* ---------- settings menu (Y on the controller) ---------- */
 #ifndef GCREMOTE_HOST
 
-enum { MENU_BOOL, MENU_MARGIN };
-typedef struct { const char *label, *short_label, *section, *key; int *val; int kind; const char *help; } menu_item;       /* help: one line for the bottom of the page while the row is highlighted */
+enum { MENU_BOOL, MENU_MARGIN, MENU_CHOICE, MENU_NUMBER, MENU_TEXT, MENU_IP, MENU_SECRET, MENU_ZONE };
+typedef struct { int value; const char *ini, *label; } menu_option;
+static const menu_option update_opts[] = {
+	{ UPD_OFF, "off", "Off" }, { UPD_PROMPT, "prompt", "Ask" }, { UPD_AUTO, "auto", "Auto" }, { 0, NULL, NULL }
+}, video_opts[] = {
+	{ VID_AUTO, "auto", "Auto" }, { VID_240P, "240p", "240p" }, { VID_480I, "480i", "480i" }, { VID_480P, "480p", "480p" },
+	{ VID_288P, "288p", "288p" }, { VID_576I, "576i", "576i" }, { VID_576P, "576p", "576p" }, { 0, NULL, NULL }
+}, sectors_opts[] = {
+	{ 0, "auto", "Auto" }, { 8, "8", "8" }, { 16, "16", "16" }, { 32, "32", "32" }, { 64, "64", "64" }, { 128, "128", "128" },
+	{ 0, NULL, NULL }
+};
+#define RECOMMENDED "Recommended: leave at default."
+typedef struct {
+	const char *label, *section, *key, *help, *effects, *notice;
+	int kind, limit, *val;
+	const menu_option *options;
+} menu_item;
 static const menu_item menu_items[] = {
-	{ "FTP", "FTP", "ftp", "enabled", &cfg.ftp, MENU_BOOL, "FTP server, for file transfer" },
-	{ "SSH", "SSH", "ssh", "enabled", &cfg.ssh, MENU_BOOL, "SSH server: shell, SFTP and SCP" },
-	{ "SMB (Windows file sharing)", "SMB (Windows sharing)", "smb", "enabled", &cfg.smb, MENU_BOOL, "SMB server: Windows file sharing" },
-	{ "SMB guests", "SMB guests", "smb", "guest", &cfg.smb_guest, MENU_BOOL, "let SMB guests in without a password" },
-	{ "Network name (NetBIOS)", "NetBIOS name", "netbios", "enabled", &cfg.netbios, MENU_BOOL, "answer to the name on the network" },
-	{ "Clock from the internet", "Clock from the internet", "clock", "sync", &cfg.clock_sync, MENU_BOOL, "set the clock from the internet" },
-	{ "DHCP (off: address in config.ini)", "DHCP (off: fixed IP)", "network", "dhcp", &cfg.dhcp, MENU_BOOL, "off: use the fixed address of config.ini" },
-	{ "Back up saves before a change", "Back up saves first", "backup", "autobackup_saves", &cfg.save_backup, MENU_BOOL, "copy a save aside before a change" },
-	{ "Keep cartridge ROMs on the card", "Keep cartridge ROMs", "backup", "cache_roms", &cfg.rom_cache, MENU_BOOL, "keep read cartridge ROMs on the card" },
-	{ "Uploads replace saves", "Uploads replace saves", "memcard", "replace", &cfg.mc_replace, MENU_BOOL, "an upload may replace a save on a card" },
-	{ "GBA on the link cable", "GBA on the link cable", "gba", "enabled", &cfg.gba, MENU_BOOL, "look for a GBA on the link cable" },
-	{ "Screen margin (X: test picture)", "Screen margin (X: test)", "screen", "margin", &cfg.margin, MENU_MARGIN, "auto, or 0 to 15 percent on each side" },
+	{ "FTP", "ftp", "enabled", "FTP server for file transfer.", "On: allow FTP. Off: deny FTP.", NULL, MENU_BOOL, 0, &cfg.ftp },
+	{ "SSH", "ssh", "enabled", "Remote terminal, SFTP and SCP file transfer.", "On: allow SSH. Off: deny SSH.", NULL, MENU_BOOL, 0, &cfg.ssh },
+	{ "SMB", "smb", "enabled", "Windows file sharing, also works on Mac and Linux.", "On: share files. Off: stop sharing.", NULL, MENU_BOOL, 0, &cfg.smb },
+	{ "SMB guests", "smb", "guest", "Guest access while no password is set.", "On: allow guests. Off: require a login.", NULL, MENU_BOOL, 0, &cfg.smb_guest },
+	{ "NetBIOS", "netbios", "enabled", "Answers to your configured host name on the local network.", "On: answer. Off: use the IP address.", NULL, MENU_BOOL, 0, &cfg.netbios },
+	{ "Time sync", "clock", "sync", "Set the clock from the internet.", "On: set it automatically. Off: keep the console clock.", NULL, MENU_BOOL, 0, &cfg.clock_sync },
+	{ "Time zone", "clock", "timezone", "Automatic time zone or a manual offset from UTC.", NULL, NULL, MENU_ZONE, 0 },
+	{ "DHCP", "network", "dhcp", "How the network address is assigned.", "On: get an IP address automatically. Off: use the fixed address below.", NULL, MENU_BOOL, 0, &cfg.dhcp },
+	{ "Host name", "network", "name", "Network name: letters, digits and hyphens.", NULL, NULL, MENU_TEXT, 15 },
+	{ "IP address", "network", "address", "Fixed IPv4 address when DHCP is off.", NULL, NULL, MENU_IP, 15 },
+	{ "Netmask", "network", "netmask", "Subnet mask when DHCP is off.", NULL, NULL, MENU_IP, 15 },
+	{ "Gateway", "network", "gateway", "Router address when DHCP is off.", NULL, NULL, MENU_IP, 15 },
+	{ "DNS", "network", "dns", "Name server address. Empty uses the gateway.", NULL, NULL, MENU_IP, 15 },
+	{ "Password", "security", "password", "Login password for all services. Use a strong password.", NULL, NULL, MENU_SECRET, 63 },
+	{ "Auto backup saves", "backup", "autobackup_saves", "Copy saves to .gcremote/backups before replacement or deletion.", "On: keep a copy. Off: no backup.", RECOMMENDED, MENU_BOOL, 0, &cfg.save_backup },
+	{ "Backups kept", "backup", "save_backups_kept", "Copies to keep per save. Zero keeps all.", NULL, NULL, MENU_NUMBER, 9999, &cfg.save_keep },
+	{ "Backup share", "backup", "target", "Also copy backups to \\\\server\\share. Empty disables it.", NULL, NULL, MENU_TEXT, 232 },
+	{ "Backup user", "backup", "user", "Login name for the backup share.", NULL, NULL, MENU_TEXT, 63 },
+	{ "Backup password", "backup", "password", "Login password for the backup share.", NULL, NULL, MENU_SECRET, 63 },
+	{ "ROM caching", "backup", "cache_roms", "Store a copy of cartridge ROMs for faster repeat downloads.", "On: reuse copies. Off: save space.", NULL, MENU_BOOL, 0, &cfg.rom_cache },
+	{ "Update", "update", "mode", "Off: manual only. Ask: offer an update. Auto: install verified updates.", NULL, NULL, MENU_CHOICE, 0, &cfg.update_mode, update_opts },
+	{ "Update repo", "update", "repo", "GitHub repository for updates, as owner/repo.", NULL, NULL, MENU_TEXT, 95 },
+	{ "Video mode", "screen", "video", "Auto: 480p on digital out, else 240p.", NULL, NULL, MENU_CHOICE, 0, &cfg.video, video_opts },
+	{ "Screen margin", "screen", "margin", "Auto or 0 to 15 percent on each side. X: test picture.", NULL, NULL, MENU_MARGIN, 0, &cfg.margin },
+	{ "SD read size", "cards", "sd_sectors", "Sectors read at once. Auto tries 64 and can fall back.", NULL, NULL, MENU_CHOICE, 0, &cfg.sd_sectors, sectors_opts },
+	{ "Disc drive", "disc", "enabled", "Original disc drive access.", "On: show the drive. Off: leave it alone.", NULL, MENU_BOOL, 0, &cfg.disc },
+	{ "Remote pad", "security", "remote_pad", "Send controller input with SSH pad or FTP SITE PAD.", "On: allow network control. Off: local only.", RECOMMENDED, MENU_BOOL, 0, &cfg.remote_pad },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
+#define MENU_TEXT_MAX 233
+_Static_assert(MENU_N <= TV_MENU_MAX, "TV settings table is too large");
 /* menu_pos counts the rows you can stop on: the Install row first while an update is offered, then the items, then "Save and restart" */
 static int menu_open, menu_pos, menu_top, menu_val[MENU_N];
+static char menu_text[MENU_N][MENU_TEXT_MAX], menu_original[MENU_N][MENU_TEXT_MAX];
+static struct { int item, row, col, layout, show; u32 back_since; char text[MENU_TEXT_MAX]; const char *msg; } keyboard = { .item = -1 };
+static tv_zone zone;
+static int zone_item = -1;
 static const char *menu_msg = "";
 static u32 tv_update_ask_since;                 /* when the first A on the Install row was pressed */
 static int menu_had_offer;                      /* whether the Install row was there when menu_key last looked */
@@ -2269,18 +2748,24 @@ static u32 menu_notice_until;                   /* until when the "Transfers run
 static const char menu_busy_msg[] = TV_NOTICE_BUSY;
 static int tv_refuse_busy(void)
 {
-	if (xfers_active() <= 0) return 0;
+	if (!xfers_active() && !saves_writing) return 0;
 	menu_msg = menu_busy_msg;
 	menu_notice_until = now_ms() + TV_NOTICE_MS;
 	return 1;
 }
 static int test_open, test_dirty;               /* the test picture is on the screen / has to be drawn again */
 static const char menu_saved_msg[] = "Saved";   /* shown for 3 seconds after a save that did not restart (the margin is live) */
+static const char menu_no_card[] = "No card for settings";
 #define MENU_SAVED_MS 3000
 /* saving the changes made now restarts gcremote: a changed setting that is not live (the margin works at once) */
+static int menu_changed(int i)
+{
+	return menu_items[i].val ? menu_val[i] != *menu_items[i].val : strcmp(menu_text[i], menu_original[i]) != 0;
+}
+
 static int menu_needs_restart(void)
 {
-	for (int i = 0; i < MENU_N; i++) if (menu_val[i] != *menu_items[i].val && menu_items[i].kind != MENU_MARGIN) return 1;
+	for (int i = 0; i < MENU_N; i++) if (menu_changed(i) && menu_items[i].kind != MENU_MARGIN) return 1;
 	return 0;
 }
 
@@ -2292,17 +2777,134 @@ static int margin_in_use(void)
 	return v < 0 ? TV_MARGIN_AUTO : v > 15 ? 15 : v;
 }
 
+static const menu_option *menu_option_for(const menu_item *m, int value, int dir)
+{
+	int n = 0, current = 0;
+	while (m->options[n].ini) { if (m->options[n].value == value) current = n; n++; }
+	return &m->options[(current + dir + n) % n];
+}
+
+static const char *menu_check_text(const menu_item *m, const char *s)
+{
+	size_t n = strlen(s);
+	if (n && (s[0] == ' ' || s[n - 1] == ' ' || strchr(s, ';'))) return "No edge spaces or semicolons";
+	if (m->kind == MENU_IP && n && !conf_ip(s)) return "Enter a valid IPv4 address";
+	if (!strcmp(m->key, "name") && (!n || s[0] == '-' || s[n - 1] == '-' ||
+	    strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != n)) return "Use letters, digits or hyphens";
+	if (!strcmp(m->key, "repo")) {
+		const char *slash = strchr(s, '/');
+		if (!slash || slash == s || !slash[1] || strchr(slash + 1, '/') ||
+		    strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-.") != n)
+			return "Use owner/repo";
+	}
+	return NULL;
+}
+
+static int keyboard_key(u32 down, u32 held)
+{
+	const menu_item *m = &menu_items[keyboard.item];
+	int redraw = down != 0;
+	if (down & PAD_BUTTON_B) keyboard.back_since = now_ms() | 1;
+	if (keyboard.back_since && (held & PAD_BUTTON_B)) {
+		if (now_ms() - (keyboard.back_since & ~1u) >= 700) { keyboard.item = -1; return 1; }
+		return redraw;
+	}
+	size_t len = strlen(keyboard.text);
+	if (keyboard.back_since) {
+		keyboard.back_since = 0;
+		if (len) keyboard.text[--len] = 0;
+		keyboard.msg = NULL;
+		redraw = 1;
+	}
+	if (down & PAD_BUTTON_START) {
+		keyboard.msg = menu_check_text(m, keyboard.text);
+		if (!keyboard.msg) {
+			snprintf(menu_text[keyboard.item], MENU_TEXT_MAX, "%s", keyboard.text);
+			keyboard.item = -1;
+		}
+		return 1;
+	}
+	if ((down & PAD_BUTTON_X) && m->kind != MENU_IP) keyboard.layout = (keyboard.layout + 1) % 3;
+	if ((down & PAD_BUTTON_Y) && m->kind == MENU_SECRET) keyboard.show = !keyboard.show;
+	if (down & PAD_BUTTON_UP) keyboard.row = (keyboard.row + 3) % 4;
+	if (down & PAD_BUTTON_DOWN) keyboard.row = (keyboard.row + 1) % 4;
+	const char *row = tv_keyboard_row(keyboard.layout, keyboard.row);
+	int width = (int)strlen(row);
+	if (keyboard.col >= width) keyboard.col = width - 1;
+	if (down & PAD_BUTTON_LEFT) keyboard.col = (keyboard.col + width - 1) % width;
+	if (down & PAD_BUTTON_RIGHT) keyboard.col = (keyboard.col + 1) % width;
+	if ((down & PAD_BUTTON_A) && len < (size_t)m->limit) {
+		keyboard.text[len++] = row[keyboard.col];
+		keyboard.text[len] = 0;
+		keyboard.msg = NULL;
+	}
+	return redraw;
+}
+
+static void zone_open(int item)
+{
+	int minutes = 0, summer = 0;
+	int automatic = tz_parse(menu_text[item], &minutes, &summer, 1) != 0;
+	zone = (tv_zone){ .automatic = automatic, .negative = minutes < 0, .hours = abs(minutes) / 60,
+	                  .minutes = abs(minutes) % 60, .summer = summer };
+	zone_item = item;
+}
+
+static void zone_key(u32 down)
+{
+	if (down & PAD_BUTTON_B) { zone_item = -1; return; }
+	if (down & PAD_BUTTON_START) {
+		char *v = menu_text[zone_item];
+		if (zone.automatic) snprintf(v, MENU_TEXT_MAX, "auto");
+		else tz_text((zone.negative ? -1 : 1) * (zone.hours * 60 + zone.minutes), zone.summer, v, MENU_TEXT_MAX);
+		zone_item = -1;
+		return;
+	}
+	if (!zone.automatic) {
+		if ((down & PAD_BUTTON_UP) && zone.row > 0) zone.row--;
+		if ((down & PAD_BUTTON_DOWN) && zone.row < 4) zone.row++;
+	}
+	int dir = !!(down & PAD_BUTTON_RIGHT) - !!(down & PAD_BUTTON_LEFT);
+	if (dir) tv_zone_step(&zone, dir);
+}
+
 /* `shown`, `total` and `sel0` are what the last drawing said about the page: the rows it showed, the rows it has and the body row of the first selectable row */
+static u32 menu_navigation(u32 held)
+{
+	static u32 key, next;
+	u32 nav = held & (PAD_BUTTON_UP | PAD_BUTTON_DOWN | PAD_BUTTON_LEFT | PAD_BUTTON_RIGHT), now = now_ms();
+	if (nav != key) { key = nav; next = now + 350; return key; }
+	if (!key || (s32)(now - next) < 0) return 0;
+	next = now + 110;
+	return key;
+}
+
 static void menu_key(u32 down, int shown, int total, int sel0)
 {
 	if (!menu_open) {
 		if (!(down & PAD_BUTTON_Y)) return;
-		for (int i = 0; i < MENU_N; i++) menu_val[i] = *menu_items[i].val;
+		char *cfg_text = malloc(CONF_MAX);
+		int have = cfg_text && conf_text(cfg_text, CONF_MAX) >= 0;
+		for (int i = 0; i < MENU_N; i++) {
+			const menu_item *m = &menu_items[i];
+			if (m->val) menu_val[i] = *m->val;
+			else {
+				int max = m->limit > 0 ? m->limit + 1 : MENU_TEXT_MAX;
+				if (!have || ini_get(cfg_text, m->section, m->key, menu_text[i], max))
+					ini_get(conf_default, m->section, m->key, menu_text[i], max);
+				if (m->kind == MENU_IP && !conf_ip(menu_text[i]) && strcmp(m->key, "dns")) {
+					const char *value = !strcmp(m->key, "address") ? cfg.address : !strcmp(m->key, "netmask") ? cfg.netmask : cfg.gateway;
+					snprintf(menu_text[i], MENU_TEXT_MAX, "%s", value);
+				}
+				snprintf(menu_original[i], MENU_TEXT_MAX, "%s", menu_text[i]);
+			}
+		}
+		free(cfg_text);
 		menu_open = 1;
 		menu_pos = 0;                         /* the Install row when there is one, else the first item */
 		menu_had_offer = update_offer[0] != 0;
 		menu_top = 0;
-		menu_msg = "";
+		menu_msg = home_dev() < 0 ? menu_no_card : "";
 		tv_update_ask = 0;
 		return;
 	}
@@ -2333,9 +2935,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 	if (r == TV_UPD_CONSUMED) { if (tv_update_ask) tv_update_ask_since = now_ms() ? now_ms() : 1; return; }
 	if (r == TV_UPD_INSTALL) { if (tv_refuse_busy()) return; update_go = 1; menu_open = 0; return; }       /* the same install the A key of the home page ran before; unsaved changes are dropped */
 	int move = ((down & PAD_BUTTON_DOWN) ? 1 : 0) - ((down & PAD_BUTTON_UP) ? 1 : 0);
-	if (move) {                                                                 /* the cursor stops at the first and the last row; the view follows it */
-		if (move > 0 && menu_pos == nrow - 1 && menu_top + shown < total) menu_top++;     /* down on "Save and restart": Version and the SSH key come into view */
-		else if (move < 0 && menu_pos == 0 && menu_top > 0) menu_top--;
+	if (move) {
 		menu_pos += move;
 		if (menu_pos < 0) menu_pos = 0;
 		if (menu_pos > nrow - 1) menu_pos = nrow - 1;
@@ -2349,24 +2949,58 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		if (down & PAD_BUTTON_A) menu_val[it] = tv_margin_a(menu_val[it]);        /* A on the margin row: auto, 0, 1, 5, 10, 15 and round */
 		if (down & PAD_BUTTON_X) { test_open = 1; test_dirty = 1; return; }       /* X on the margin row: the test picture */
 	}
-	if ((down & PAD_BUTTON_A) && it >= 0 && it < MENU_N && menu_items[it].kind == MENU_BOOL) {
-		if (menu_items[it].val == &cfg.dhcp && menu_val[it] && !conf_ip(cfg.address))
-			menu_msg = "Put address, netmask and gateway in config.ini first";
-		else menu_val[it] = !menu_val[it];
+	if (it >= 0 && it < MENU_N) {
+		const menu_item *m = &menu_items[it];
+		int dir = !!(down & PAD_BUTTON_RIGHT) - !!(down & PAD_BUTTON_LEFT);
+		int a = !!(down & PAD_BUTTON_A);
+		if (m->kind == MENU_BOOL && (dir || a)) menu_val[it] = !menu_val[it];
+		else if (m->kind == MENU_CHOICE && (dir || a)) menu_val[it] = menu_option_for(m, menu_val[it], dir ? dir : 1)->value;
+		else if (m->kind == MENU_NUMBER && dir) {
+			if (dir < 0 && menu_val[it] > 0) menu_val[it]--;
+			if (dir > 0 && menu_val[it] < m->limit) menu_val[it]++;
+		} else if (m->kind == MENU_ZONE && a) {
+			zone_open(it);
+			return;
+		} else if (!m->val && a) {
+			keyboard.item = it; keyboard.row = keyboard.col = keyboard.show = 0;
+			keyboard.layout = m->kind == MENU_IP ? TV_KB_IP : TV_KB_LOWER;
+			keyboard.back_since = 0; keyboard.msg = NULL;
+			snprintf(keyboard.text, sizeof(keyboard.text), "%s", menu_text[it]);
+			return;
+		}
 	}
 	if ((down & PAD_BUTTON_START) || ((down & PAD_BUTTON_A) && it == MENU_N)) {
+		if (home_dev() < 0) { menu_msg = menu_no_card; return; }
 		int restart = menu_needs_restart();
-		if (restart && tv_refuse_busy()) return;                            /* the restart would cut a transfer: nothing is saved either */
-		restart = 0;
+		if (tv_refuse_busy()) return;
+		const char *address = NULL, *netmask = NULL;
+		int dhcp = 1;
+		conf_change changes[MENU_N];
+		char values[MENU_N][24];
+		int n = 0;
 		for (int i = 0; i < MENU_N; i++) {
-			if (menu_val[i] == *menu_items[i].val) continue;
-			char v[8];
-			if (menu_items[i].kind == MENU_MARGIN) tv_margin_text(v, sizeof(v), menu_val[i], 0);
-			else { snprintf(v, sizeof(v), "%s", menu_val[i] ? "on" : "off"); restart = 1; }
-			if (conf_set(menu_items[i].section, menu_items[i].key, v)) {
-				menu_msg = "Could not write config.ini";
-				return;
+			const menu_item *m = &menu_items[i];
+			if (!strcmp(m->section, "network")) {
+				if (m->val == &cfg.dhcp) dhcp = menu_val[i];
+				if (!strcmp(m->key, "address")) address = menu_text[i];
+				if (!strcmp(m->key, "netmask")) netmask = menu_text[i];
 			}
+			if (!menu_changed(i)) continue;
+			const char *v = values[n];
+			if (m->kind == MENU_MARGIN) tv_margin_text(values[n], sizeof(values[n]), menu_val[i], 0);
+			else if (m->kind == MENU_BOOL) v = menu_val[i] ? "on" : "off";
+			else if (m->kind == MENU_CHOICE) v = menu_option_for(m, menu_val[i], 0)->ini;
+			else if (m->kind == MENU_NUMBER) snprintf(values[n], sizeof(values[n]), "%d", menu_val[i]);
+			else v = menu_text[i];
+			changes[n++] = (conf_change){ m->section, m->key, v };
+		}
+		if (!dhcp && (!address || !netmask || !conf_ip(address) || !conf_ip(netmask))) {
+			menu_msg = "Set an IP address and netmask for DHCP off";
+			return;
+		}
+		if (n && conf_set_batch(changes, n)) {
+			menu_msg = "Could not write config.ini";
+			return;
 		}
 		for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) cfg.margin = menu_val[i];     /* the margin works without a restart */
 		log_info(LS_SETTINGS, "saved");
@@ -2387,11 +3021,12 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 static tv_state tv_st;
 static tv_screen tv_cur, tv_old;
 static tv_scroll tv_sc;
-static tv_leave_ctx lk;                         /* the Leave? overlay: open, A pressed (wait), the opening START let go (armed), when the hold began, until when "Cancelled" shows */
+static tv_leave_ctx lk;
 static int tv_page;                             /* TV_PAGE_MAIN, TV_PAGE_STATUS or TV_PAGE_LOG; the settings page is drawn over any of them */
 static int status_top;                          /* rows of the status page scrolled off the top */
-static unsigned err_seen, warn_seen;            /* the error and warning counts when the status page was last looked at (the blinking box, 5.8) */
+static unsigned err_seen;
 static atomic_int dev_free_mb1[NDEV];           /* free megabytes + 1 of each FAT device, 0 = unknown: written by the background thread (status_refresh), read by the drawing */
+static atomic_int dev_total_mb1[NDEV];
 static atomic_uint status_seen_ms;              /* when the status page was last visible (0 never) */
 static atomic_int dev_mc_free[NDEV];            /* a memory card: free blocks + 1, 0 = unknown (status_refresh) */
 static atomic_int dev_mc_blocks[NDEV];          /* a memory card: its size in blocks, 0 = unknown */
@@ -2413,8 +3048,7 @@ static void leave_counts_text(char *out, int n)
 /* START on the controller (5.9): the state machine is tv_leave_key (tvscreen.c, tested); this only does what it says */
 static void leave_key(u32 down, u32 held)
 {
-	int other = !!(down & ~(u32)(PAD_BUTTON_START | PAD_BUTTON_A));
-	switch (tv_leave_key(&lk, !!(down & PAD_BUTTON_START), !!(down & PAD_BUTTON_A), other, !!(held & PAD_BUTTON_START), now_ms(), xfers_active(), saves_writing)) {
+	switch (tv_leave_key(&lk, !!(down & PAD_BUTTON_START), !!(down & PAD_BUTTON_B), !!(held & PAD_BUTTON_START), now_ms(), xfers_active(), saves_writing)) {
 	case TV_LK_EXIT:
 		request_action(ACT_EXIT, NULL, 0, NULL);
 		break;
@@ -2451,33 +3085,32 @@ static void status_refresh(void)
 		int i = (next + n) % NDEV;
 		int fat = devices[i].kind == DEV_FAT && strcmp(devices[i].folder, DEVN_GCLOADER) != 0, mc = devices[i].kind == DEV_MEMCARD;
 		if (!devices[i].mounted || (!fat && !mc)) {
-			atomic_store(&dev_free_mb1[i], 0); atomic_store(&dev_mc_free[i], 0); atomic_store(&dev_mc_blocks[i], 0);
+			atomic_store(&dev_free_mb1[i], 0); atomic_store(&dev_total_mb1[i], 0);
+			atomic_store(&dev_mc_free[i], 0); atomic_store(&dev_mc_blocks[i], 0);
 			have[i] = 0; done_at[i] = 0;
 			continue;
 		}
-		int busy = xfers_active() > 0 || saves_writing > 0;
+		int busy = dev_handles[i] > 0 || xfers_active() > 0 || saves_writing > 0;
 		if (!tv_free_refresh_due(busy, have[i], gen_done[i] != atomic_load(&free_gen), now, done_at[i], 60000)) continue;
 		next = (i + 1) % NDEV;
 		last = now;
 		if (LWP_MutexTryLock(st_lock) != 0) return;
+		if (!devices[i].mounted || dev_handles[i] || xfers_active() || saves_writing) { ST_UNLOCK(); return; }
 		unsigned gen = atomic_load(&free_gen);
 		if (mc) {
-			u32 blocks = mc_card_blocks(i);
-			int used = 0;
-			card_dir d;
-			int r = CARD_FindFirst(mc_chan(i), &d, true);
-			while (r == CARD_ERROR_READY) { used += (int)((d.filelen + MC_BLOCK - 1) / MC_BLOCK); r = CARD_FindNext(&d); }
-			ST_UNLOCK();
-			atomic_store(&dev_mc_blocks[i], (int)blocks);
-			if (blocks > 5) atomic_store(&dev_mc_free[i], (int)(blocks - 5 > (u32)used ? blocks - 5 - used : 0) + 1);         /* the first 5 blocks are the card's own */
+			u32 total, free;
+			if (!mc_space(i, &total, &free)) {
+				atomic_store(&dev_mc_blocks[i], (int)total);
+				atomic_store(&dev_mc_free[i], (int)free + 1);
+			}
 		} else {
-			struct statvfs sv;
-			char root[16];
-			snprintf(root, sizeof(root), "%s:/", devices[i].name);
-			int r = statvfs(root, &sv);
-			ST_UNLOCK();
-			if (!r) atomic_store(&dev_free_mb1[i], (int)(((long long)sv.f_bfree * (long long)sv.f_frsize) >> 20) + 1);
+			u64 total, free;
+			if (!fat_space(i, &total, &free)) {
+				atomic_store(&dev_total_mb1[i], (int)(total >> 20) + 1);
+				atomic_store(&dev_free_mb1[i], (int)(free >> 20) + 1);
+			}
 		}
+		ST_UNLOCK();
 		gen_done[i] = gen;
 		have[i] = 1;
 		done_at[i] = now_ms() ? now_ms() : 1;
@@ -2529,54 +3162,129 @@ static void draw_screen(void)
 	memset(st, 0, sizeof(*st));
 	st->cols = tv_g.cols; st->rows = tv_g.rows;
 	st->version = VERSION; st->build_mark = BUILD_MARK; st->git_hash = GIT_HASH;
-	st->net_ready = server_ready; st->status = status_text; st->net_adapter = net_adapter; st->gateway = net_gateway;
+	st->net_ready = network_ready; st->status = status_text; st->net_adapter = net_adapter; st->gateway = net_gateway;
 	st->ip = localip; st->host = host_name;
 	st->dhcp = cfg.dhcp; st->netbios = tv_netbios_on(cfg.netbios, nbns_state); st->smb = cfg.smb; st->ftp = cfg.ftp; st->ssh = cfg.ssh; st->ssh_state = ssh_ready;
 	gba_info_t gba_now;
 	memset(&gba_now, 0, sizeof(gba_now));
-	if (tv_page == TV_PAGE_STATUS) gba_snapshot(&gba_now);
+	gba_snapshot(&gba_now);
+	static char disc_title[sizeof(dvd_name)];
+	if (tv_page == TV_PAGE_STATUS && LWP_MutexTryLock(st_lock) == 0) {
+		size_t len = strlen(dvd_name);
+		if (len >= 4 && !strcmp(dvd_name + len - 4, ".iso")) len -= 4;
+		snprintf(disc_title, sizeof(disc_title), "%.*s", (int)len, dvd_name);
+		ST_UNLOCK();
+	}
+	int player = atomic_load(&player_status);
+	int read_status = atomic_load(&gb_read_status);
+	int preparing = gbpl_gb_preparing();
+	tv_device_state link_state;
+	int link_port = gba_link_ui_get(&link_state);
+	char player_read[24] = "";
+	if (tv_page == TV_PAGE_STATUS) {
+		if (player == PLAYER_READING && read_status != GB_READ_NONE) gb_read_text(player_read, sizeof(player_read));
+		else if (preparing) snprintf(player_read, sizeof(player_read), "Preparing reader");
+		else if (player == PLAYER_WAIT_CART) snprintf(player_read, sizeof(player_read), "Insert cartridge");
+		else if (player == PLAYER_READING) snprintf(player_read, sizeof(player_read), "Detecting game");
+	}
+	int player_error = player == PLAYER_UNREADABLE || read_status == GB_READ_NO_HEADER ||
+	                   read_status == GB_READ_NO_DATA || read_status == GB_READ_FAILED;
+	int gba_copy = gba_dumping && gba_now.cart && !gba_now.gb;
+	unsigned gba_read_bytes = gba_copy ? atomic_load(&gba_dumped) : 0;
+	unsigned rom_total = player == PLAYER_READY && gba_copy ? gba_now.romsize : 0;
+	if (player == PLAYER_READY && gba_now.gb && gb_rom_opens > 0) {            /* a Game Boy ROM copied straight from the cartridge */
+		u32 of, got = gbpl_gb_rom_got(&of);
+		if (of) { gba_read_bytes = got * 2048; rom_total = of * 2048; }
+	}
+	int cart_copy = gba_copy || gb_rom_opens;
+	tv_device_state player_state = player_error ? TV_DEV_WARN :
+	                               player == PLAYER_READING || (player == PLAYER_READY && cart_copy) ? TV_DEV_READING :
+	                               player == PLAYER_READY ? TV_DEV_READY : TV_DEV_DIM;
 	for (int k = 0; k < NDEV && st->nfolders < TV_MAX_FOLDERS; k++) {
 		int i = dev_order[k];
+		if (devices[i].kind == DEV_GBA) continue;         /* both cartridge devices have independent presence and read state */
 		int un = devices[i].kind == DEV_FAT && !devices[i].mounted && fat_unformatted[i] && strcmp(devices[i].folder, DEVN_GCLOADER);
 		if (!dev_shown(i) && !un) continue;
 		tv_folder *f = &st->folders[st->nfolders++];
-		f->name = devices[i].folder; f->unformatted = un;
-		f->start = launch_dev >= 0 && i == launch_dev && !strcmp(devices[i].folder, conf_card);          /* the card gcremote was started from and keeps its settings on */
+		f->name = devices[i].folder; f->unformatted = un; f->fs = un ? fat_found_fs[i] : NULL;
+		f->start = i == launch_dev;
+		if (devices[i].kind == DEV_FLIPPY) f->busy = disc_has_bus() && (dev_handles[DVD_DEV] || dvd_probe == DVD_PROBE_ACTIVE);
+		if (devices[i].kind == DEV_DVD) {
+			int media = atomic_load(&dvd_media);
+			int probe = atomic_load(&dvd_probe);
+			if (!dvd_dead) st->disc_check = probe == DVD_PROBE_QUEUED ? TV_DISC_QUEUED : probe == DVD_PROBE_ACTIVE ? TV_DISC_CHECKING : TV_DISC_IDLE;
+			f->state = dvd_dead || media == DVD_MEDIA_ERROR ? TV_DEV_WARN :
+			           probe == DVD_PROBE_ACTIVE || dev_handles[DVD_DEV] ? TV_DEV_READING :
+			           media == DVD_MEDIA_EMPTY ? TV_DEV_DIM : !disc_free() ? TV_DEV_WARN :
+			           media == DVD_MEDIA_PRESENT ? TV_DEV_READY : TV_DEV_DIM;
+			if (probe != DVD_PROBE_ACTIVE && media == DVD_MEDIA_PRESENT && disc_title[0]) f->note = disc_title;
+		}
 		int fmb = atomic_load(&dev_free_mb1[i]);
 		f->free_bytes = (devices[i].kind == DEV_FAT && !un && fmb > 0) ? ((long long)(fmb - 1) << 20) : -1;
 		f->total_bytes = -1;
 		if (devices[i].kind == DEV_FAT && !un && devices[i].mounted && strcmp(devices[i].folder, DEVN_GCLOADER)) {      /* the size from the disc interface, no card access */
-			DISC_INTERFACE *io = devices[i].iface();
-			if (io && io->numberOfSectors && io->numberOfSectors != ~0u) f->total_bytes = (long long)io->numberOfSectors * (io->bytesPerSector ? io->bytesPerSector : 512);
+			int total = atomic_load(&dev_total_mb1[i]);
+			if (total > 0) f->total_bytes = (long long)(total - 1) << 20;
+			else {
+				DISC_INTERFACE *io = devices[i].iface();
+				if (io && io->numberOfSectors && io->numberOfSectors != ~0u) f->total_bytes = (long long)io->numberOfSectors * (io->bytesPerSector ? io->bytesPerSector : 512);
+			}
 		}
 		if (devices[i].kind == DEV_MEMCARD && devices[i].mounted) {
 			f->blocks = atomic_load(&dev_mc_blocks[i]);
 			int mf = atomic_load(&dev_mc_free[i]);
 			f->free_bytes = mf > 0 ? (long long)(mf - 1) * MC_BLOCK : -1;
 		}
-		if (devices[i].kind == DEV_GBA && gba_now.cart && gba_now.name[0]) f->note = gba_now.name;
+	}
+	char link_name[16];
+	if (link_port && st->nfolders < TV_MAX_FOLDERS) {
+		snprintf(link_name, sizeof(link_name), DEVN_GBALINK_FMT, link_port);
+		int ready = link_state == TV_DEV_READY;
+		int reading = ready && player != PLAYER_READY && gba_copy;
+		st->folders[st->nfolders++] = (tv_folder){ .name = link_name, .state = reading ? TV_DEV_READING : link_state,
+		                                         .free_bytes = -1, .total_bytes = -1,
+		                                         .rom_read = gba_read_bytes, .rom_total = reading ? gba_now.romsize : 0,
+		                                         .note = link_state == TV_DEV_READING ? "Detecting GBA" :
+		                                                 ready && gba_now.cart && player != PLAYER_READY ? gba_now.name : NULL };
+	}
+	if (player && st->nfolders < TV_MAX_FOLDERS) {
+		st->folders[st->nfolders++] = (tv_folder){ .name = DEVN_GBPLAYER, .state = player_state, .free_bytes = -1, .total_bytes = -1,
+		                                         .rom_read = gba_read_bytes, .rom_total = rom_total,
+		                                         .note = player_read[0] ? player_read : player == PLAYER_READY && gba_now.cart ? gba_now.name : NULL };
 	}
 	for (int i = 0; i < MAX_SESSIONS; i++) st->ftp_n += sessions[i].active;
 	for (int i = 0; i < MAX_SSH; i++) st->ssh_n += sshs[i].active;
 	st->ftp_max = MAX_SESSIONS; st->ssh_max = MAX_SSH; st->smb_n = smb_conns; st->smb_max = SMB_MAX_CLIENTS;
 	st->save_note = tv_save_note; st->saves_writing = saves_writing; st->xfers_active = xfers_active();
-	st->hold_ms = lk.since ? (int)(now_ms() - lk.since) : 0; st->leave_open = lk.open ? (lk.wait ? 2 : 1) : 0; st->leave_cancelled = lk.cancel_until > now_ms();
-	st->err_count = atomic_load(&log_err_count); st->warn_count = atomic_load(&log_warn_count);
+	st->hold_ms = lk.since ? (int)(now_ms() - lk.since) : 0; st->leave_open = lk.open;
+	st->xfer_percent = -1;
+	if (lk.open && st->xfers_active == 1)
+		for (int i = 0; i < XFER_SLOTS; i++) {
+			u32 stamp = atomic_load(&xfer_last[i]);
+			if (stamp && (s32)(now_ms() - stamp) < XFER_WINDOW_MS) { st->xfer_percent = atomic_load(&xfer_progress[i]) - 1; break; }
+		}
+	for (int i = 0; i < TV_SAVE_COUNT; i++) if (save_writes[i]) st->save_kinds |= 1u << i;
+	int status_visible = tv_status_visible(tv_page, menu_open, lk.open, tv_g.cols, tv_g.rows);
 	static char last_err[96], last_warn[96];
 	LWP_MutexLock(log_lock);
+	st->err_count = atomic_load(&log_err_count); st->warn_count = atomic_load(&log_warn_count);
+	if (status_visible) log_pending_warn = 0;
+	st->warn_new = log_pending_warn != 0;
 	snprintf(last_err, sizeof(last_err), "%s", log_last_err); snprintf(last_warn, sizeof(last_warn), "%s", log_last_warn);
 	st->last_err_s = log_last_err_s; st->last_warn_s = log_last_warn_s;
 	LWP_MutexUnlock(log_lock);
 	st->last_err = st->err_count ? last_err : NULL; st->last_warn = st->warn_count ? last_warn : NULL;
 	st->launch_path = launch_path;
-	if (tv_status_visible(tv_page, menu_open, lk.open, tv_g.cols, tv_g.rows)) { err_seen = st->err_count; warn_seen = st->warn_count; }   /* really looking at the status page (not covered by the settings or the full page Leave overlay): nothing is unseen */
-	st->err_new = st->err_count > err_seen; st->warn_new = st->warn_count > warn_seen;
+	if (status_visible) err_seen = st->err_count;
+	st->err_new = st->err_count > err_seen;
 	st->blink = tv_blink_phase(now_ms());                                  /* the box behind X:status: half a second on, half a second off */
 	st->top = status_top;
 	st->uptime_s = (unsigned)(diff_msec(boot_time, gettime()) / 1000);
 	st->update_mode = cfg.update_mode; st->update_check = update_checked; st->update_latest = update_latest;
 	st->update_newer = update_latest[0] && version_cmp(update_latest, VERSION) > 0;
 	st->conf_src = conf_src; st->conf_card = conf_card;
+	char data_path[48];
+	if (home_dev() >= 0) { snprintf(data_path, sizeof(data_path), "%s:/%s", conf_card, conf_dir); st->data_path = data_path; }
 	st->update_tag = update_offer[0] ? update_offer : NULL; st->update_hidden = update_tv_later; st->update_ask = tv_update_ask; st->page = tv_page;
 	st->log = copy;
 	{                                                                /* the speeds: the average of the last second, worked out once a second (5.3) */
@@ -2593,17 +3301,37 @@ static void draw_screen(void)
 		st->up_bps = up_bps; st->down_bps = down_bps;
 	}
 	st->menu_restart = menu_open && menu_needs_restart();
+	if (zone_item >= 0) st->zone = &zone;
 	st->menu_open = menu_open; st->menu_sel = menu_pos; st->menu_top = menu_top; st->menu_msg = menu_msg;
 	st->menu_n = MENU_N < TV_MENU_MAX ? MENU_N : TV_MENU_MAX;
-	static char margin_text[8], menu_key_text[TV_MENU_MAX][32];             /* "auto" or "10%" */
-	for (int i = 0; i < st->menu_n; i++) {
-		st->menu[i].label = menu_items[i].label;
-		st->menu[i].short_label = menu_items[i].short_label;
-		snprintf(menu_key_text[i], sizeof(menu_key_text[i]), "%s.%s", menu_items[i].section, menu_items[i].key);       /* `ftp.enabled`: the name in config.ini */
-		st->menu[i].key = menu_key_text[i]; st->menu[i].help = menu_items[i].help;
+	static char values[TV_MENU_MAX][24], menu_key_text[TV_MENU_MAX][32];
+	for (int i = 0; menu_open && i < st->menu_n; i++) {
+		const menu_item *m = &menu_items[i];
+		st->menu[i].label = m->label;
+		snprintf(menu_key_text[i], sizeof(menu_key_text[i]), "%s.%s", m->section, m->key);
+		st->menu[i].key = menu_key_text[i]; st->menu[i].help = m->help;
+		st->menu[i].effects = m->effects; st->menu[i].notice = m->notice;
 		st->menu[i].on = menu_val[i];
-		st->menu[i].changed = menu_val[i] != *menu_items[i].val;
-		if (menu_items[i].kind == MENU_MARGIN) { tv_margin_text(margin_text, sizeof(margin_text), menu_val[i], 1); st->menu[i].text = margin_text; }
+		st->menu[i].changed = menu_changed(i);
+		switch (m->kind) {
+		case MENU_BOOL: break;
+		case MENU_MARGIN: tv_margin_text(values[i], sizeof(values[i]), menu_val[i], 1); st->menu[i].text = values[i]; break;
+		case MENU_NUMBER: snprintf(values[i], sizeof(values[i]), "%d", menu_val[i]); st->menu[i].text = values[i]; break;
+		case MENU_CHOICE: st->menu[i].text = menu_option_for(m, menu_val[i], 0)->label; break;
+		case MENU_SECRET: st->menu[i].text = menu_text[i][0] ? "****" : "Empty"; break;
+		default: st->menu[i].text = menu_text[i][0] ? menu_text[i] : "Empty"; break;
+		}
+	}
+	if (keyboard.item >= 0) {
+		st->keyboard_open = 1;
+		st->keyboard_title = menu_items[keyboard.item].label;
+		st->keyboard_secret = menu_items[keyboard.item].kind == MENU_SECRET;
+		st->keyboard_show = keyboard.show;
+		st->keyboard_layout = keyboard.layout;
+		st->keyboard_row = keyboard.row;
+		st->keyboard_col = keyboard.col;
+		st->keyboard_text = keyboard.text;
+		st->keyboard_msg = keyboard.msg;
 	}
 	st->ssh_key = ssh_fingerprint;
 
@@ -2638,12 +3366,46 @@ static void maybe_draw(void)
  * main
  * ==================================================================== */
 
-static void init_video(void)
+/* [screen] video: auto is 480p with something on the digital AV port (component cable, GCVideo HDMI
+ * adapters), else 240p, both 60 Hz (NTSC timing on NTSC and MPAL consoles, PAL 60 on PAL ones). 288p, 576i
+ * and 576p are the 50 Hz PAL modes, only when chosen. */
+static GXRModeObj *video_pick(int want)
 {
-	VIDEO_Init();
-	PAD_Init();
-	rmode = VIDEO_GetPreferredMode(NULL);
-	void *fb = xfb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
+#ifdef GCREMOTE_HOST
+	(void)want;
+	return VIDEO_GetPreferredMode(NULL);
+#else
+	u32 tv = VIDEO_GetCurrentTvMode();
+	if (want == VID_AUTO) want = VIDEO_HaveComponentCable() ? VID_480P : VID_240P;
+	if (want == VID_480P) return tv == VI_NTSC ? &TVNtsc480Prog : tv == VI_MPAL ? &TVMpal480Prog : &TVEurgb60Hz480Prog;
+	if (want == VID_240P) return tv == VI_NTSC ? &TVNtsc240Ds : tv == VI_MPAL ? &TVMpal240Ds : &TVEurgb60Hz240Ds;
+	if (want == VID_288P) return &TVPal288DsScale;
+	if (want == VID_576I) return &TVPal576IntDfScale;
+	if (want == VID_576P) return &TVPal576ProgScale;
+	return tv == VI_NTSC ? &TVNtsc480IntDf : tv == VI_MPAL ? &TVMpal480IntDf : &TVEurgb60Hz480IntDf;
+#endif
+}
+
+static const char *video_name(void)
+{
+#ifdef GCREMOTE_HOST
+	return "480i";
+#else
+	int scan = rmode->viTVMode & 3, pal = (rmode->viTVMode >> 2) == VI_PAL;
+	return scan == VI_PROGRESSIVE ? (pal ? "576p" : "480p") : scan == VI_NON_INTERLACE ? (pal ? "288p" : "240p") : (pal ? "576i" : "480i");
+#endif
+}
+
+/* one framebuffer for every mode (the biggest is 640 x 576), so a switch while running frees nothing a screenshot could be reading */
+static void video_set(GXRModeObj *m)
+{
+	rmode = m;
+#ifdef GCREMOTE_HOST
+	if (!xfb) xfb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
+#else
+	if (!xfb) xfb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(&TVPal576ProgScale));
+#endif
+	void *fb = xfb;
 	VIDEO_Configure(rmode);
 	VIDEO_SetNextFramebuffer(fb);
 	VIDEO_SetBlack(FALSE);
@@ -2655,14 +3417,47 @@ static void init_video(void)
 #endif
 }
 
+/* after config.ini, and about once a second from the main loop: with auto, plugging something into the digital
+ * AV port or taking it out switches between 480p and 240p / 288p (after the same answer twice, 2 s apart) */
+static void video_apply(void)
+{
+#ifdef GCREMOTE_HOST
+	return;
+#else
+	static GXRModeObj *seen;
+	static int logged;
+	GXRModeObj *m = video_pick(cfg.video);
+	if (m == rmode && logged) { seen = NULL; return; }
+	if (m != rmode) {
+		if (cfg.video == VID_AUTO && logged && m != seen) { seen = m; return; }
+		seen = NULL;
+		video_set(m);
+		memset(&tv_g_last, 0, sizeof(tv_g_last));
+	}
+	logged = 1;
+	if (cfg.video != VID_AUTO) log_info(LS_GCREMOTE, "video mode %s", video_name());
+	else log_info(LS_GCREMOTE, "video mode %s (auto: %s on the digital AV port)", video_name(), VIDEO_HaveComponentCable() ? "something" : "nothing");
+#endif
+}
+
+static void init_video(void)
+{
+	VIDEO_Init();
+	PAD_Init();
+	video_set(video_pick(VID_AUTO));
+}
+
 /* Stops card activity for good: waits for the operation in progress, then lets
  * the FlippyDrive firmware and the SD library close and flush everything. */
 static void stop_cards(void)
 {
 	ST_LOCK();                                   /* never released */
+	if (devices[0].mounted && di_flippy_ok()) flippy_closefrom(1);   /* FlippyDrive files closed first: the bus may go to the drive below */
+#ifndef GCREMOTE_HOST
+	dvd_leave();                                 /* a woken drive sleeps again, as the FlippyDrive menu expects */
+#endif
 	di_to_flippy();                              /* the next program finds the FlippyDrive as usual */
 	gbpl_stop();
-	if (devices[0].mounted) flippy_closefrom(1);
 	for (int i = 1; i < NDEV; i++)
 		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else if (devices[i].kind == DEV_FAT) fat_unmount_all(i); }
 }
@@ -2673,7 +3468,7 @@ static void do_action(int act)
 	else log_info(LS_GCREMOTE, act == ACT_REBOOT ? "resetting the console" : "leaving");
 
 	status_text = act == ACT_RUN ? "Starting another program" : act == ACT_REBOOT ? "Resetting" : "Leaving";
-	server_ready = 0;
+	network_ready = 0;
 	if (saves_writing > 0 && !leave_force) {      /* never cut a save write short: the cartridge or card could be left half written (a hold or FORCE says it is meant) */
 		log_info(LS_GCREMOTE, "waiting for a save write to finish first (hold START for 5 seconds to leave anyway)");
 		status_text = "Finishing a save write...";
@@ -2766,7 +3561,7 @@ static void network_up(char *netmask, char *gateway)
 		snprintf(status, sizeof(status), "%s, try %d%s", r == -2 ? "No answer from the router (cable?)" : "No network adapter found", attempt,
 		         called && r != -2 ? " (restart gcremote with it plugged in)" : "");
 		status_text = status;
-		if (attempt == 1 || attempt % 60 == 0 || fresh) log_warn(LS_NETWORK, "%s", status);
+		if (attempt == 1 || attempt % 60 == 0 || fresh) log_warning(WARN_NETWORK, LS_NETWORK, "%s", status);
 		draw_screen();
 #ifndef GCREMOTE_HOST
 		if (r == -2) {
@@ -2781,14 +3576,92 @@ static void network_up(char *netmask, char *gateway)
 	}
 }
 
-/* names (NetBIOS), the clock and copies of save backups to a PC: one thread, as libogc2 has 16 in all */
+static void flippy_index_warm(void)
+{
+	if (!flippy_index_warming) return;
+	u64 started = gettime();
+	const char *partial = NULL;
+	char path[PATH_MAX_LEN] = "/";
+	flippy_index_dir *walk = NULL;
+	int next_file = 0;
+	ST_LOCK();
+	unsigned generation = flippy_index_gen;
+	for (;;) {
+		if (generation != flippy_index_gen || flippy_open_files || xfers_active() || saves_writing || quitting || pending_action) {
+			partial = "interrupted by other work";
+			break;
+		}
+		if (diff_msec(started, gettime()) >= FLIPPY_SCAN_MS) {
+			partial = "startup time limit";
+			break;
+		}
+		if (!flippy_index_find(path)) {
+			dirlist list = {0};
+			int r = flippy_list_live(path, &list, started);
+			if (r == -2) partial = "startup scan limit";
+			else if (r) partial = r < 0 ? "not enough memory" : reason_text(r);
+			else if (!flippy_index_store(path, &list)) partial = "index memory limit";
+			free(list.e);
+			if (partial) break;
+		}
+
+		if (!walk) walk = flippy_dirs;
+		int more = 0;
+		while (walk) {
+			if (next_file == walk->count) { walk = walk->next; next_file = 0; continue; }
+			const flippy_index_entry *e = &walk->files[next_file++];
+			if (!e->isdir) continue;
+			const char *dir = flippy_index_strings(walk);
+			if (snprintf(path, sizeof(path), "%s%s%s", dir, dir[1] ? "/" : "", dir + e->name) >= (int)sizeof(path)) {
+				partial = "folder path too long";
+				break;
+			}
+			if (!flippy_index_find(path)) { more = 1; break; }
+		}
+		if (!more) break;
+		ST_UNLOCK();
+		usleep(1000);
+		ST_LOCK();
+	}
+	unsigned dirs = 0, entries = 0;
+	for (flippy_index_dir *d = flippy_dirs; d; d = d->next) { dirs++; entries += (unsigned)d->count; }
+	size_t bytes = flippy_index_bytes;
+	flippy_index_warming = 0;
+	ST_UNLOCK();
+	char elapsed[24], size[24];
+	log_info(DEVN_FLIPPY, "indexed %u folders and %u entries in %s (%s%s%s)", dirs, entries,
+	         fmt_time(elapsed, diff_msec(started, gettime())), fmt_size(size, bytes),
+	         partial ? ", lazy cache for the rest: " : ", complete", partial ? partial : "");
+}
+
+/* A disc check that was asked for (A on Status, rescan, a closed lid seen while the drive had the bus).
+ * The drive never gets the bus just to watch the lid: on real hardware it spins the disc up every time. */
+static void dvd_probe_idle(void)
+{
+	if (dvd_probe != DVD_PROBE_QUEUED || !devices[DVD_DEV].mounted || dvd_dead || pending_action || xfers_active() || saves_writing ||
+	    LWP_MutexTryLock(st_lock) != 0) return;
+	if (!dev_handles[DVD_DEV] && disc_free() && dvd_lid_settled() && (!dvd_needs_bus() || !dvd_enter())) {
+		dvd_check_media();                                            /* an open lid cancels the check */
+		if (dvd_probe == DVD_PROBE_QUEUED) {
+			atomic_store(&dvd_probe, DVD_PROBE_ACTIVE);
+			log_info(DEVN_DISC, "checking the disc");
+			dvd_refresh(1);
+			atomic_store(&dvd_probe, DVD_PROBE_IDLE);
+		}
+	}
+	ST_UNLOCK();
+}
+
+/* Names, the clock, backups and idle media checks share one background thread. */
 static void *background_thread(void *arg)
 {
 	s32 nb = cfg.netbios ? udp_open(NBNS_PORT) : -1;
 	if (cfg.netbios && nb < 0) log_warn(LS_NETBIOS, "port 137 not available");
 	nbns_state = !cfg.netbios ? 0 : nb < 0 ? -1 : 1;
+	flippy_index_warm();
 	u32 next_clock = 0, next_pcb = now_ms() + 600000;
 	while (!quitting) {
+		dvd_probe_idle();
 		if (cfg.clock_sync && (s32)(now_ms() - next_clock) >= 0)
 			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
 		update_poll();
@@ -2839,8 +3712,6 @@ int main(int argc, char **argv)
 		if (launch_dev >= 0 && plen) snprintf(launch_text, sizeof(launch_text), "/%s%s%s", devices[launch_dev].folder, a0[plen] == '/' ? "" : "/", a0 + plen);
 		else snprintf(launch_text, sizeof(launch_text), "%s", a0);
 	}
-	status_text = "Looking for SD cards";
-	draw_screen();
 	probe_devices();
 	{
 		int n = 0;
@@ -2850,26 +3721,24 @@ int main(int argc, char **argv)
 	};
 
 	conf_init();
+	video_apply();
 	update_startup();
-	for (int i = 1; i < NDEV; i++)                         /* the drive is looked for only when config.ini allows it */
-		if (devices[i].kind == DEV_DVD) devices[i].mounted = cfg.disc && !devices[6].mounted && dvd_hw_present();
-	if (cfg.sd_sectors != sd_page_sectors) {               /* remount the SD cards with the read size from config.ini */
-		sd_page_sectors = cfg.sd_sectors;
+	devices[DVD_DEV].mounted = cfg.disc && !devices[6].mounted && dvd_hw_present();
+	if (devices[DVD_DEV].mounted) dvd_check_media();
+	int read_sectors = cfg.sd_sectors ? cfg.sd_sectors : 64;
+	if (read_sectors != sd_page_sectors) {                 /* mount conservatively before config.ini, then try the requested size */
+		sd_page_sectors = read_sectors;
 		ST_LOCK();
 		for (int i = 1; i < NDEV; i++) {
 			if (devices[i].kind != DEV_FAT || !devices[i].mounted) continue;
 			fat_unmount_all(i);
 			devices[i].mounted = fat_try_mount(i);
-			if (!devices[i].mounted) {                         /* the adapter does not manage it: back to the safe size */
-				log_warn(devices[i].folder, "does not work with %d sectors, using 8", sd_page_sectors);
-				sd_page_sectors = 8;
-				devices[i].mounted = fat_try_mount(i);
-			}
 		}
 		ST_UNLOCK();
-		log_info(LW_SDCARD, "reads %d sectors at a time", sd_page_sectors);
+		log_info(LS_SETTINGS, "SD cards are read %d sectors at a time", sd_page_sectors);
 	}
 
+	gba_start();
 	status_text = cfg.dhcp ? "Starting network adapter (DHCP)" : "Starting network adapter (fixed address)";
 	draw_screen();
 	char netmask[16] = {0}, gateway[16] = {0};
@@ -2879,14 +3748,17 @@ int main(int argc, char **argv)
 		snprintf(gateway, sizeof(gateway), "%s", cfg.gateway);
 	}
 	network_up(netmask, gateway);
+	log_warning_resolved(WARN_NETWORK);
 	for (unsigned i = 1; i <= 4; i++) {                                        /* the first interface that is not the loopback */
 		char nm[8];
 		if (if_indextoname(i, nm) && strncmp(nm, "lo", 2)) { snprintf(net_adapter, sizeof(net_adapter), "%s", tv_adapter_name(nm)); break; }
 	}
 	snprintf(net_gateway, sizeof(net_gateway), "%s", gateway);
+	network_ready = 1;
 	log_info(LS_NETWORK, "up, address %s, gateway %s", localip, gateway);
 	log_info(LS_NETWORK, "adapter %s", net_adapter);
 	log_info(LS_GCREMOTE, "started from %s", launch_text);
+	netextra_start(gateway);
 
 	for (int i = 0; i < MAX_SESSIONS && cfg.ftp; i++) {
 		session *s = &sessions[i];
@@ -2904,9 +3776,8 @@ int main(int argc, char **argv)
 	if (cfg.ftp) start_thread(&th, accept_thread, NULL, 32 * 1024, "the FTP listener");
 	if (cfg.ssh) ssh_start();
 	if (cfg.smb) smb_start();
+	flippy_index_warming = devices[0].mounted;
 	start_thread(&th, background_thread, NULL, 64 * 1024, "the background work");
-	if (cfg.gba || cfg.gb_player) gba_start();
-	netextra_start(gateway);
 	log_info(LS_SERVICES, "FTP %s, SSH %s, SMB %s", cfg.ftp ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
 	if (cfg.remote_pad) log_info(LS_REMOTE_PAD, "on");
 
@@ -2920,21 +3791,37 @@ int main(int argc, char **argv)
 		u32 down = PAD_ButtonsDown(0) | vdown, held = PAD_ButtonsHeld(0) | vheld;
 		(void)held;
 #ifndef GCREMOTE_HOST
-		int owner = tv_key_owner(lk.open, menu_open, !!(down & PAD_BUTTON_Y));   /* decided before anything runs: the press that closes the overlay or the settings page does nothing else */
-		if (owner == TV_OWN_MENU) { menu_key(down, tv_cur.menu_rows, tv_cur.menu_total, tv_cur.menu_sel0); if (down) draw_screen(); }
-		else leave_key(down, held);
+		int owner = tv_key_owner(lk.open, menu_open, tv_page == TV_PAGE_MAIN && (down & PAD_BUTTON_Y));
+		int sy = PAD_StickY(0), sx = PAD_StickX(0);
+		u32 stick = (sy > 40 ? PAD_BUTTON_UP : sy < -40 ? PAD_BUTTON_DOWN : 0) |
+		            (sx > 40 ? PAD_BUTTON_RIGHT : sx < -40 ? PAD_BUTTON_LEFT : 0);
+		if (owner == TV_OWN_MENU) {
+			down |= menu_navigation(held | stick);
+			if (zone_item >= 0) { if (down) { zone_key(down); draw_screen(); } }
+			else if (keyboard.item >= 0) { if (keyboard_key(down, held)) draw_screen(); }
+			else {
+				menu_key(down, tv_cur.menu_rows, tv_cur.menu_total, tv_cur.menu_sel0);
+				if (down) draw_screen();
+			}
+		}
+		else { menu_navigation(0); leave_key(down, held); }
 #else
 		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
 #endif
 #ifndef GCREMOTE_HOST
 		if (owner == TV_OWN_PAGE) {                                           /* B hides the update notice on the home page; X and B change the page (5.5, 5.7) */
 			int key = (down & PAD_BUTTON_B) ? TV_KEY_B : (down & PAD_BUTTON_A) ? TV_KEY_A : (down & PAD_BUTTON_X) ? TV_KEY_X : (down & PAD_TRIGGER_Z) ? TV_KEY_Z : TV_KEY_OTHER;
+			if (tv_page == TV_PAGE_STATUS && key == TV_KEY_A) {
+				dvd_request_probe();
+				draw_screen();
+			}
 			if (tv_clear_key(tv_page, key)) {                                 /* Z on the status page: the counts, the last error and warning and the blinking box are cleared */
 				LWP_MutexLock(log_lock);
 				log_last_err[0] = log_last_warn[0] = 0; log_last_err_s = log_last_warn_s = 0;
 				atomic_store(&log_err_count, 0); atomic_store(&log_warn_count, 0);
+				log_pending_warn = 0;
 				LWP_MutexUnlock(log_lock);
-				err_seen = warn_seen = 0;
+				err_seen = 0;
 				draw_screen();
 			}
 			int r = tv_update_key(&tv_update_ask, &update_tv_later, update_offer[0] != 0, tv_page == TV_PAGE_MAIN ? TV_UPD_MAIN : TV_UPD_OTHER, key);
@@ -2944,19 +3831,20 @@ int main(int argc, char **argv)
 				if (np != tv_page) {
 					tv_page = np;
 					if (np == TV_PAGE_LOG) tv_sc.back = 0;                    /* the log page starts at the newest entries */
-					if (np == TV_PAGE_STATUS) { err_seen = atomic_load(&log_err_count); warn_seen = atomic_load(&log_warn_count); status_top = 0; }   /* the user looked: the box stops blinking */
+					if (np == TV_PAGE_STATUS) status_top = 0;
 					draw_screen();
 				}
 			}
 		}
 		if (owner == TV_OWN_PAGE && tv_page == TV_PAGE_STATUS) {                        /* the status page scrolls when it does not fit: D-pad one row, left and right one page, C-stick one row */
 			static u32 stick_was;
-			int page = tv_cur.status_rows > 1 ? tv_cur.status_rows - 1 : 1, sy = PAD_SubStickY(0), move = 0;
+			int page = tv_cur.status_rows > 1 ? tv_cur.status_rows - 1 : 1;
+			int scroll_y = abs(sy) > 40 ? sy : PAD_SubStickY(0), move = 0;
 			if (down & PAD_BUTTON_UP) move -= 1;
 			if (down & PAD_BUTTON_DOWN) move += 1;
 			if (down & PAD_BUTTON_LEFT) move -= page;
 			if (down & PAD_BUTTON_RIGHT) move += page;
-			if (sy > 40 || sy < -40) { if (!stick_was || now_ms() - stick_was >= 150) { move += sy > 0 ? -1 : 1; stick_was = now_ms() ? now_ms() : 1; } }
+			if (abs(scroll_y) > 40) { if (!stick_was || now_ms() - stick_was >= 150) { move += scroll_y > 0 ? -1 : 1; stick_was = now_ms() ? now_ms() : 1; } }
 			else stick_was = 0;
 			if (move) {
 				int max = tv_cur.status_total > tv_cur.status_rows ? tv_cur.status_total - tv_cur.status_rows : 0;
@@ -2967,17 +3855,19 @@ int main(int argc, char **argv)
 			}
 		}
 		if (owner == TV_OWN_PAGE && tv_page == TV_PAGE_LOG) {                           /* scroll back through the log: only on the log page */
-			tv_input in = { !!(held & PAD_BUTTON_UP), !!(held & PAD_BUTTON_DOWN), !!(held & PAD_BUTTON_LEFT),
-			                !!(held & PAD_BUTTON_RIGHT), PAD_SubStickY(0) };
+			int stick_active = abs(sx) > 40 || abs(sy) > 40;
+			tv_input in = { .up = !!(held & PAD_BUTTON_UP), .down = !!(held & PAD_BUTTON_DOWN),
+			                .left = !!(held & (PAD_BUTTON_LEFT | PAD_TRIGGER_L)), .right = !!(held & (PAD_BUTTON_RIGHT | PAD_TRIGGER_R)),
+			                .stick_y = stick_active ? sy : PAD_SubStickY(0), .stick_x = stick_active ? sx : PAD_SubStickX(0) };
 			if (tv_scroll_keys(&tv_sc, &in, now_ms(), tv_cur.log_rows > 1 ? tv_cur.log_rows - 1 : 1)) draw_screen();
 		}
 		if (tv_status_visible(tv_page, menu_open, lk.open, tv_g.cols, tv_g.rows)) atomic_store(&status_seen_ms, now_ms() ? now_ms() : 1);   /* the background thread reads free space while this is fresh */
 #endif
 #ifndef GCREMOTE_HOST
-		if (lk.open) {                                                        /* the overlay: redraw ten times a second while START is held, when a count changes, and while "Cancelled" is shown */
+		if (lk.open) {
 			static u32 leave_drawn;
 			static int last_x = -1, last_s = -1;
-			if (xfers_active() != last_x || saves_writing != last_s || (lk.since && now_ms() - leave_drawn >= 100) || (lk.cancel_until && now_ms() - leave_drawn >= 250)) {
+			if (xfers_active() != last_x || saves_writing != last_s || now_ms() - leave_drawn >= 200) {
 				last_x = xfers_active(); last_s = saves_writing; leave_drawn = now_ms();
 				draw_screen();
 			}
@@ -2989,7 +3879,15 @@ int main(int argc, char **argv)
 		if (tv_update_ask && now_ms() - tv_update_ask_since >= 10000) { tv_update_ask = 0; draw_screen(); }      /* 10 seconds without the second A cancel the ask */
 #endif
 		update_tick();
-		di_idle_tick();
+		{
+			static u64 video_checked;
+			if (cfg.video == VID_AUTO && diff_msec(video_checked, gettime()) >= 1000) {   /* the digital AV port plugged in or out */
+				video_checked = gettime();
+				GXRModeObj *was = rmode;
+				video_apply();
+				if (rmode != was) draw_screen();
+			}
+		}
 		if (diff_msec(last_rescan, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {
 			x_rescan(0);                         /* swapped cards show up without anyone listing / */
 			ST_UNLOCK();

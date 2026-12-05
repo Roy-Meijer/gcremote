@@ -113,7 +113,7 @@ for name, data in bad.items():
         check("run: %s refused" % name, "cannot start it" in str(e).lower() or "not a dol" in str(e).lower(), str(e))
 check("run: still serving after refusals", a.voidcmd("NOOP").startswith("200"))
 r = a.sendcmd(("SITE RUN /" + D.FLIPPY + "/Apps/good.dol"))
-check("run: accepted", r.startswith(("200 Starting /" + D.FLIPPY + "/Apps/good.dol (%d bytes)") % len(good)), r)
+check("run: accepted", r.startswith("200 Starting /" + D.FLIPPY + "/Apps/good.dol (") and "MB)" in r, r)
 check("run: process boots the DOL (code 77)", s.wait() == 77)
 t = s.text()
 check("run: cards closed, then boot with the whole file",
@@ -195,25 +195,43 @@ check("ssh user is told why", b"stopping or restarting" in out, out[-200:])
 check("restart still happens", s.wait() == 77)
 s.clean("restart with sessions")
 
-# --- settings live on the card gcremote was started from ------------------------------
+# --- one set of settings: the start card's own .gcremote, else the first card with one, else fresh on the start card ---
 s = Server()
 a = connect(); a.sendcmd("SITE EXIT"); s.wait()
 fkey = os.path.join(s.run, "flippyroot", ".gcremote", "ssh_host_ed25519_key.der")
 check("settings: started from the Flippy card, key kept there", os.path.exists(fkey))
+check("settings: started without a card name, the log says which card it took", ("Settings: gcremote was started without a card name (network, or a loader that gives none), using %s" % D.FLIPPY) in s.text(), s.text()[:600])
+s.clean("settings without a card name")
+# started from SD card A, which has no settings: the Flippy card's are used, nothing is copied
 s2 = Server((D.SDCARD_A + ":/apps/gcremote/default.dol"), s.run)
 a = connect(); info = a.sendcmd("SITE INFO"); a.sendcmd("SITE EXIT"); s2.wait()
-skey = os.path.join(s.run, "sda:", ".gcremote", "ssh_host_ed25519_key.der")
-check("settings: started from SD card A, settings copied there with the same key",
-      os.path.exists(skey) and open(skey, "rb").read() == open(fkey, "rb").read(), info)
-check("settings: the log says the settings are on the start card, and that they were copied from the other card",
-      ("Settings: on %s, the card gcremote was started from" % D.SDCARD_A) in s2.text() and ("Settings: copied from /%s/.gcremote to /%s/.gcremote" % (D.FLIPPY, D.SDCARD_A)) in s2.text(), s2.text()[:600])
-check("settings: started without a card name, the log says which card it took", ("Settings: gcremote was started without a card name (network, or a loader that gives none), using %s" % D.FLIPPY) in s.text(), s.text()[:600])
-s2.clean("settings on the start card")
-# started from the Flippy card by name: the settings stay there, even though SD card A has an older config.ini of its own, which is NOT used (and the log says so)
-s3 = Server((D.FLIPPY + ":/Apps/good.dol"), s.run)
-a = connect(); a.sendcmd("SITE EXIT"); s3.wait()
-check("settings: started from the Flippy card by name: its settings are used", ("Settings: on %s, the card gcremote was started from" % D.FLIPPY) in s3.text() and "copied from" not in s3.text() and ("Settings: %s has settings of its own, they are not used" % D.SDCARD_A) in s3.text(), s3.text()[:600])
-s3.clean("settings on the Flippy start card")
+sdir = os.path.join(s.run, "sda:", ".gcremote")
+check("settings: started from a card without settings: the other card's are used, nothing copied",
+      not os.path.exists(sdir) and ("data %s:/.gcremote" % D.FLIPPY) in info and "copied from" not in s2.text(), info)
+check("settings: the log names the card that has them and the start card",
+      ("Settings: on %s, the first card that has them (gcremote was started from %s)" % (D.FLIPPY, D.SDCARD_A)) in s2.text(), s2.text()[:600])
+s2.clean("settings found on another card")
+# SD card A gets settings of its own: started from it they are used, started from the Flippy card they are not (the log says so)
+os.makedirs(sdir); open(os.path.join(sdir, "config.ini"), "w").write("[network]\nname = cardA\n")
+s3 = Server((D.SDCARD_A + ":/apps/gcremote/default.dol"), s.run)
+a = connect(); info = a.sendcmd("SITE INFO"); a.sendcmd("SITE EXIT"); s3.wait()
+check("settings: the start card's own settings come first", ("data %s:/.gcremote" % D.SDCARD_A) in info and
+      ("Settings: on %s, the card gcremote was started from" % D.SDCARD_A) in s3.text() and
+      ("Settings: %s has settings of its own, they are not used" % D.FLIPPY) in s3.text(), s3.text()[:600])
+s3.clean("settings on the start card")
+s4 = Server((D.FLIPPY + ":/Apps/good.dol"), s.run)
+a = connect(); a.sendcmd("SITE EXIT"); s4.wait()
+check("settings: started from the Flippy card by name: its settings are used", ("Settings: on %s, the card gcremote was started from" % D.FLIPPY) in s4.text() and
+      ("Settings: %s has settings of its own, they are not used" % D.SDCARD_A) in s4.text(), s4.text()[:600])
+s4.clean("settings on the Flippy start card")
+# no card has settings: a fresh start on the start card
+shutil.rmtree(sdir); shutil.rmtree(os.path.join(s.run, "flippyroot", ".gcremote"))
+s5 = Server((D.SDCARD_A + ":/apps/gcremote/default.dol"), s.run)
+a = connect(); info = a.sendcmd("SITE INFO"); a.sendcmd("SITE EXIT"); s5.wait()
+check("settings: no card has settings: new ones on the start card", os.path.exists(os.path.join(sdir, "ssh_host_ed25519_key.der")) and
+      not os.path.exists(os.path.join(s.run, "flippyroot", ".gcremote")) and
+      ("Settings: on %s, the card gcremote was started from (new)" % D.SDCARD_A) in s5.text(), s5.text()[:600])
+s5.clean("fresh settings")
 
 # --- the remote pad (SITE PAD, item 17): off by default, then it presses keys like controller 1 ----------------
 s = Server()
