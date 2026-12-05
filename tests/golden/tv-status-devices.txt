@@ -1,7 +1,11 @@
 # devices 64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                                 X:log  Y:settings  B:back|
+{K}Status                        X:log  Z:clear  Y:settings  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {O}unfinished: POKEMON RED.sav on memcard-a|
 |
 {D}Devices  {G}flippy      {V}ok|
@@ -22,11 +26,16 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}config.ini on sdcard-sp2|
-# rows=23 log_rows=0 back=0 status=30/21 menu=0/0
+{D}Started  {V}unknown|
+# rows=28 log_rows=0 back=0 status=30/26 menu=0/0
 # devices 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 1-14/18      X:log B:back|
+{K}Status 1-14/23    Z:clear B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {O}unfinished: POKEMON RED|
 {D}Devices  {G}flippy      {V}ok|
 {D}         {G}sdcard-a    {V}ok 12.3 GB|
@@ -36,15 +45,15 @@
 {D}         {G}disc        {V}ok|
 |
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
-{D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
-{D}Update   {V}v0.2 available|
-{D}Network  {V}Broadband Adapter|
-{D}Address  {V}192.168.1.23{D} (DHCP)|
-# rows=16 log_rows=0 back=0 status=14/18 menu=0/0
+# rows=16 log_rows=0 back=0 status=14/23 menu=0/0
 # devices 32 tall 32x30
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log Y:settings B:back|
+{K}Status      X:log Z:clear B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {O}unfinished: POKEMON RED|
 |
 {D}Devices  {G}flippy      {V}ok|
@@ -66,11 +75,16 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=24 log_rows=0 back=0 status=28/22 menu=0/0
+{D}Started  {V}unknown|
+# rows=29 log_rows=0 back=0 status=28/27 menu=0/0
 # devices none 32x30
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log Y:settings B:back|
+{K}Status      X:log Z:clear B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {O}unfinished: POKEMON RED|
 |
 {D}Devices  {D}none|
@@ -92,4 +106,5 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=24 log_rows=0 back=0 status=28/22 menu=0/0
+{D}Started  {V}unknown|
+# rows=29 log_rows=0 back=0 status=28/27 menu=0/0

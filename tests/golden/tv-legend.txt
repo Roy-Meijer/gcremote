@@ -13,8 +13,12 @@
 # rows=11 log_rows=9 back=0 status=0/0 menu=0/0
 # legend status 32 32x20
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status   X:log Y:settings B:back|
+{K}Status 1-18/23    Z:clear B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {V}none pending|
 {D}Devices  {D}none|
 |
@@ -28,11 +32,7 @@
 {D}Update   {V}off|
 {D}Network  {V}Network adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
-{D}Gateway  {V}unknown|
-{D}Version  {V}v0.1+ (a1b2c3d)|
-{D}Uptime   {V}0:00:00|
-{D}Config   {O}defaults, no card|
-# rows=20 log_rows=0 back=0 status=18/18 menu=0/0
+# rows=20 log_rows=0 back=0 status=18/23 menu=0/0
 # legend log 32 32x20
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Log empty                 B:back|
@@ -74,8 +74,12 @@
 # rows=11 log_rows=9 back=0 status=0/0 menu=0/0
 # legend status 36 36x20
 {T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
-{K}Status       X:log Y:settings B:back|
+{K}Status 1-18/23  X:log Z:clear B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {V}none pending|
 {D}Devices  {D}none|
 |
@@ -89,11 +93,7 @@
 {D}Update   {V}off|
 {D}Network  {V}Network adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
-{D}Gateway  {V}unknown|
-{D}Version  {V}v0.1+ (a1b2c3d)|
-{D}Uptime   {V}0:00:00|
-{D}Config   {O}defaults, no card|
-# rows=20 log_rows=0 back=0 status=18/18 menu=0/0
+# rows=20 log_rows=0 back=0 status=18/23 menu=0/0
 # legend log 36 36x20
 {T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
 {K}Log empty                     B:back|
@@ -135,8 +135,12 @@
 # rows=11 log_rows=9 back=0 status=0/0 menu=0/0
 # legend status 40 40x20
 {T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
-{K}Status           X:log Y:settings B:back|
+{K}Status 1-18/23      X:log Z:clear B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {V}none pending|
 {D}Devices  {D}none|
 |
@@ -150,11 +154,7 @@
 {D}Update   {V}off|
 {D}Network  {V}Network adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
-{D}Gateway  {V}unknown|
-{D}Version  {V}v0.1+ (a1b2c3d)|
-{D}Uptime   {V}0:00:00|
-{D}Config   {O}defaults, no card|
-# rows=20 log_rows=0 back=0 status=18/18 menu=0/0
+# rows=20 log_rows=0 back=0 status=18/23 menu=0/0
 # legend log 40 40x20
 {T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
 {K}Log empty                         B:back|
@@ -195,8 +195,12 @@
 # rows=10 log_rows=10 back=0 status=0/0 menu=0/0
 # legend status 64 64x20
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Status                                 X:log  Y:settings  B:back|
+{K}Status 1-18/22                X:log  Z:clear  Y:settings  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
+{D}Error    {D}none|
+|
+{D}Warning  {D}none|
+|
 {D}Saves    {V}none pending|
 {D}Devices  {D}none|
 |
@@ -210,10 +214,7 @@
 {D}Network  {V}Network adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 {D}Gateway  {V}unknown|
-{D}Version  {V}v0.1+ (a1b2c3d)|
-{D}Uptime   {V}0:00:00|
-{D}Config   {O}defaults, no card|
-# rows=19 log_rows=0 back=0 status=18/17 menu=0/0
+# rows=20 log_rows=0 back=0 status=18/22 menu=0/0
 # legend log 64 64x20
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
 {K}Log empty                                                 B:back|

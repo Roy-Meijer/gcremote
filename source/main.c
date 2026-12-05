@@ -151,6 +151,8 @@ static inline void net_count_tx(unsigned n) { atomic_fetch_add_explicit(&net_tx_
 static inline void net_count_rx(unsigned n) { atomic_fetch_add_explicit(&net_rx_bytes, n, memory_order_relaxed); }
 
 static atomic_uint log_err_count, log_warn_count;     /* errors and warnings said since start (the status page and the blinking box, PLAN-crt-video.md 5.7 and 5.8) */
+static char log_last_err[96], log_last_warn[96];      /* the text of the last error and warning, and the uptime (seconds) when it was said; under log_lock; Z on the status page clears all four */
+static unsigned log_last_err_s, log_last_warn_s;
 
 /* One log line. The ring stores TWO prefix bytes in front of every line (they can not occur in the text: control characters become '?'):
  * the level (TV_LV_INFO / WARN / ERR) and the client (TV_CL_NONE, or tv_client_byte(): protocol and client number). Only the TV reads them. */
@@ -174,6 +176,11 @@ static void say_level(int level, int client, const char *fmt, va_list ap)
 	if (level == TV_LV_ERR) atomic_fetch_add(&log_err_count, 1);
 	else if (level == TV_LV_WARN) atomic_fetch_add(&log_warn_count, 1);
 	LWP_MutexLock(log_lock);
+	if (level == TV_LV_ERR || level == TV_LV_WARN) {
+		char *dst = level == TV_LV_ERR ? log_last_err : log_last_warn;
+		snprintf(dst, sizeof(log_last_err), "%.*s", n > 0 && line[n - 1] == '\n' ? n - 1 : n, line);
+		*(level == TV_LV_ERR ? &log_last_err_s : &log_last_warn_s) = (unsigned)(diff_msec(boot_time, gettime()) / 1000);
+	}
 #ifdef GCREMOTE_HOST
 	fputs(line, stdout);
 #endif
@@ -2451,6 +2458,13 @@ static void draw_screen(void)
 	st->save_note = tv_save_note; st->saves_writing = saves_writing; st->xfers_active = xfers_active();
 	st->hold_ms = lk.since ? (int)(now_ms() - lk.since) : 0; st->leave_open = lk.open ? (lk.wait ? 2 : 1) : 0; st->leave_cancelled = lk.cancel_until > now_ms();
 	st->err_count = atomic_load(&log_err_count); st->warn_count = atomic_load(&log_warn_count);
+	static char last_err[96], last_warn[96];
+	LWP_MutexLock(log_lock);
+	snprintf(last_err, sizeof(last_err), "%s", log_last_err); snprintf(last_warn, sizeof(last_warn), "%s", log_last_warn);
+	st->last_err_s = log_last_err_s; st->last_warn_s = log_last_warn_s;
+	LWP_MutexUnlock(log_lock);
+	st->last_err = st->err_count ? last_err : NULL; st->last_warn = st->warn_count ? last_warn : NULL;
+	st->launch_path = launch_path;
 	if (tv_status_visible(tv_page, menu_open, lk.open, tv_g.cols, tv_g.rows)) { err_seen = st->err_count; warn_seen = st->warn_count; }   /* really looking at the status page (not covered by the settings or the full page Leave overlay): nothing is unseen */
 	st->err_new = st->err_count > err_seen; st->warn_new = st->warn_count > warn_seen;
 	st->blink = tv_blink_phase(now_ms());                                  /* the box behind X:status: half a second on, half a second off */
@@ -2797,7 +2811,15 @@ int main(int argc, char **argv)
 #endif
 #ifndef GCREMOTE_HOST
 		if (owner == TV_OWN_PAGE) {                                           /* B hides the update notice on the home page; X and B change the page (5.5, 5.7) */
-			int key = (down & PAD_BUTTON_B) ? TV_KEY_B : (down & PAD_BUTTON_A) ? TV_KEY_A : (down & PAD_BUTTON_X) ? TV_KEY_X : TV_KEY_OTHER;
+			int key = (down & PAD_BUTTON_B) ? TV_KEY_B : (down & PAD_BUTTON_A) ? TV_KEY_A : (down & PAD_BUTTON_X) ? TV_KEY_X : (down & PAD_TRIGGER_Z) ? TV_KEY_Z : TV_KEY_OTHER;
+			if (tv_clear_key(tv_page, key)) {                                 /* Z on the status page: the counts, the last error and warning and the blinking box are cleared */
+				LWP_MutexLock(log_lock);
+				log_last_err[0] = log_last_warn[0] = 0; log_last_err_s = log_last_warn_s = 0;
+				atomic_store(&log_err_count, 0); atomic_store(&log_warn_count, 0);
+				LWP_MutexUnlock(log_lock);
+				err_seen = warn_seen = 0;
+				draw_screen();
+			}
 			int r = tv_update_key(&tv_update_ask, &update_tv_later, update_offer[0] != 0, tv_page == TV_PAGE_MAIN ? TV_UPD_MAIN : TV_UPD_OTHER, key);
 			if (r == TV_UPD_CONSUMED) draw_screen();
 			else if (key == TV_KEY_X || key == TV_KEY_B) {

@@ -603,7 +603,8 @@ int main(int argc, char **argv)
 			size_t tl = strlen(t), el = strlen(ends[pg]);
 			CHECK(vis == widths[wi] && tl >= el && !strcmp(t + tl - el, ends[pg]), "%s: the legend ends at the last column with %s: %s", nm, ends[pg], t);
 			if (pg == 0) CHECK(strstr(t, "X:status") && strstr(t, "Y:settings") && strstr(t, "X:status") < strstr(t, "Y:settings") && strstr(t, "Y:settings") < strstr(t, "START:exit"), "%s: key order: %s", nm, t);
-			if (pg == 1 && widths[wi] >= 40) CHECK(strstr(t, "X:log") && strstr(t, "Y:settings") && strstr(t, "X:log") < strstr(t, "Y:settings") && strstr(t, "Y:settings") < strstr(t, "B:back"), "%s: key order: %s", nm, t);
+			if (pg == 1 && widths[wi] >= 64) CHECK(strstr(t, "X:log") && strstr(t, "Z:clear") && strstr(t, "Y:settings") && strstr(t, "X:log") < strstr(t, "Z:clear") && strstr(t, "Z:clear") < strstr(t, "Y:settings") && strstr(t, "Y:settings") < strstr(t, "B:back"), "%s: key order: %s", nm, t);
+			if (pg == 1 && widths[wi] >= 40) CHECK(strstr(t, "X:log") && strstr(t, "X:log") < strstr(t, "B:back"), "%s: key order: %s", nm, t);
 			if (pg == 0 && widths[wi] >= 36) CHECK(strstr(t, "Home") != NULL, "%s: the page name when there is room: %s", nm, t);
 			if (pg == 0 && widths[wi] == 32) CHECK(!strstr(t, "Home"), "%s: no page name at 32 columns, the legend takes the bar: %s", nm, t);
 		}
@@ -824,6 +825,35 @@ int main(int argc, char **argv)
 			CHECK(o->n == off0.n && o->status_total == off0.status_total, "status %d columns: the explanation row is always there, nothing moves", sw[si][0]);
 			char t[TV_ROW_BYTES]; int kind = 0; (void)t; (void)kind;
 		}
+	}
+	fclose(f);
+
+	/* ---- status page: what happened (item 13) ---- */
+	f = open_case(dir, "status-problems");
+	{
+		CHECK(tv_clear_key(TV_PAGE_STATUS, TV_KEY_Z) == 1 && tv_clear_key(TV_PAGE_MAIN, TV_KEY_Z) == 0 && tv_clear_key(TV_PAGE_LOG, TV_KEY_Z) == 0 && tv_clear_key(TV_PAGE_STATUS, TV_KEY_X) == 0 && tv_clear_key(TV_PAGE_STATUS, TV_KEY_B) == 0, "Z clears on the status page only");
+		static const int cw[][2] = { { 32, 40 }, { 64, 40 } };
+		for (int ci = 0; ci < 2; ci++) {
+			tv_state q = base(cw[ci][0], cw[ci][1]); q.page = TV_PAGE_STATUS; q.log = ""; q.top = 0; q.launch_path = "flippy:/Apps/gcremote-next.dol";
+			q.err_count = 1; q.warn_count = 2; q.last_err = "FTP: Write error on card after 1048576 bytes (-5)"; q.last_err_s = 724; q.last_warn = "SSH: wrong password from 192.168.1.50"; q.last_warn_s = 45296;
+			char nm[48]; snprintf(nm, sizeof(nm), "status problems %d", cw[ci][0]); run_to(f, nm, &q);
+			const tv_screen *o = lay(&q);
+			CHECK(any_row_has(o, "Error    " C_DIM "12:04 ") || any_row_has(o, "Error    " C_DIM "0:12:04 "), "%d columns: the last error with the uptime stamp", cw[ci][0]);
+			CHECK(any_row_has(o, "Warning  " C_DIM "12:34:56 ") || any_row_has(o, "Warning  " C_DIM "12:34:56"), "%d columns: the last warning with the uptime stamp", cw[ci][0]);
+			int er = -1, wr = -1, pr = -1, sr = -1;
+			for (int r = 0; r < o->n; r++) { if (strstr(o->row[r], "Error    ")) er = r; if (strstr(o->row[r], "Warning  ")) wr = r; if (strstr(o->row[r], "Problems")) pr = r; if (strstr(o->row[r], "Saves")) sr = r; }
+			CHECK(pr > 0 && er == pr + 1 && wr == er + 2 && sr == wr + 2, "%d columns: Problems, Error (2 rows), Warning (2 rows), Saves: %d %d %d %d", cw[ci][0], pr, er, wr, sr);
+			CHECK(cw[ci][0] >= 64 || any_row_has(o, "error on card after") , "%d columns: the text is wrapped onto the second row", cw[ci][0]);
+			CHECK(any_row_has(o, "Started  " C_VALUE) && (cw[ci][0] >= 64 ? any_row_has(o, "flippy:/Apps/gcremote-next.dol") : (any_row_has(o, "...") && any_row_has(o, "ext.dol"))), "%d columns: Started from, cut in the middle at 32 columns", cw[ci][0]);
+			/* cleared (Z): no counts, no texts, the same rows */
+			tv_state c0 = q; c0.err_count = c0.warn_count = 0; c0.last_err = c0.last_warn = NULL;
+			const tv_screen *oc = lay(&c0);
+			CHECK(oc->n == o->n && oc->status_total == o->status_total && any_row_has(oc, "Error    " C_DIM "none") && any_row_has(oc, "Warning  " C_DIM "none"), "%d columns: after Z the rows are there and say none", cw[ci][0]);
+		}
+		/* a very long text is cut with ... on the second row; nothing moves */
+		tv_state q = base(32, 40); q.page = TV_PAGE_STATUS; q.log = ""; q.err_count = 1; q.last_err = "x1234567890 x1234567890 x1234567890 x1234567890 x1234567890 x1234567890 x1234567890"; q.last_err_s = 5;
+		run_to(f, "status long error", &q);
+		CHECK(any_row_has(lay(&q), "..."), "a text longer than two rows ends in ...");
 	}
 	fclose(f);
 
@@ -1113,28 +1143,28 @@ int main(int argc, char **argv)
 		f = open_case(dir, "status");
 		run_to(f, "status top 0", &m);
 		const tv_screen *o = lay(&m);
-		CHECK(o->status_rows == 14 && o->status_total == 18 && row_has(o, 1, "Status 1-14/18") && row_has(o, 1, "X:log B:back"), "status 32x16: %d/%d %s", o->status_rows, o->status_total, o->row[1]);
-		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/18"), "top 4: %s", o->row[1]);
-		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/18") && row_has(o, 15, "Config"), "top 999 clamps to 4: %s", o->row[1]);
+		CHECK(o->status_rows == 14 && o->status_total == 23 && row_has(o, 1, "Status 1-14/23") && row_has(o, 1, "Z:clear B:back"), "status 32x16: %d/%d %s", o->status_rows, o->status_total, o->row[1]);
+		m.top = 4; run_to(f, "status top 4", &m); o = lay(&m); CHECK(row_has(o, 1, "5-18/23"), "top 4: %s", o->row[1]);
+		m.top = 999; run_to(f, "status top 999", &m); o = lay(&m); CHECK(row_has(o, 1, "10-23/23") && row_has(o, 15, "Started"), "top 999 clamps to 9: %s", o->row[1]);
 		m.top = 0;
 		/* the 4 device state */
 		tv_state q = m; static const char *const four[] = { DEVN_DISC, DEVN_FLIPPY, DEVN_MEMCARD_A, DEVN_SDCARD_SP2 };
 		folders(&q, 4, four); q.save_note = NULL; q.err_count = q.warn_count = 0;
-		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total == 18, "4 device state: same total as with 6 devices (nothing moves): T %d", o->status_total);
+		run_to(f, "status 4 devices", &q); o = lay(&q); CHECK(o->status_total == 23, "4 device state: same total as with 6 devices (nothing moves): T %d", o->status_total);
 		fclose(f);
 		f = open_case(dir, "status64x32");
 		tv_state w = m; w.cols = 64; w.rows = 32; w.top = 0; run_to(f, "status 64x32", &w); o = lay(&w);
-		CHECK(row_has(o, 1, "Status") && !row_has(o, 1, "Status 1-") && row_has(o, 1, "X:log  Y:settings  B:back"), "64 wide: no indicator: %s", o->row[1]);
-		CHECK(row_has(o, 3, "Saves") && any_row_has(o, "SSH/SFTP/SCP on 1/2") && any_row_has(o, "since start"), "64 wide status rows");
+		CHECK(row_has(o, 1, "Status") && !row_has(o, 1, "Status 1-") && row_has(o, 1, "X:log  Z:clear  Y:settings  B:back"), "64 wide: no indicator: %s", o->row[1]);
+		CHECK(any_row_has(o, "Saves") && any_row_has(o, "SSH/SFTP/SCP on 1/2") && any_row_has(o, "since start"), "64 wide status rows");
 		fclose(f);
 		f = open_case(dir, "status-pal");
 		tv_state p = q; p.rows = 19; run_to(f, "status pal 4 devices", &p); o = lay(&p);
-		CHECK(row_has(o, 1, "1-17/18") && o->status_total == 18 && o->status_rows == 17, "pal 32x19: the page is one row longer than the screen now (the start card row): %s total %d", o->row[1], o->status_total);
+		CHECK(row_has(o, 1, "1-17/23") && o->status_total == 23 && o->status_rows == 17, "pal 32x19: the page is longer than the screen now (last error and warning, start card, started from): %s total %d", o->row[1], o->status_total);
 		fclose(f);
 		f = open_case(dir, "status-release");
-		tv_state r = m; r.build_mark = ""; run_to(f, "status release", &r); o = lay(&r);
+		tv_state r = m; r.build_mark = ""; r.rows = 40; run_to(f, "status release", &r); o = lay(&r);
 		CHECK(any_row_has(o, "v0.1 (a1b2c3d)") || r.top == 0, "release build");
-		r.top = 4; run_to(f, "status release bottom", &r); o = lay(&r); CHECK(any_row_has(o, "Version  " C_VALUE "v0.1 (a1b2c3d)"), "release version row");
+		r.top = 7; r.rows = 16; run_to(f, "status release bottom", &r); o = lay(&r); CHECK(any_row_has(o, "Version  " C_VALUE "v0.1 (a1b2c3d)"), "release version row");
 		fclose(f);
 		f = open_case(dir, "status-scroll");
 		{
@@ -1142,11 +1172,11 @@ int main(int argc, char **argv)
 			tv_state s8 = m; folders(&s8, 8, eight); s8.top = 0;
 			int tops[] = { 0, 4, 999 };
 			for (int i = 0; i < 3; i++) { s8.top = tops[i]; char nm[48]; snprintf(nm, sizeof(nm), "status 8 devices top %d", tops[i]); run_to(f, nm, &s8); }
-			s8.top = 999; o = lay(&s8); CHECK(o->status_total > o->status_rows && row_has(o, 15, "Config"), "scrolled to the end");
+			s8.top = 999; o = lay(&s8); CHECK(o->status_total > o->status_rows && row_has(o, 15, "Started"), "scrolled to the end");
 		}
 		fclose(f);
 		f = open_case(dir, "status-nonet");
-		tv_state nn = m; nn.net_ready = 0; nn.status = "Starting network adapter (DHCP) and waiting for the router to answer"; run_to(f, "status nonet", &nn); o = lay(&nn);
+		tv_state nn = m; nn.rows = 40; nn.net_ready = 0; nn.status = "Starting network adapter (DHCP) and waiting for the router to answer"; run_to(f, "status nonet", &nn); o = lay(&nn);
 		CHECK(any_row_has(o, "Network  " C_WARN) && !any_row_has(o, "Address") && !any_row_has(o, "Gateway") && !any_row_has(o, "1/2"), "no network");
 		fclose(f);
 		f = open_case(dir, "status-devices");
@@ -1173,7 +1203,7 @@ int main(int argc, char **argv)
 			}
 			s.update_mode = 2; s.update_check = 1; s.update_latest = "v0.2"; s.update_newer = 1; run_to(f, "update auto pending", &s);
 			s.update_tag = "v0.2"; s.update_hidden = 1; run_to(f, "update offered, hidden", &s); o = lay(&s);
-			CHECK(any_row_has(o, "Update   " C_VALUE "v0.2 available") && !any_row_has(o, "Z:") && !any_row_has(o, "B:hide"), "update row, no keys");
+			CHECK(any_row_has(o, "Update   " C_VALUE "v0.2 available") && !any_row_has(o, "Z:hide") && !any_row_has(o, "B:hide"), "update row, no keys");
 			s.update_tag = NULL; s.save_note = NULL; s.saves_writing = 1; run_to(f, "saves writing", &s);
 			s.saves_writing = 0; run_to(f, "saves none", &s);
 			s.save_note = "A very long save name that wraps POKEMON RED.sav on memcard-a and some more text"; run_to(f, "saves note wraps", &s);

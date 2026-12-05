@@ -154,6 +154,8 @@ int tv_page_key(int page, int key)
 	return page;
 }
 
+int tv_clear_key(int page, int key) { return page == TV_PAGE_STATUS && key == TV_KEY_Z; }
+
 int tv_update_key(int *ask, int *hidden, int offer, int where, int key)
 {
 	if (!offer) { *ask = 0; return TV_UPD_PASS; }
@@ -859,6 +861,18 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 		snprintf(t, sizeof(t), C_DIM "Problems %s%s" C_VALUE ", %s%s", e ? C_ERRBAR : C_VALUE, a, wn ? C_WARN : C_VALUE, b);
 		if (LABEL_WS + (int)strlen(a) + 2 + (int)strlen(b) + 12 <= w) addf(t, sizeof(t), C_VALUE " since start");
 		sput(s, t);
+		/* the last error and the last warning: what happened and when (uptime), two rows each, reserved (blank rows without one); Z clears them */
+		for (int kind = 0; kind < 2; kind++) {
+			const char *label = kind ? C_DIM "Warning  " : C_DIM "Error    ", *text = kind ? st->last_warn : st->last_err, *col = kind ? C_WARN : C_MARK_ERR;
+			unsigned secs = kind ? st->last_warn_s : st->last_err_s;
+			if (!text || !text[0]) { sputf(s, "%s" C_DIM "none", label); sput(s, ""); continue; }
+			char stamp[24];
+			tv_fmt_uptime(stamp, secs);
+			int off[8], ln[8], first = w - LABEL_WS - (int)strlen(stamp) - 1, np = wrap_text(text, (int)strlen(text), first > 1 ? first : 1, w - LABEL_WS, off, ln, 8);
+			sputf(s, "%s" C_DIM "%s %s%.*s", label, stamp, col, ln[0], text + off[0]);
+			if (np > 1) { int l2 = ln[1]; if (np > 2 && l2 > w - LABEL_WS - 3) l2 = w - LABEL_WS - 3; sputf(s, "         %s%.*s%s", col, l2 > 0 ? l2 : 0, text + off[1], np > 2 ? "..." : ""); }
+			else sput(s, "");
+		}
 		/* one row, always: the unfinished save is cut to the row (nothing moves when it comes or goes, item 10) */
 		if (st->save_note && st->save_note[0]) sputf(s, C_DIM "Saves    " C_WARN "unfinished: %.*s", w - LABEL_WS - 12 > 0 ? w - LABEL_WS - 12 : 0, st->save_note);
 		else if (st->saves_writing > 0) sputf(s, C_DIM "Saves    " C_WARN "writing now");
@@ -989,6 +1003,14 @@ static void status_body(const tv_state *st, sink *s, int blanks)
 		} else if (st->conf_src == TV_CONF_FIRST) snprintf(text, sizeof(text), "defaults, first start");
 		else { snprintf(text, sizeof(text), "defaults, no card"); col = C_WARN; }
 		sputf(s, C_DIM "Config   %s%.*s", col, room > 0 ? room : 0, text);
+		{                                                                      /* what gcremote was started with, cut in the middle when it does not fit */
+			const char *lp = st->launch_path && st->launch_path[0] ? st->launch_path : "unknown";
+			int ll = (int)strlen(lp);
+			if (room <= 0) sputf(s, C_DIM "Started  ");
+			else if (ll <= room) sputf(s, C_DIM "Started  " C_VALUE "%s", lp);
+			else if (room < 6) sputf(s, C_DIM "Started  " C_VALUE "%.*s", room, lp);
+			else { int keep = room - 3, head = keep - keep / 2, tail = keep / 2; sputf(s, C_DIM "Started  " C_VALUE "%.*s..." "%s", head, lp, lp + ll - tail); }
+		}
 	}
 }
 
@@ -1004,8 +1026,9 @@ static void status_page(const tv_state *st, tv_screen *o, int rows, int w)
 	char left[48];
 	if (T > A) snprintf(left, sizeof(left), "Status %d-%d/%d", top + 1, top + A, T);
 	else snprintf(left, sizeof(left), "Status");
-	static const char *const rights[3] = { "X:log Y:settings B:back", "X:log B:back", "B:back" }, *const rights_wide[3] = { "X:log  Y:settings  B:back", "X:log  B:back", "B:back" };
-	top_bar(o, rows, w, st, left, w >= 64 ? rights_wide : rights, 3);
+	static const char *const rights[5] = { "X:log Z:clear Y:settings B:back", "X:log Z:clear B:back", "Z:clear B:back", "X:log B:back", "B:back" },
+	                         *const rights_wide[5] = { "X:log  Z:clear  Y:settings  B:back", "X:log  Z:clear  B:back", "Z:clear  B:back", "X:log  B:back", "B:back" };
+	top_bar(o, rows, w, st, left, w >= 64 ? rights_wide : rights, 5);
 	sink out = { o, rows, w, top, A, 0 };
 	status_body(st, &out, blanks);
 	o->status_rows = A; o->status_total = T;
