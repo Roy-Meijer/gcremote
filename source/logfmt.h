@@ -62,6 +62,7 @@
 #define LV_COPY         "copy"
 #define LV_MOVE         "move"
 #define LV_MKDIR        "make folder"
+#define LV_CREATE       "create"
 #define LV_RUN          "run"
 
 /* levels: always explicit at the call, the text never decides. subject is one of the above (a device label or an LS_ word), the line is

@@ -8,6 +8,7 @@ Hardware-only parts (network adapter, real FlippyDrive firmware, SD drivers)
 are NOT covered here.
 """
 import devnames as D
+import logfmt as L
 import ftplib, io, os, random, shutil, socket, subprocess, sys, threading, time
 
 HOST = "127.0.0.1"
@@ -389,7 +390,7 @@ def test_robustness():
         except ftplib.Error: pass
     f.quit()
     new = open(os.path.join(RUN, "server.log"), "rb").read()[len(log0):].decode(errors="replace")
-    check("cancel: the log says 'transfer cancelled by the client'", "FTP: transfer cancelled by the client" in new, new[-400:])
+    check("cancel: the log says 'cancelled by the client'", "FTP: " + L.LV_DOWNLOAD in new and " cancelled by the client after " in new, new[-400:])
     check("cancel: not logged as an aborted transfer (an error)", "transfer aborted" not in new, new[-400:])
 
     # PASV, then the client never opens the data connection: 15 s timeout, then recovery
@@ -496,7 +497,7 @@ def test_site(f):
     check("site help", f.sendcmd("SITE HELP").startswith("214"))
     f.mkd(("/" + D.FLIPPY + "/logmarker-7731"))
     log = f.sendcmd("SITE LOG")
-    check("site log shows recent activity", ("MKD /" + D.FLIPPY + "/logmarker-7731 -> 0") in log, log[-400:])
+    check("site log shows recent activity", (L.LV_MKDIR + " /" + D.FLIPPY + "/logmarker-7731") in log, log[-400:])
     check("site log is a clean multi-line reply", log.startswith("211-") and log.rstrip().endswith("211 End"))
     check("site log has none of the TV prefix bytes (level and client)", all(ord(ch) >= 32 or ch in "\r\n" for ch in log), repr([ch for ch in log if ord(ch) < 32 and ch not in "\r\n"][:8]))
     check("site log lines of a client keep their service tag", " FTP: " in log, log[-300:])

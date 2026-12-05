@@ -923,6 +923,16 @@ static int client_byte(const session *s)
 static void log_c(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_INFO, client_byte(s), svc(s), fmt, ap); va_end(ap); }
 static void log_c_err(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_ERR, client_byte(s), svc(s), fmt, ap); va_end(ap); }
 static void log_c_warn(const session *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); say_level(TV_LV_WARN, client_byte(s), svc(s), fmt, ap); va_end(ap); }
+static const char *reason_text(int r);
+/* what a client did, as one line when it is done: "<verb> <path>", "<verb> <path> -> <path2>", or "<verb> <path> failed: <reason>". The verbs are the LV_ words of logfmt.h, the same
+ * for every protocol. A failure of gcremote or the card is an error; a request that cannot be done (no such file, the name is taken) is a plain line. */
+static void log_c_done(const session *s, const char *verb, const char *path, const char *path2, int r)
+{
+	char to[PATH_MAX_LEN + 8] = "";
+	if (path2) snprintf(to, sizeof(to), " -> %s", path2);
+	if (!r) log_c(s, "%s %s%s", verb, path, to);
+	else (r == FLIPPY_RESULT_DISK_ERR || r == FLIPPY_RESULT_NOT_READY || r == FLIPPY_RESULT_NOT_ENOUGH_CORE ? log_c_err : log_c)(s, "%s %s%s failed: %s", verb, path, to, reason_text(r));
+}
 static mutex_t sess_lock;
 static int pasv_next;
 static atomic_int quitting;
@@ -1094,6 +1104,7 @@ static int aio_finish(aio_req *r)
 static int copy_file_run(session *s, const char *from, const char *to, int xf)
 {
 	vfile in, out;
+	char sz[24];
 	char fr[PATH_MAX_LEN], tr[PATH_MAX_LEN];
 	int fdev = split_path(from, fr), todev = split_path(to, tr);
 	int r = v_open(from, &in, s->fi, 0, 0);
@@ -1122,10 +1133,10 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
 		if (v_read(&in, s->buf, n, (u32)off)) {
-			log_c_err(s, "copy: reading %s at %llu failed (%d)", from, (unsigned long long)off, x_last);
+			log_c_err(s, LV_COPY " %s failed: card error reading it after %s", from, fmt_size(sz, off));
 			r = FLIPPY_RESULT_DISK_ERR;
 		} else if (v_write(&out, s->buf, n, (u32)off)) {
-			log_c_err(s, "copy: writing %s at %llu failed (%d)", to, (unsigned long long)off, x_last);
+			log_c_err(s, LV_COPY " %s failed: card error writing it after %s", to, fmt_size(sz, off));
 			r = FLIPPY_RESULT_DISK_ERR;
 		}
 		xfer_touch(xf);
@@ -1154,7 +1165,7 @@ static int copy_tree(session *s, const char *from, const char *to, int depth, in
 {
 	if (depth > 16) return FLIPPY_RESULT_DENIED;
 	if (!v_isdir(from)) {
-		log_c(s, "%s %s -> %s", del ? "MOVE" : "COPY", from, to);
+		log_c(s, "%s %s -> %s", del ? LV_MOVE : LV_COPY, from, to);
 		int r = copy_file(s, from, to);
 		return r || !del ? r : v_delete(from);
 	}
@@ -1431,37 +1442,73 @@ static void cmd_list(session *s, const char *arg, int names_only)
 
 /* ---------- RETR / STOR / APPE ---------- */
 
-/* why a finished upload was not accepted (memory cards check the save when it is complete) */
-static const char *refusal_text(int r)
+/* One table of reasons for every protocol (FTP, SFTP, SCP, SMB, the shell, the log): lower case, no ending period, one clause. A sender that starts a sentence with it puts a
+ * capital on the first letter (refusal_text does, the shell prints it as it is). */
+static const char *reason_text(int r)
 {
+	static char buf[64];
 	switch (r) {
-	case FLIPPY_RESULT_EXIST: return "That save is already on the memory card and replacing is off (config.ini): delete it first";
-	case MC_RESULT_NO_BACKUP: return "Could not make a backup of the old save, so nothing was changed";
-	case GBA_RESULT_INUSE: return "Another transfer is changing this save, try again when it is done";
-	case GBA_RESULT_BUSY: return "The cartridge is being read, try again when that is done";
-	case GBA_RESULT_SIZE: return "Wrong size: a save must be exactly as big as the cartridge's save";
-	case GBA_RESULT_LINK: return gba_gbp ? "The " LW_GBP " did not answer" : "The " LW_LINK " did not answer";
-	case GBA_RESULT_TYPE: return "This Game Boy cartridge type can only be read: its save sits behind special chip registers";
-	case GBA_RESULT_VERIFY: return "The save did not read back right, so the old one was put back";
-	case GBA_RESULT_WRITE: return "The save could not be written to the cartridge, the old one was put back and checked";
-	case GBA_RESULT_HALF: return "The save could not be written and the old one could not be put back: the cartridge may hold a mix of old and new. The old save is in the backups folder";
-	case GBA_RESULT_HALF_LOST: return "The save could not be written and the old one could not be put back: the cartridge may hold a mix of old and new, and no backup of the old save could be made";
+	case FLIPPY_RESULT_DISK_ERR: return "card error";
+	case FLIPPY_RESULT_NOT_READY: return "card not ready";
+	case FLIPPY_RESULT_NO_FILE: return "no such file";
+	case FLIPPY_RESULT_NO_PATH: return "no such folder";
+	case FLIPPY_RESULT_INVALID_NAME: return "invalid name";
+	case FLIPPY_RESULT_DENIED: return "not allowed";
+	case FLIPPY_RESULT_EXIST: return "already exists";
+	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return "out of memory";
+	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
+	case FLIPPY_RESULT_LOCKED: return "busy: the FlippyDrive and the disc share one bus, each is free again 20 s after the other was last used";
+	case MC_RESULT_NO_BACKUP: return "could not make a backup of the old save, so nothing was changed";
+	case GBA_RESULT_INUSE: return "another transfer is changing this save, try again when it is done";
+	case GBA_RESULT_BUSY: return "the cartridge is being read, try again when that is done";
+	case GBA_RESULT_SIZE: return "wrong size: a save must be exactly as big as the cartridge's save";
+	case GBA_RESULT_LINK: return gba_gbp ? "the " LW_GBP " did not answer" : "the " LW_LINK " did not answer";
+	case GBA_RESULT_TYPE: return "this " LW_GB " cartridge type can only be read: its save sits behind special chip registers";
+	case GBA_RESULT_VERIFY: return "the save did not read back right, so the old one was put back";
+	case GBA_RESULT_WRITE: return "the save could not be written to the cartridge, the old one was put back and checked";
+	case GBA_RESULT_HALF: return "the save could not be written and the old one could not be put back, the cartridge may hold a mix of old and new, the old save is in the " LW_BACKUPS;
+	case GBA_RESULT_HALF_LOST: return "the save could not be written and the old one could not be put back, the cartridge may hold a mix of old and new, and no backup of the old save could be made";
 	case SAVE_RESULT_STOPPING: return "gcremote is stopping or restarting, nothing was written";
-	case FLIPPY_RESULT_INVALID_PARAMETER: return "Not a memory card save (.gci, .gcs, .sav) or card image (.raw)";
-	case FLIPPY_RESULT_DENIED: return "Not enough room on the memory card";
-	default: return "Write error on card";
 	}
+	if (r >= 100) return strerror(r - 100);
+	snprintf(buf, sizeof(buf), "error %d", r);
+	return buf;
 }
 
-static void transfer_done(session *s, int fail, const char *what, u64 bytes, u64 t0, u32 card_ms)
+/* why a finished upload was not accepted (memory cards check the save when it is complete), lower case */
+static const char *upload_reason(int r)
+{
+	const char *t;
+	switch (r) {
+	case FLIPPY_RESULT_EXIST: t = "that save is already on the memory card and replacing is off (config.ini): delete it first"; break;
+	case FLIPPY_RESULT_INVALID_PARAMETER: t = "not a memory card save (.gci, .gcs, .sav) or card image (.raw)"; break;
+	case FLIPPY_RESULT_DENIED: t = "not enough room on the " LW_MEMCARD; break;
+	case MC_RESULT_NO_BACKUP: case GBA_RESULT_INUSE: case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: case GBA_RESULT_TYPE: case GBA_RESULT_VERIFY:
+	case GBA_RESULT_WRITE: case GBA_RESULT_HALF: case GBA_RESULT_HALF_LOST: case SAVE_RESULT_STOPPING: t = reason_text(r); break;
+	default: t = "write error on card";
+	}
+	return t;
+}
+/* the same as a sentence with a capital: for the client's reply */
+static const char *refusal_text(char out[200], int r)
+{
+	snprintf(out, 200, "%s", upload_reason(r));
+	if (out[0] >= 'a' && out[0] <= 'z') out[0] = (char)(out[0] - 32);
+	return out;
+}
+
+static void transfer_done(session *s, int fail, const char *what, const char *verb, const char *path, u64 bytes, u64 t0, u32 card_ms)
 {
 	u32 ms = diff_msec(t0, gettime());
-	if (fail == 2) log_c_err(s, "%s error on card after %llu bytes (%d)", what, (unsigned long long)bytes, x_last);
-	else if (fail) log_c(s, "transfer cancelled by the client after %llu bytes", (unsigned long long)bytes);       /* the client dropped its data connection: its own doing, a plain line (no band, no blink, not counted) */
+	char sz[24], tm[24], sp[24], cm[24];
+	if (fail == 2) log_c_err(s, "%s %s failed: card error after %s", verb, path, fmt_size(sz, bytes));
+	else if (fail) log_c(s, "%s %s cancelled by the client after %s", verb, path, fmt_size(sz, bytes));       /* the client dropped its data connection: its own doing, a plain line (no band, no blink, not counted) */
 	if (fail == 2) reply(s, "451 %s error on card", what);
 	else if (fail) reply(s, "426 Transfer aborted");
-	else reply(s, "226 Transfer complete: %llu bytes in %u ms (card %u ms), %u KB/s",
-	           (unsigned long long)bytes, ms, card_ms, ms ? (u32)(bytes * 1000 / 1024 / ms) : 0);
+	else {
+		log_c(s, "%s %s (%s in %s, %s)", verb, path, fmt_size(sz, bytes), fmt_time(tm, ms), fmt_speed(sp, bytes, ms));
+		reply(s, "226 Transfer complete: %s in %s (card %s), %s", fmt_size(sz, bytes), tm, fmt_time(cm, card_ms), sp);
+	}
 }
 
 static void cmd_retr(session *s, const char *arg)
@@ -1477,7 +1524,6 @@ static void cmd_retr(session *s, const char *arg)
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
-	log_c(s, "RETR %s", path);
 	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
@@ -1511,7 +1557,7 @@ static void cmd_retr(session *s, const char *arg)
 	v_close(&vf);
 	net_close(d);
 	xfer_end(xf);
-	transfer_done(s, fail, "Read", off > start ? off - start : 0, t0, card_ms);
+	transfer_done(s, fail, "Read", LV_DOWNLOAD, path, off > start ? off - start : 0, t0, card_ms);
 }
 
 static void cmd_stor(session *s, const char *arg, int append)
@@ -1526,13 +1572,12 @@ static void cmd_stor(session *s, const char *arg, int append)
 		off = size > 0 ? (u32)size : 0;
 	}
 	if (!r) r = v_open(path, &vf, s->fi, 1, off);
-	if (r) { if (r == GBA_RESULT_INUSE) reply(s, "550 %s", refusal_text(r)); else reply(s, "550 Cannot create file (%d)", r); close_pasv(s); return; }
+	if (r) { if (r == GBA_RESULT_INUSE) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); } else reply(s, "550 Cannot create file (%d)", r); close_pasv(s); return; }
 
 	reply(s, "150 Ready to receive %s", path);
 	s32 d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
-	log_c(s, "STOR %s", path);
 	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u32 fill = 0, start = off, card_ms = 0, done_to = off;
@@ -1580,9 +1625,9 @@ static void cmd_stor(session *s, const char *arg, int append)
 	card_ms += diff_msec(c0, gettime());
 	net_close(d);
 	xfer_end(xf);
-	if (cr > 0 && !fail) { reply(s, "550 %s", refusal_text(cr)); return; }
+	if (cr > 0 && !fail) { char rb[200]; log_c(s, "%s %s failed: %s", LV_UPLOAD, path, upload_reason(cr)); reply(s, "550 %s", refusal_text(rb, cr)); return; }
 	if (cr && !fail) fail = 2;
-	transfer_done(s, fail, "Write", off - start, t0, card_ms);
+	transfer_done(s, fail, "Write", LV_UPLOAD, path, off - start, t0, card_ms);
 }
 
 /* ---------- SITE ---------- */
@@ -2054,16 +2099,16 @@ static void handle_session(session *s)
 		}
 		else if (!strcmp(line, "MKD") || !strcmp(line, "XMKD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_mkdir(path) : FLIPPY_RESULT_INVALID_NAME;
-			log_c(s, "MKD %s -> %d", r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			log_c_done(s, LV_MKDIR, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, NULL, r);
 			if (r == 0) reply(s, "257 \"%s\" created", path);
 			else reply(s, "550 mkdir failed (%d)", r);
 		}
 		else if (!strcmp(line, "DELE") || !strcmp(line, "RMD") || !strcmp(line, "XRMD")) {
 			int r = join_path(s->cwd, arg, path) == 0 ? v_delete(path) : FLIPPY_RESULT_INVALID_NAME;
-			log_c(s, "%s %s -> %d", line, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, r);
+			log_c_done(s, LV_DELETE, r == FLIPPY_RESULT_INVALID_NAME ? arg : path, NULL, r);
 			if (r == 0) reply(s, "250 Deleted");
 			else if (r == MC_RESULT_NO_BACKUP) reply(s, "550 Could not make a backup of the save, so it was not deleted");
-			else if (r >= GBA_RESULT_INUSE && r <= SAVE_RESULT_STOPPING) reply(s, "550 %s", refusal_text(r));   /* a save change that was refused or failed */
+			else if (r >= GBA_RESULT_INUSE && r <= SAVE_RESULT_STOPPING) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); }   /* a save change that was refused or failed */
 			else reply(s, "550 Delete failed (%d)", r);
 		}
 		else if (!strcmp(line, "RNFR")) {
@@ -2074,6 +2119,7 @@ static void handle_session(session *s)
 		}
 		else if (!strcmp(line, "RNTO")) {
 			int r = (s->rnfr[0] && join_path(s->cwd, arg, path) == 0) ? do_rename(s, s->rnfr, path) : FLIPPY_RESULT_INVALID_NAME;
+			if (r != FLIPPY_RESULT_INVALID_NAME) log_c_done(s, LV_RENAME, s->rnfr, path, r);
 			s->rnfr[0] = 0;
 			if (r == 0) reply(s, "250 Renamed");
 			else reply(s, "550 Rename failed (%d)", r);

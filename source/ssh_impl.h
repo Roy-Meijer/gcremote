@@ -243,7 +243,7 @@ static void ssh_session(session *s)
 		ssh_finish(t, 0);
 	} else if (type == WOLFSSH_SESSION_SHELL || type == WOLFSSH_SESSION_TERMINAL) {
 		s->svc = "Shell";
-		log_c(s, "%s opened a shell (handshake %u ms)", s->peer, hs_ms);
+		{ char tm[24]; log_c(s, "%s opened a shell (handshake %s)", s->peer, fmt_time(tm, hs_ms)); }
 		shell_loop(t);
 		ssh_finish(t, 0);
 	} else if (type == WOLFSSH_SESSION_SUBSYSTEM && wolfSSH_GetSessionCommand(ssh) && !strcmp(wolfSSH_GetSessionCommand(ssh), "sftp")) {
@@ -270,7 +270,8 @@ static void *ssh_thread(void *arg)
 		log_c(s, "%s connected", s->peer);
 		ssh_session(s);
 		close_gently(s->ctrl);
-		log_c(s, "closed");
+		s->svc = LS_SSH;                                          /* the session ends under the tag it began with */
+		log_c(s, "%s disconnected", s->peer);
 		LWP_MutexLock(sess_lock);
 		s->active = 0;
 		LWP_MutexUnlock(sess_lock);
