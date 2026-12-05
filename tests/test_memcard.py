@@ -325,6 +325,15 @@ for device in (D.FLIPPY, D.SDCARD_A):
         os.rmdir(disk_view)
         f.delete(raw)
 
+# rm -r on a folder that holds a virtual card: the card's folder is not walked (its saves are not deleted one by one)
+os.makedirs(os.path.join(RUN, "sda:", "vmcdir"))
+put(f, "/" + D.SDCARD_A + "/vmcdir/Card.raw", image)
+before = sum(len(fs) for _, _, fs in os.walk(os.path.join(RUN, "flippyroot", ".gcremote", "backups")))
+out = ssh("rm -r /" + D.SDCARD_A + "/vmcdir")
+after = sum(len(fs) for _, _, fs in os.walk(os.path.join(RUN, "flippyroot", ".gcremote", "backups")))
+check("rm -r removes a folder with a virtual card in it", not os.path.exists(os.path.join(RUN, "sda:", "vmcdir")), out)
+check("rm -r does not delete the virtual card's saves one by one", before == after, (before, after))
+
 out = ssh(("format " + D.MEMCARD_B + " " + D.MEMCARD_B))
 check("memory cards are not formatted", "Only SD cards" in out, out)
 os.remove(os.path.join(RUN, "mcb.present"))

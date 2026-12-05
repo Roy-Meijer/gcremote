@@ -211,7 +211,7 @@ These work in the emulated test setup but have not run on a console yet:
 - The timezone lookup (`timezone = auto`) and the config.ini upgrade
 - GC Loader, MMCE memory card emulators; the disc drive without a FlippyDrive (with one it is tested)
 - Uploading a whole `card.raw` to a real memory card (importing and deleting single saves, reading and `card.raw` download are tested)
-- A fixed IP address, switching SSH or SMB off (the settings menu and switching FTP off are tested)
+- Switching SSH off (the settings menu, a fixed IP address and switching FTP, SMB and NetBIOS off are tested)
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 - `unzip` and `update` on the console (`wget` over https works)

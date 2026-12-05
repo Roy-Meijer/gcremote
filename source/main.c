@@ -51,7 +51,7 @@ static void di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-05nn"
+#define BUILD         "2026-12-05oo"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -839,6 +839,7 @@ static const char *vmc_resolve(int dev, const char *rest, char *raw)
 	}
 	return NULL;
 }
+
 
 static int v_is_virtual(const char *path)
 {

@@ -724,6 +724,17 @@ static void cmd_sum(cmdctx *c, int md5)
 	}
 }
 
+/* "X.raw.contents" listed next to "X.raw": the folder a virtual memory card shows (VMC_SUFFIX) */
+static int vmc_sibling(const dirlist *dl, int k)
+{
+	const char *name = dl->e[k].name;
+	size_t n = strlen(name), sl = strlen(VMC_SUFFIX);
+	if (n <= sl + 4 || strcasecmp(name + n - sl, VMC_SUFFIX) || strncasecmp(name + n - sl - 4, ".raw", 4)) return 0;
+	for (int j = 0; j < dl->n; j++)
+		if (j != k && !dl->e[j].isdir && strlen(dl->e[j].name) == n - sl && !strncasecmp(dl->e[j].name, name, n - sl)) return 1;
+	return 0;
+}
+
 /* rm -r */
 static int remove_tree(cmdctx *c, const char *path, int depth)
 {
@@ -735,6 +746,7 @@ static int remove_tree(cmdctx *c, const char *path, int depth)
 	for (int i = 0; !r && i < dl.n; i++) {
 		char child[PATH_MAX_LEN];
 		if (snprintf(child, sizeof(child), "%s/%s", path, dl.e[i].name) >= (int)sizeof(child)) r = FLIPPY_RESULT_INVALID_NAME;
+		else if (dl.e[i].isdir && vmc_sibling(&dl, i)) continue;   /* a virtual card's folder: not real, it goes with its .raw */
 		else r = remove_tree(c, child, depth + 1);
 	}
 	free(dl.e);
