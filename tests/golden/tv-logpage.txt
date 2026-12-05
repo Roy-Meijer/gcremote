@@ -112,6 +112,8 @@
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Settings         A:change B:back|
 |
+|
+|
 {T}>{D} {L}FTP                      {D}off|
   {V}Save and restart|
 |
@@ -119,4 +121,4 @@
 {L} SSH key|
  {D}SHA256:abcdef0123456789abcdef01|
  {D}23456789abcdef01234|
-# rows=10 log_rows=0 back=0 status=0/0 menu=14/8
+# rows=12 log_rows=0 back=0 status=0/0 menu=11/8

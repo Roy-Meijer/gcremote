@@ -1,11 +1,13 @@
 # nonet 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}  X:status Y:settings START:exit|
+|
 {D}Network {O}No answer from the|
         {O}router (cable?), try 12|
 {D}Devices {G}flippy {G}memcard-a|
+|
 {K}Activity                        |
  {D}>{V} Cards checked|
  {D}>{V} Network: No answer from the|
    {V}router (cable?), try 1|
-# rows=9 log_rows=10 back=0 status=0/0 menu=0/0
+# rows=11 log_rows=8 back=0 status=0/0 menu=0/0

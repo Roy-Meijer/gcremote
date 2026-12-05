@@ -1,13 +1,15 @@
 # escape 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}  X:status Y:settings START:exit|
+|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
 {D}SSH     {V}gamecube@192.168.1.23|
 {D}Devices {D}none|
+|
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
  {Q:s}1{D} {V}login ?[2J?[1;1Hfake line? x?|
    {V}from PC?|
-# rows=11 log_rows=7 back=0 status=0/0 menu=0/0
+# rows=13 log_rows=5 back=0 status=0/0 menu=0/0

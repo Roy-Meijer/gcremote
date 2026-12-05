@@ -3,7 +3,6 @@
 {K}Status                                 X:log  Y:settings  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
 {D}Saves    {O}unfinished: POKEMON RED.sav on memcard-a|
-{D}Update   {V}v0.2 available|
 |
 {D}Devices  {G}flippy     {V}ok|
 {D}         {G}sdcard-a   {V}ok 12.3 GB free|
@@ -13,6 +12,7 @@
 {D}         {G}disc       {V}ok|
 |
 {D}Services {L}FTP on 2/3{D}  {S}SSH/SFTP/SCP on 1/2{D}  {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}v0.2 available|
 |
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
@@ -24,11 +24,9 @@
 # rows=22 log_rows=0 back=0 status=30/20 menu=0/0
 # devices 32 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}Status 1-14/18      X:log B:back|
+{K}Status 1-14/17      X:log B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
-{D}Saves    {O}unfinished: POKEMON|
-         {O}RED.sav on memcard-a|
-{D}Update   {V}v0.2 available|
+{D}Saves    {O}unfinished: POKEMON RED|
 {D}Devices  {G}flippy     {V}ok|
 {D}         {G}sdcard-a   {V}ok 12.3 GB|
 {D}         {O}sdcard-sp2* {O}busy|
@@ -37,16 +35,16 @@
 {D}         {G}disc       {V}ok|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}v0.2 available|
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
-# rows=16 log_rows=0 back=0 status=14/18 menu=0/0
+{D}Gateway  {V}192.168.1.1|
+# rows=16 log_rows=0 back=0 status=14/17 menu=0/0
 # devices 32 tall 32x30
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
-{D}Saves    {O}unfinished: POKEMON|
-         {O}RED.sav on memcard-a|
-{D}Update   {V}v0.2 available|
+{D}Saves    {O}unfinished: POKEMON RED|
 |
 {D}Devices  {G}flippy     {V}ok|
 {D}         {G}sdcard-a   {V}ok 12.3 GB|
@@ -57,6 +55,7 @@
 |
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}v0.2 available|
 |
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
@@ -65,19 +64,23 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=24 log_rows=0 back=0 status=28/22 menu=0/0
+# rows=23 log_rows=0 back=0 status=28/21 menu=0/0
 # devices none 32x30
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}Status   X:log Y:settings B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
-{D}Saves    {O}unfinished: POKEMON|
-         {O}RED.sav on memcard-a|
-{D}Update   {V}v0.2 available|
+{D}Saves    {O}unfinished: POKEMON RED|
 |
 {D}Devices  {D}none|
 |
+|
+|
+|
+|
+|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
+{D}Update   {V}v0.2 available|
 |
 {D}Network  {V}Broadband Adapter|
 {D}Address  {V}192.168.1.23{D} (DHCP)|
@@ -86,4 +89,4 @@
 {D}Version  {V}v0.1+ (a1b2c3d)|
 {D}Uptime   {V}3d 03:12:09|
 {D}Config   {V}on sdcard-sp2|
-# rows=19 log_rows=0 back=0 status=28/17 menu=0/0
+# rows=23 log_rows=0 back=0 status=28/21 menu=0/0
