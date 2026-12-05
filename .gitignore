@@ -17,3 +17,4 @@ tests/test_tvscreen
 tests/test_gbtimeout
 tests/test_ghjson
 tests/test_tvdraw
+tests/test_logfmt

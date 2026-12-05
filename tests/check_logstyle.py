@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Static check of the log style (local/LOG-STYLE.md section 3, source/logfmt.h): reads the C sources and the docs and fails on a text that breaks
+a rule. usage: check_logstyle.py   (run by tests/check_logstyle.sh, which tests/run.sh calls)
+
+Rules are grouped by the step of the change list that made them true; ACTIVE_STEP is the last step that is finished, so a rule of a later
+step is not checked yet. Every finding prints file:line and the rule.
+"""
+import os
+import re
+import sys
+
+ACTIVE_STEP = 0
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..")
+SKIP = ("flippy.c", "flippy.h", "sidestep.c", "cacerts.h")          # vendored or not ours
+CODE = [f for f in sorted(os.listdir(os.path.join(ROOT, "source"))) if f.endswith((".c", ".h", ".S")) and f not in SKIP]
+DOCS = ["README.md", "DEVELOPING.md", os.path.join("package", "config-example.ini")]
+LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+# the rules on string literals of the program: (first step it holds from, regex, message)
+LITERAL_RULES = [
+    (0, r"Gameboy|GameBoy|Game boy|game boy|GAMEBOY", "write 'Game Boy' with a capital B and a space"),
+    (0, r"[–—]", "no em-dash or en-dash in any text"),
+]
+DOC_RULES = [
+    (0, r"[–—]", "no em-dash or en-dash in any text"),
+    (0, r"Gameboy|GameBoy", "write 'Game Boy' with a capital B and a space"),
+]
+
+
+def strip_comments(text):
+    """C comments become spaces (newlines stay), so line numbers still match."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            m = LITERAL.match(text, i)
+            j = m.end() if m else i + 1
+            out.append(text[i:j]); i = j
+        elif c == "'":
+            m = re.compile(r"'(?:[^'\\\n]|\\.)*'").match(text, i)
+            j = m.end() if m else i + 1
+            out.append(text[i:j]); i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(re.sub(r"[^\n]", " ", text[i:j])); i = j
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i)); i = j
+        else:
+            out.append(c); i += 1
+    return "".join(out)
+
+
+def main():
+    bad = 0
+
+    def fail(path, line, msg, text=""):
+        nonlocal bad
+        bad += 1
+        print("%s:%d: %s %s" % (path, line, msg, text[:100]))
+
+    for f in CODE:
+        raw = open(os.path.join(ROOT, "source", f), encoding="utf-8", errors="replace").read()
+        text = strip_comments(raw)
+        for step, rx, msg in LITERAL_RULES:
+            if step > ACTIVE_STEP:
+                continue
+            for m in LITERAL.finditer(text):
+                if re.search(rx, m.group(1)):
+                    fail("source/" + f, text.count("\n", 0, m.start()) + 1, msg, m.group(0))
+    for f in DOCS:
+        p = os.path.join(ROOT, f)
+        if not os.path.exists(p):
+            continue
+        for ln, line in enumerate(open(p, encoding="utf-8", errors="replace").read().split("\n"), 1):
+            for step, rx, msg in DOC_RULES:
+                if step <= ACTIVE_STEP and re.search(rx, line):
+                    fail(f, ln, msg, line.strip())
+    print("logstyle: %d problems" % bad if bad else "logstyle: ok")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
