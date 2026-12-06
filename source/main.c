@@ -51,7 +51,7 @@ static void di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-05oo"
+#define BUILD         "2026-12-06a"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -3453,11 +3453,11 @@ static void init_video(void)
 static void stop_cards(void)
 {
 	ST_LOCK();                                   /* never released */
-	if (devices[0].mounted && di_flippy_ok()) flippy_closefrom(1);   /* FlippyDrive files closed first: the bus may go to the drive below */
-#ifndef GCREMOTE_HOST
-	dvd_leave();                                 /* a woken drive sleeps again, as the FlippyDrive menu expects */
-#endif
+	if (devices[0].mounted && di_flippy_ok()) flippy_closefrom(1);
 	di_to_flippy();                              /* the next program finds the FlippyDrive as usual */
+#ifndef GCREMOTE_HOST
+	dvd_leave();
+#endif
 	gbpl_stop();
 	for (int i = 1; i < NDEV; i++)
 		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else if (devices[i].kind == DEV_FAT) fat_unmount_all(i); }

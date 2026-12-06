@@ -359,18 +359,16 @@ static int di_flippy_ok(void)
 	return 1;
 }
 
-/* Leaving gcremote: behind a FlippyDrive the drive sleeps in reset until a disc is booted, and the boot starts
- * with a disc ID read, which the drive only takes right after a reset. A drive gcremote woke is given that reset
- * again, so a disc started from the FlippyDrive menu next boots as after power-on (without it, it mostly showed
- * the disc error screen). */
+/* Leaving gcremote, with the bus back at the FlippyDrive: behind a FlippyDrive the drive sleeps until a disc is
+ * booted. After gcremote woke it, a disc started from the FlippyDrive menu mostly showed the disc error screen, and
+ * resetting the drive before leaving made the exit itself end there. Swiss leaves the same way as this: the
+ * FlippyDrive restarts (its reset command; it reports back with a lid-closed signal, within 10 s). */
 static void dvd_leave(void)
 {
-	if (!drive_woken || dvd_dead || !devices[0].mounted) return;
-	if (!di_drive && dvd_enter()) return;
-	drive_reset();
+	if (!drive_woken || !devices[0].mounted || di_drive) return;
+	flippy_reset();
 	drive_woken = 0;
-	di_motor = 0;                                          /* just reset: still */
-	log_info(DEVN_DISC, "reset for the next program");
+	log_info(DEVN_DISC, "FlippyDrive restarted for the next program");
 }
 
 /* hands the bus to the drive and makes the disc readable; 0 when it is */
