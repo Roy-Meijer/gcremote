@@ -169,6 +169,7 @@ enum {
 static unsigned log_pending_warn;                  /* unseen issues only, under log_lock */
 static char log_last_err[96], log_last_warn[96];      /* the text of the last error and warning, and the uptime (seconds) when it was said; under log_lock; Z on the status page clears all four */
 static unsigned log_last_err_s, log_last_warn_s;
+static unsigned log_last_warn_kind;                 /* the WARN_ bit of the last warning: once that is solved, the status page no longer shows it */
 
 /* Ring entry: level, client, timestamp marker and time, then the sanitised text and newline. The Home page omits the time. */
 static void say_level_alert(int level, int client, unsigned warning, const char *subject, const char *fmt, va_list ap)
@@ -203,6 +204,7 @@ static void say_level_alert(int level, int client, unsigned warning, const char 
 		char *dst = level == TV_LV_ERR ? log_last_err : log_last_warn;
 		snprintf(dst, sizeof(log_last_err), "%.*s", n > 0 && line[n - 1] == '\n' ? n - 1 : n, line);
 		*(level == TV_LV_ERR ? &log_last_err_s : &log_last_warn_s) = (unsigned)(diff_msec(boot_time, gettime()) / 1000);
+		if (level == TV_LV_WARN) log_last_warn_kind = warning;
 	}
 #ifdef GCREMOTE_HOST
 	static int show_levels = -1;                          /* tests: GCREMOTE_TEST_LOG_LEVELS=1 puts the level in front of every line ("E ", "W " or two spaces) */
@@ -244,6 +246,11 @@ static void log_warning_resolved(unsigned warning)
 	LWP_MutexLock(log_lock);
 	if (log_pending_warn & warning) {
 		log_pending_warn &= ~warning;
+		log_dirty = 1;
+	}
+	if (log_last_warn_kind & warning) {                 /* solved: the Warning row says none again (the count since start stays) */
+		log_last_warn[0] = 0;
+		log_last_warn_s = log_last_warn_kind = 0;
 		log_dirty = 1;
 	}
 	LWP_MutexUnlock(log_lock);
