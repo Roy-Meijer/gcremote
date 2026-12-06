@@ -30,7 +30,7 @@ static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c
 #define GBA_RESULT_WRITE 96      /* the write failed; the old save was put back and checked */
 #define GBA_RESULT_HALF 97       /* the write failed and the old save could not be put back: the cartridge may hold a mix; the old save is in the backups folder */
 #define GBA_RESULT_HALF_LOST 98  /* the same, and no backup of the old save could be made either */
-#define GBA_CHUNK       65536
+#define GBA_CHUNK       262144   /* a ROM is read in parts of this size, each checked; 64 KiB parts cost a fifth of the speed in the Player */
 #define GBA_BIOS_SIZE   0x4000
 #define GBA_BIOS_NAME   "gba_bios.bin"
 
@@ -581,7 +581,8 @@ static const char *gba_part_why(int r)
 
 static void gba_reread_note(const gba_info_t *g)
 {
-	if (gba_reread) log_info(gba_log_folder(), "%s: %u part%s of 64 KB read again (a check did not match)", g->name, (unsigned)gba_reread, gba_reread == 1 ? "" : "s");
+	char sz[24];
+	if (gba_reread) log_info(gba_log_folder(), "%s: %u part%s of %s read again (a check did not match)", g->name, (unsigned)gba_reread, gba_reread == 1 ? "" : "s", fmt_size(sz, GBA_CHUNK));
 }
 
 /* cache_roms off: the ROM into the ring, from the start; readers follow gba_dumped */

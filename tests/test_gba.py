@@ -133,7 +133,7 @@ def server_text(): return open(os.path.join(run, "server.log"), errors="replace"
 reinsert()
 open(os.path.join(run, "gba.flaky"), "w").write("2")
 check("a part whose checks do not match is read again, the copy is right", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("read flaky 0") == 2, cable()[-8:])
-check("the log says how many parts were read again", "TESTGAME [ATSE01]: 2 parts of 64 KB read again (a check did not match)" in server_text(), server_text()[-600:])
+check("the log says how many parts were read again", "TESTGAME [ATSE01]: 2 parts of 256 KiB read again (a check did not match)" in server_text(), server_text()[-600:])
 reinsert()
 open(os.path.join(run, "gba.flaky"), "w").write("4")
 try: get(f, "/gbalink-2/TESTGAME [ATSE01].gba"); stopped = False
