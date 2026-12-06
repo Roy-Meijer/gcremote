@@ -172,7 +172,9 @@ static u32 dns_lookup(const char *name)
 	q[n++] = 0; q[n++] = 1; q[n++] = 0; q[n++] = 1;                  /* type A, class IN */
 	s32 s = udp_open(0);
 	if (s < 0) return 0;
-	int r = udp_ask(s, dns_server, 53, q, n, a, sizeof(a), 2000);
+	int r = -1;
+	for (int t = 0; t < 3 && (r < 12 || a[0] != q[0] || a[1] != q[1]); t++)   /* a router drops a query now and then or is slow on a name it */
+		r = udp_ask(s, dns_server, 53, q, n, a, sizeof(a), 2000);              /* has to look up itself: asked three times, 2 s each */
 	net_close(s);
 	if (r < 12 || a[0] != q[0] || a[1] != q[1] || (a[3] & 15)) return 0;
 	int answers = a[6] << 8 | a[7], i = n;                           /* the question comes back first */
