@@ -16,6 +16,8 @@ DEF rSCY  EQU $FF42
 DEF rSCX  EQU $FF43
 DEF rLY   EQU $FF44
 DEF rVBK  EQU $FF4F
+DEF rKEY1 EQU $FF4D
+DEF rIE   EQU $FFFF
 DEF rBCPS EQU $FF68
 DEF rBCPD EQU $FF69
 
@@ -189,6 +191,21 @@ vstart:
     jr nz, .settle2
     dec b
     jr nz, .settle
+
+    xor a                       ; double speed: drawing a picture takes half the time (Pan Docs, FF4D)
+    ldh [rIE], a
+    ld a, $30
+    ldh [rP1], a
+    ld a, 1
+    ldh [rKEY1], a
+    stop
+    ldh a, [rKEY1]
+    bit 7, a
+    jr z, idle                  ; still normal speed: the picture steps stay as they are
+    ld a, LOW(4800)             ; twice the count: a picture step stays ~16 ms
+    ldh [hshow.steps + 1], a
+    ld a, HIGH(4800)
+    ldh [hshow.steps + 2], a
 
 idle:
     xor a
@@ -672,7 +689,7 @@ read_keys:
     ret
 
 ; Waits for the clock (Right) to change: a = the 4 data bits (the buttons). Carry set when nothing
-; changed for about 2 s. e = the clock as last seen.
+; changed for about 1 s (2 s at normal speed). e = the clock as last seen.
 nib:
     xor a
     ld [v_to], a
@@ -761,7 +778,7 @@ prog_end:
 
 ; Picture loop, copied to high RAM: screen on for b steps of ~16 ms, then off again. After each step, c (not 0)
 ; are the buttons (buttons << 4, as read_keys has them) that end it early: the GameCube has the block.
-SECTION "hram", ROM0[$7C0]
+SECTION "hram", ROM0[$7C8]
 hram_src:
 LOAD "hram_code", HRAM[$FF80]
 hwait:
@@ -772,7 +789,8 @@ hshow:
     ldh a, [rSCY]               ; picture 0 or 2 lines lower, so no line always sits across two capture pieces
     xor $FE
     ldh [rSCY], a
-    ld hl, 2400
+.steps
+    ld hl, 2400                 ; 4800 at double speed
 .wait
     dec hl
     ld a, h
