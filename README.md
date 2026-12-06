@@ -97,7 +97,7 @@ Measured on a PAL GameCube with a Broadband Adapter. Over the network the consol
 
 ## Not tested on a console yet
 
-- Writing a save to a Game Boy cartridge, clearing a cartridge save
+- Clearing a Game Boy Advance cartridge save
 - GC Loader and MMCE (formatting them is refused for now); the disc drive without a FlippyDrive
 - Windows 11 Explorer (tested with smbclient and the Linux SMB client)
 - `update` on the console, backups to a PC or NAS share
