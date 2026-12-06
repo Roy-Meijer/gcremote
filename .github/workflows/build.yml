@@ -6,6 +6,8 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -13,6 +15,7 @@ permissions:
 jobs:
   dol:
     name: GameCube build
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -89,6 +92,7 @@ jobs:
 
   gameboy:
     name: Game Boy program in the PyBoy emulator
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -110,8 +114,8 @@ jobs:
         run: PYTHON=python sh gb/emutest/run.sh
 
   release:
-    name: Draft release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Prepare release assets
+    if: github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v')
     needs: [dol, tests, gameboy]
     runs-on: ubuntu-latest
     permissions:
@@ -120,14 +124,79 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: gcremote
-      - name: Draft release with gcremote.dol and the zip (published by hand after a console test)
+      - name: Attach binaries and link the release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            # a release made by hand for this tag gets the files
-            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber gcremote.dol gcremote-*.zip
-          else
-            gh release create "$GITHUB_REF_NAME" --draft --repo "$GITHUB_REPOSITORY" --title "gcremote ${GITHUB_REF_NAME#v}" \
-              --notes "Built by GitHub Actions from $GITHUB_SHA. Install: see the README." gcremote.dol gcremote-*.zip
+          zip="gcremote-${GITHUB_REF_NAME#v}.zip"
+          if [[ ! -s gcremote.dol || ! -s "$zip" ]]; then
+            echo "::error::Missing tagged build files"
+            exit 1
           fi
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber gcremote.dol "$zip"
+            url=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+          else
+            url=$(gh release create "$GITHUB_REF_NAME" --verify-tag --draft --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" --notes "Built by GitHub Actions from $GITHUB_SHA. Install: see the README." \
+              gcremote.dol "$zip")
+          fi
+          printf '[Open the release with gcremote.dol and %s](%s). If it is a draft, publish it here rather than creating a new release.\n' \
+            "$zip" "$url" >> "$GITHUB_STEP_SUMMARY"
+
+  published_assets:
+    name: Ensure published release has binaries
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Attach any missing files from the successful tag run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          zip="gcremote-${RELEASE_TAG#v}.zip"
+          missing_assets() {
+            local assets file
+            assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
+              --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name') || return 1
+            for file in gcremote.dol "$zip"; do
+              if ! grep -Fxq -- "$file" <<< "$assets"; then printf '%s\n' "$file"; fi
+            done
+          }
+
+          for attempt in {1..31}; do
+            missing=$(missing_assets)
+            if [[ -z "$missing" ]]; then
+              echo "Both $RELEASE_TAG release binaries are attached."
+              exit 0
+            fi
+            # Match both the tag and commit; a successful main build is not a release build.
+            run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs" \
+              -f event=push -f status=success -f branch="$RELEASE_TAG" -f head_sha="$GITHUB_SHA" -F per_page=1 \
+              --jq '.workflow_runs[0].id // empty')
+            if [[ -n "$run" || "$attempt" == 31 ]]; then break; fi
+            sleep 60
+          done
+          if [[ -z "$run" ]]; then
+            echo "::error::No successful CI run for $RELEASE_TAG at $GITHUB_SHA; check the tag run before attaching binaries."
+            exit 1
+          fi
+
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name gcremote --dir "$RUNNER_TEMP/release-assets"
+          cd "$RUNNER_TEMP/release-assets" || exit 1
+          missing=$(missing_assets)
+          if [[ -n "$missing" ]]; then
+            mapfile -t files <<< "$missing"
+            for file in "${files[@]}"; do
+              if [[ ! -s "$file" ]]; then echo "::error::Missing $file in the tagged build artifact"; exit 1; fi
+            done
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -- "${files[@]}"
+          fi
+          missing=$(missing_assets)
+          if [[ -n "$missing" ]]; then printf '::error::Still missing release assets:\n%s\n' "$missing"; exit 1; fi

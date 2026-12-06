@@ -52,7 +52,7 @@ static void di_take_back(void);
 #include "logfmt.h"
 
 #define BUILD         "2026-12-06"
-#define VERSION       "0.3"              /* release tags are v<VERSION>; update compares them */
+#define VERSION       "1.0"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* GIT_HASH and BUILD_MARK, written by the Makefile */

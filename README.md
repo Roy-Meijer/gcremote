@@ -54,6 +54,17 @@ If `gamecube` doesn't work, use the IP address on the TV. `passwd` in the SSH sh
 - **START** quits after active transfers and save writes finish. **B** cancels quitting.
 - Quitting with a **FlippyDrive** restarts it. Hold **X** for its bootloader menu or **Left** to boot the disc.
 
+![Home at 480p showing connection details, devices and recent activity.](docs/screenshots/home.png)
+
+<details>
+<summary>Setup and cartridge status screenshots</summary>
+
+![Setup at 480p showing network, backup and display settings.](docs/screenshots/setup.png)
+
+![Status at 480p showing the Game Boy Player reading a cartridge ROM during an FTP copy.](docs/screenshots/status-game-boy.png)
+
+</details>
+
 ## Settings
 
 Use Setup (**Y**) or edit `.gcremote/config.ini`. See [config-example.ini](package/config-example.ini) for options.

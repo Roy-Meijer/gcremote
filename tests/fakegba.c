@@ -285,11 +285,13 @@ int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len)
  * "gb.corrupt" holds how many of the next writes come out wrong (one byte flipped). Every action goes to gba.log. */
 static u8 gb_save[0x20000];
 static u32 gb_savesize;
+static u8 gb_rom[0x800000];
+static u8 gb_got[(sizeof(gb_rom) + sizeof(gb_save)) / 2048];
 
 static long gb_load(void)
 {
 	long n = fsize("gb.rom"), s = fsize("gb.sav");
-	if (n < 0x150) return -1;
+	if (n < 0x150 || n > (long)sizeof(gb_rom)) return -1;
 	gb_savesize = s > 0 && s <= (long)sizeof(gb_save) ? (u32)s : 0;
 	FILE *f = fopen("gb.sav", "rb");
 	if (f) { if (gb_savesize && fread(gb_save, 1, gb_savesize, f) != gb_savesize) gb_savesize = 0; fclose(f); }
@@ -312,17 +314,17 @@ int gbpl_gb_collect(u32 ms, gbpl_gb_t *st)
 	st->cart = 1;
 	st->romsize = n;
 	st->savesize = gb_savesize;
-	st->need = st->have = 1;
+	st->need = st->have = (st->romsize + 2047) / 2048 + (st->savesize + 2047) / 2048;
 	st->state = 3;
 	return 0;
 }
 
 int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got)
 {
-	static u8 g1 = 1;
-	static u8 romb[1];
-	gb_load();
-	*rom = romb; *save = gb_save; *got = &g1;
+	long n = gb_load();
+	if (n < 0 || gbpl_gb_rom_get(0, gb_rom, (u32)n)) return -1;
+	memset(gb_got, 1, ((u32)n + 2047) / 2048 + (gb_savesize + 2047) / 2048);
+	*rom = gb_rom; *save = gb_save; *got = gb_got;
 	return 0;
 }
 

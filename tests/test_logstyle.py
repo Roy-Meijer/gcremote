@@ -123,7 +123,8 @@ check("no line starts with the cartridge kind as subject", not [m for m in msgs 
 check("every line of the cartridge has the cable as subject", all(m.startswith(cable_folder + ": ") for m in own if stem in m), [m for m in own if stem in m])
 
 GBH = bytearray(0x150); GBH[0x134:0x134 + 11] = b"POKEMON RED"; GBH[0x147] = 3
-r3, p3, lf3 = server({"gb.rom": bytes(GBH) + bytes(0x8000 - 0x150), "gb.sav": save}, "[gba]\nenabled = off\n")
+gb_rom = bytes(GBH) + bytes((i * 17) & 0xFF for i in range(0x8000 - len(GBH)))
+r3, p3, lf3 = server({"gb.rom": gb_rom, "gb.sav": save}, "[gba]\nenabled = off\n[backup]\ncache_roms = on\n")
 g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
 gl = g.nlst("/" + D.GBPLAYER)
 check("the Game Boy cartridge is listed with its name", "POKEMON RED.gb" in gl and "POKEMON RED.sav" in gl, gl)
@@ -132,6 +133,9 @@ ls3 = finish(r3, p3, lf3)
 m3 = [l for _, l in ls3]
 check("the Player line: folder, kind, name, sizes", ("%s: %s POKEMON RED found, %s, save %s" % (D.GBPLAYER, L.LW_GB_CART, L.size(0x8000), L.size(len(save)))) in m3, m3[-10:])
 check("no line holds .gb, 'Game Boy:' or 'GBA:' as subject", not [m for m in m3 if (".gb" in m and not m.startswith("FTP: ")) or m.startswith("Game Boy: ") or m.startswith("GBA: ")], m3)
+cache = os.path.join(r3, "flippyroot", ".gcremote", "gb")
+cached = [os.path.join(cache, n) for n in os.listdir(cache) if n.endswith(".gb")] if os.path.isdir(cache) else []
+check("the Player caches the complete ROM", len(cached) == 1 and open(cached[0], "rb").read() == gb_rom, cached)
 
 # ---- run 3: a GBA on the cable and a Player: the log says which is used ----
 r4, p4, lf4 = server({"gba.rom": rom, "gba.sav": save, "gb.rom": bytes(GBH) + bytes(0x8000 - 0x150), "gbp.present": b""}, "[backup]\ncache_roms = on\n")

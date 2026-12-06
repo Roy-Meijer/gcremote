@@ -34,10 +34,13 @@ deliberate change (new digests or submodule commit, `tools/ci-versions.txt`), fo
 
 ## Releases
 
-A release is tagged `v<VERSION>` (the `VERSION` in `source/main.c`) and carries the two files `make dist` makes:
+A release uses `v<VERSION>` as both its tag and GitHub title (the `VERSION` is in `source/main.c`).
+It carries the two files `make dist` makes:
 `gcremote-<VERSION>.zip` and `gcremote.dol` (the one `update` downloads). Pushing the tag makes GitHub Actions build,
-test and create a **draft** release with both files. Try that `gcremote.dol` on a console, then publish the draft:
-only a published release is offered by `update`.
+test and create a **draft** release with both files. Open the draft from the tag run's **Prepare release assets**
+summary and publish that draft as a normal release, rather than creating a new one. Only a published release is
+offered by `update`. If a release is published without either binary, Actions attaches the missing files from the
+successful tag run without rebuilding.
 
 ## Device names
 

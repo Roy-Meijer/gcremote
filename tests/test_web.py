@@ -35,6 +35,7 @@ def mkzip(top, readme, extra=()):
         for n, d in extra: z.writestr(n, d)
     return b.getvalue()
 hits = {"api": 0}                                                            # how often the release API was asked
+signed_path = "/dl/signed.dol?token=" + "a" * 860 + "&signature=complete"
 
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -68,7 +69,13 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/api/403": self.send(403, b'{"message":"rate limit exceeded"}')
         elif p == "/api/500": self.send(500, b"oops")
         elif p == "/api/empty": self.send(200, b'{"message":"no release here"}')
-        elif p == "/dl/gcremote.dol": self.send(200, newdol)
+        elif p == "/dl/gcremote.dol":
+            self.send(302, b"", [("Location", "https://localhost:%d%s" % (HTTPS, signed_path))])
+        elif p.startswith("/dl/signed.dol?"):
+            if p == signed_path: self.send(200, newdol)
+            else: self.send(618, b"invalid signature")
+        elif p == "/long-redirect":
+            self.send(302, b"", [("Location", "/file.bin?token=" + "a" * 3000)])
         elif p == "/test.zip": self.send(200, mkzip("", b"plain zip\n"))
         elif p == "/evil.zip": self.send(200, mkzip("", b"ok\n", [("../evil.txt", b"x"), ("sub/../../evil2.txt", b"x")]))
         else: self.send(404, b"nope")
@@ -119,6 +126,9 @@ out = ssh(("wget -q https://localhost:%d/file.bin -O /" + D.FLIPPY + "/tls.bin")
 check("wget https with a trusted certificate", rd("tls.bin") == blob, out)
 out = ssh(("wget -q https://localhost:%d/redirect -O /" + D.FLIPPY + "/redir.bin") % HTTPS)
 check("wget follows a redirect", rd("redir.bin") == blob, out)
+out = ssh(("wget -q https://localhost:%d/long-redirect -O /" + D.FLIPPY + "/too-long.bin") % HTTPS)
+check("wget reports an oversized redirect instead of following a truncated URL",
+      "redirect URL is too long" in out and rd("too-long.bin") is None, out)
 out = ssh(("wget -q https://localhost:%d/chunked -O /" + D.FLIPPY + "/chunked.bin") % HTTPS)
 check("wget chunked transfer", rd("chunked.bin") == blob, out)
 out = ssh(("wget -q http://localhost:%d/nolen -O /" + D.FLIPPY + "/nolen.bin") % HTTP)
@@ -158,7 +168,8 @@ digest["good"] = hashlib.sha256(newdol).hexdigest()
 open(fl("apps", "gcremote", "default.dol"), "wb").write(dol)
 out = ssh("update install")
 code = s.p.wait(10) if s.p.poll() is None else s.p.returncode
-check("update install saves the new build next to the old one and starts it", rd("apps", "gcremote", "default-next.dol") == newdol and code == 77, (out, code))
+check("update install follows a long signed redirect, saves the new build and starts it",
+      rd("apps", "gcremote", "default-next.dol") == newdol and code == 77, (out, code))
 check("the old file stays until the new one has run", rd("apps", "gcremote", "default.dol") == dol)
 check("the update note is saved", os.path.exists(fl(".gcremote", "update")))
 s.stop()

@@ -14,6 +14,7 @@
 #define INADDR_NONE     0xffffffffu
 #endif
 #define WEB_MAX_JSON    (512 * 1024)
+#define WEB_URL_CAP     2048
 #define UPDATE_REPO     "Roy-Meijer/gcremote"
 #include "ghjson.h"
 
@@ -124,6 +125,7 @@ static int web_fill(web_conn *c)
 	return r;
 }
 
+/* Returns max for a line that did not fit, after reading past the whole line. */
 static int web_line(web_conn *c, char *out, int max)
 {
 	int n = 0;
@@ -131,9 +133,11 @@ static int web_line(web_conn *c, char *out, int max)
 		if (c->pos == c->len && web_fill(c) <= 0) return n ? n : -1;
 		char ch = c->buf[c->pos++];
 		if (ch == '\n') break;
-		if (ch != '\r' && n < max - 1) out[n++] = ch;
+		if (ch == '\r') continue;
+		if (n < max - 1) out[n] = ch;
+		if (n < max) n++;
 	}
-	out[n] = 0;
+	out[n < max ? n : max - 1] = 0;
 	return n;
 }
 
@@ -149,7 +153,7 @@ static int web_write(web_conn *c, const char *s, int n)
 	return 0;
 }
 
-typedef struct { int https; char host[128]; u16 port; char path[512]; } web_url;
+typedef struct { int https; char host[128]; u16 port; const char *path; } web_url;
 
 static int web_parse(const char *url, web_url *u)
 {
@@ -163,7 +167,7 @@ static int web_parse(const char *url, web_url *u)
 	u->host[n] = 0;
 	p += n;
 	if (*p == ':') { u->port = atoi(p + 1); p += strcspn(p, "/?"); }
-	snprintf(u->path, sizeof(u->path), "%s%s", *p == '/' ? "" : "/", p);
+	u->path = p;
 	return u->port ? 0 : -1;
 }
 
@@ -217,38 +221,49 @@ static const char *http_get_ex(const char *url, const char *accept, web_sink sin
 {
 	if (status_out) *status_out = 0;
 	static char why[160];
-	char cur[640], line[1024];
-	snprintf(cur, sizeof(cur), "%s", url);
+	if (strlen(url) >= WEB_URL_CAP) return "the URL is too long";
+	/* Signed asset URLs can be long; keep request scratch space off the console stack. */
+	struct {
+		char cur[WEB_URL_CAP], location[WEB_URL_CAP];
+		char line[WEB_URL_CAP + 32], req[WEB_URL_CAP + 256];
+	} *http = malloc(sizeof(*http));
+	if (!http) return "out of memory";
+	snprintf(http->cur, sizeof(http->cur), "%s", url);
 	LWP_MutexLock(web_lock);
 	const char *err = NULL;
 	for (int hop = 0; hop < 6 && !err; hop++) {
 		web_url u;
 		web_conn *c = malloc(sizeof(web_conn));
 		if (!c) { err = "out of memory"; break; }
-		if (web_parse(cur, &u)) { free(c); snprintf(why, sizeof(why), "not an http(s) address: %.100s", cur); err = why; break; }
+		if (web_parse(http->cur, &u)) { free(c); snprintf(why, sizeof(why), "not an http(s) address: %.100s", http->cur); err = why; break; }
 		if ((err = web_connect(c, &u))) { free(c); break; }
-		char req[1024];
-		int n = snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: gcremote/" VERSION "\r\nAccept: %s\r\nConnection: close\r\n\r\n",
-		                 u.path, u.host, accept ? accept : "*/*");
+		int n = snprintf(http->req, sizeof(http->req), "GET %s%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: gcremote/" VERSION "\r\nAccept: %s\r\nConnection: close\r\n\r\n",
+		                 *u.path == '/' ? "" : "/", u.path, u.host, accept ? accept : "*/*");
 		int status = -1, chunked = 0, redirect = 0;
 		s64 length = -1;
-		char location[640] = "";
-		if (n >= (int)sizeof(req) || web_write(c, req, n) || web_line(c, line, sizeof(line)) < 0 || sscanf(line, "HTTP/%*s %d", &status) != 1) {
+		http->location[0] = 0;
+		if (n < 0 || n >= (int)sizeof(http->req)) err = "the HTTP request is too long";
+		else if (web_write(c, http->req, n) || web_line(c, http->line, sizeof(http->line)) < 0 || sscanf(http->line, "HTTP/%*s %d", &status) != 1) {
 			err = "no answer from the server";
 		} else if (status_out) *status_out = status;
-		while (!err && web_line(c, line, sizeof(line)) > 0) {
-			char *v = strchr(line, ':');
+		int line_len;
+		while (!err && (line_len = web_line(c, http->line, sizeof(http->line))) > 0) {
+			char *v = strchr(http->line, ':');
 			if (!v) continue;
 			*v++ = 0;
 			while (*v == ' ') v++;
-			if (!strcasecmp(line, "Content-Length")) length = strtoll(v, NULL, 10);
-			else if (!strcasecmp(line, "Transfer-Encoding") && strstr(v, "chunked")) chunked = 1;
-			else if (!strcasecmp(line, "Location")) snprintf(location, sizeof(location), "%s", v);
+			if (!strcasecmp(http->line, "Content-Length")) length = strtoll(v, NULL, 10);
+			else if (!strcasecmp(http->line, "Transfer-Encoding") && strstr(v, "chunked")) chunked = 1;
+			else if (status >= 300 && status < 400 && !strcasecmp(http->line, "Location")) {
+				if (line_len >= (int)sizeof(http->line) || strlen(v) >= sizeof(http->location)) err = "the redirect URL is too long";
+				else snprintf(http->location, sizeof(http->location), "%s", v);
+			}
 		}
-		if (!err && status >= 300 && status < 400 && location[0]) {
-			if (location[0] == '/') snprintf(cur, sizeof(cur), "%s://%s:%u%s", u.https ? "https" : "http", u.host, u.port, location);
-			else snprintf(cur, sizeof(cur), "%s", location);
-			redirect = 1;
+		if (!err && http->location[0]) {
+			if (http->location[0] == '/') n = snprintf(http->cur, sizeof(http->cur), "%s://%s:%u%s", u.https ? "https" : "http", u.host, u.port, http->location);
+			else n = snprintf(http->cur, sizeof(http->cur), "%s", http->location);
+			if (n < 0 || n >= (int)sizeof(http->cur)) err = "the redirect URL is too long";
+			else redirect = 1;
 		} else if (!err && status != 200) {
 			snprintf(why, sizeof(why), "the server answered %d", status);
 			err = why;
@@ -256,8 +271,8 @@ static const char *http_get_ex(const char *url, const char *accept, web_sink sin
 		s64 left = length;
 		while (!err && !redirect) {
 			if (chunked) {
-				if (web_line(c, line, sizeof(line)) < 0) { err = "the download broke off"; break; }
-				left = strtoll(line, NULL, 16);
+				if (web_line(c, http->line, sizeof(http->line)) < 0) { err = "the download broke off"; break; }
+				left = strtoll(http->line, NULL, 16);
 				if (left == 0) break;
 			} else if (left == 0) break;
 			while (left != 0) {
@@ -273,7 +288,7 @@ static const char *http_get_ex(const char *url, const char *accept, web_sink sin
 				if (left > 0) left -= take;
 			}
 			if (!chunked) break;
-			web_line(c, line, sizeof(line));                               /* the CRLF after each chunk */
+			web_line(c, http->line, sizeof(http->line));                    /* the CRLF after each chunk */
 		}
 		web_close(c);
 		free(c);
@@ -281,6 +296,7 @@ static const char *http_get_ex(const char *url, const char *accept, web_sink sin
 		if (hop == 5) err = "too many redirects";
 	}
 	LWP_MutexUnlock(web_lock);
+	free(http);
 	return err;
 }
 
