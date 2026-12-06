@@ -1,11 +1,11 @@
 {
   "name": "gcremote",
   "author": "Roy Meijer",
-  "description_short": "Network access to the GameCube's SD cards and memory cards: Windows file sharing (SMB), FTP, SFTP and SSH.",
-  "description_long": "Open the console in Windows Explorer as a network drive, or use FTP/SFTP. Browse, copy, move and delete files on the FlippyDrive, SD Gecko (slot A and B) and SD2SP2 from any PC. Memory card saves show up as .gci files: download to back up, upload to restore (.gcs and .sav are converted). Every changed or deleted save is backed up first. Also a shell with vi and man, SD card formatting, remote restart and update, clock sync and a network name.",
+  "description_short": "Network access to a GameCube's SD cards, memory cards, disc and cartridges over the Broadband Adapter: SMB, FTP, SFTP and SSH.",
+  "description_long": "Open the console in Windows Explorer or use any FTP, SFTP or SSH client. Copy, move and delete files on the FlippyDrive, GC Loader, SD cards (SD Gecko, SD2SP2, MMCE) and memory cards. Memory card saves are .gci files and are backed up before they change. Rip the disc in the drive, and copy the ROM and the save of GBA and Game Boy cartridges in the Game Boy Player or a GBA on the GBA link cable. Also an SSH shell, SD card formatting and online updates.",
   "category": "utilities",
   "platforms": ["gamecube"],
-  "peripherals": ["bba", "controller", "flippydrive", "sd_gecko", "sd2sp2", "memory_card"],
+  "peripherals": ["bba", "controller", "flippydrive", "gcloader", "sd_gecko", "sd2sp2", "mmce", "memory_card", "disc", "gb_player", "gba_link_cable"],
   "license": {
     "spdx": "GPL-3.0-or-later",
     "url": "https://github.com/Roy-Meijer/gcremote/blob/main/LICENSE"
