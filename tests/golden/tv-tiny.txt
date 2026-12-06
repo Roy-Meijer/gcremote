@@ -1,6 +1,6 @@
 # tiny 32x8
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|

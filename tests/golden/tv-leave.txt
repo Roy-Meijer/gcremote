@@ -1,6 +1,6 @@
 # leave-both64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status{K}  Y:settings  START:exit|
+{K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -62,7 +62,7 @@
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-save64-cancelled 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status{K}  Y:settings  START:exit|
+{K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -94,7 +94,7 @@
 # rows=6 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-nothing64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status{K}  Y:settings  START:exit|
+{K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -128,7 +128,7 @@
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-wait64 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status{K}  Y:settings  START:exit|
+{K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -173,7 +173,7 @@
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-64x24 64x24
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status{K}  Y:settings  START:exit|
+{K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|

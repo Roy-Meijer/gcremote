@@ -1,6 +1,6 @@
 # worst64x32 64x32
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status{K}  Y:settings  START:exit|
+{K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available                                         |
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|

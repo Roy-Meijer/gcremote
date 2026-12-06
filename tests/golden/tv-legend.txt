@@ -1,6 +1,6 @@
 # legend Home 32 32x20
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -36,7 +36,7 @@
 {K}                         B: back|
 {D}No log entries|
 # rows=3 log_rows=18 back=0 status=0/0 menu=0/0
-# legend Settings 32 32x20
+# legend Setup 32 32x20
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
 {K}              START:save  B:back|
 |
@@ -60,7 +60,7 @@
 # rows=20 log_rows=0 back=0 status=0/0 menu=9/2
 # legend Home 36 36x20
 {T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
-{K}    X:status{K}  Y:settings  START:exit|
+{K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -95,7 +95,7 @@
 {K}                             B: back|
 {D}No log entries|
 # rows=3 log_rows=18 back=0 status=0/0 menu=0/0
-# legend Settings 36 36x20
+# legend Setup 36 36x20
 {T}gcremote v0.1+     {^}880Kbps {v}890Kbps|
 {K}                  START:save  B:back|
 |
@@ -119,7 +119,7 @@
 # rows=20 log_rows=0 back=0 status=0/0 menu=9/2
 # legend Home 40 40x20
 {T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
-{K}        X:status{K}  Y:settings  START:exit|
+{K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -154,7 +154,7 @@
 {K}                                 B: back|
 {D}No log entries|
 # rows=3 log_rows=18 back=0 status=0/0 menu=0/0
-# legend Settings 40 40x20
+# legend Setup 40 40x20
 {T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
 {K}                      START:save  B:back|
 |
@@ -178,7 +178,7 @@
 # rows=20 log_rows=0 back=0 status=0/0 menu=9/2
 # legend Home 64 64x20
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status{K}  Y:settings  START:exit|
+{K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -211,9 +211,9 @@
 {K}Log                                                      B: back|
 {D}No log entries|
 # rows=3 log_rows=18 back=0 status=0/0 menu=0/0
-# legend Settings 64 64x20
+# legend Setup 64 64x20
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Settings                                      START:save  B:back|
+{K}Setup                                         START:save  B:back|
 |
 {T}>{D} {L}FTP                       {D}Off|
   {V}Save|

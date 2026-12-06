@@ -1,6 +1,6 @@
 # clients 0 0 0 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -11,7 +11,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # clients 0 1 4 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -22,7 +22,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # clients 0 2 1 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -33,7 +33,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # clients 1 0 4 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -44,7 +44,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # clients 1 1 1 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -55,7 +55,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # clients 1 2 0 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -66,7 +66,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # clients 3 0 1 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -77,7 +77,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # clients 3 1 0 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -88,7 +88,7 @@
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # clients 3 2 4 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|

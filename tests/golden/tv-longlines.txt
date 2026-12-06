@@ -1,6 +1,6 @@
 # longlines 32x16 32x16
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -18,7 +18,7 @@
 # rows=16 log_rows=7 back=0 status=0/0 menu=0/0
 # longlines 64x16 64x16
 {T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
-{K}Home                            X:status{K}  Y:settings  START:exit|
+{K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|

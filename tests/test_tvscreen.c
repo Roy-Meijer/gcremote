@@ -329,7 +329,7 @@ static void test_pure(void)
 		CHECK(tv_margin_a(3) == 5 && tv_margin_a(0) == 1 && tv_margin_a(1) == 5 && tv_margin_a(7) == 10 && tv_margin_a(12) == 15 && tv_margin_a(15) == TV_MARGIN_AUTO, "margin A from a number between two stops goes up");
 		CHECK(tv_margin_step(TV_MARGIN_AUTO, -1) == TV_MARGIN_AUTO && tv_margin_step(TV_MARGIN_AUTO, 1) == 0 && tv_margin_step(0, -1) == TV_MARGIN_AUTO && tv_margin_step(14, 1) == 15 && tv_margin_step(15, 1) == 15, "margin step");
 		char t[16];
-		tv_margin_text(t, sizeof(t), TV_MARGIN_AUTO, 1); CHECK(!strcmp(t, "auto"), "text auto");
+		tv_margin_text(t, sizeof(t), TV_MARGIN_AUTO, 1); CHECK(!strcmp(t, "Auto"), "text auto");
 		tv_margin_text(t, sizeof(t), TV_MARGIN_AUTO, 0); CHECK(!strcmp(t, "auto"), "file auto");
 		tv_margin_text(t, sizeof(t), 10, 1); CHECK(!strcmp(t, "10%"), "text 10");
 		tv_margin_text(t, sizeof(t), 0, 0); CHECK(!strcmp(t, "0"), "file 0");
@@ -548,7 +548,7 @@ int main(int argc, char **argv)
 		const tv_screen *o = lay(&st);
 		char want[256];
 		const char *name = cols >= 64 ? "Home" : "";
-		snprintf(want, sizeof(want), "%s%*sX:status  Y:settings  START:exit", name, cols - 32 - (int)strlen(name), "");
+		snprintf(want, sizeof(want), "%s%*sX:status  Y:setup  START:exit", name, cols - 29 - (int)strlen(name), "");
 		char text[TV_ROW_BYTES];
 		plain_text(o->row[1], text);
 		CHECK(!strcmp(text, want), "homekey %d: '%s'", cols, o->row[1]);
@@ -575,7 +575,7 @@ int main(int argc, char **argv)
 	f = open_case(dir, "legend");
 	{
 		static const int widths[] = { 32, 36, 40, 64 };
-		static const char *const pages[] = { "Home", "Status", "Log", "Settings" };
+		static const char *const pages[] = { "Home", "Status", "Log", "Setup" };
 		static const char *const ends[] = { "START:exit", "B:back", "B: back", "B:back" };
 		for (unsigned wi = 0; wi < sizeof(widths) / sizeof(widths[0]); wi++) for (int pg = 0; pg < 4; pg++) {
 			st = base(widths[wi], 20); st.log = "";
@@ -587,8 +587,8 @@ int main(int argc, char **argv)
 			char t[1024]; int vis = tagged(o->row[1], t);
 			size_t tl = strlen(t), el = strlen(ends[pg]);
 			CHECK(vis == widths[wi] && tl >= el && !strcmp(t + tl - el, ends[pg]), "%s: the legend ends at the last column with %s: %s", nm, ends[pg], t);
-			if (pg == 0) CHECK(strstr(t, "X:status") && strstr(t, "Y:settings") && strstr(t, "X:status") < strstr(t, "Y:settings") && strstr(t, "Y:settings") < strstr(t, "START:exit"), "%s: key order: %s", nm, t);
-			if (pg != 0) CHECK(!strstr(t, "Y:settings"), "%s: Settings shortcut only on Home", nm);
+			if (pg == 0) CHECK(strstr(t, "X:status") && strstr(t, "Y:setup") && strstr(t, "X:status") < strstr(t, "Y:setup") && strstr(t, "Y:setup") < strstr(t, "START:exit"), "%s: key order: %s", nm, t);
+			if (pg != 0) CHECK(!strstr(t, "Y:setup"), "%s: Setup shortcut only on Home", nm);
 			if (pg == 1 && widths[wi] >= 40) CHECK(strstr(t, "X:log") && strstr(t, "X:log") < strstr(t, "B:back"), "%s: key order: %s", nm, t);
 			CHECK((strstr(t, pages[pg]) != NULL) == (widths[wi] >= 64), "%s: page name only on the wide layout: %s", nm, t);
 		}
@@ -746,13 +746,14 @@ int main(int argc, char **argv)
 
 	f = open_case(dir, "smbrow");
 	{
-		static const struct { int dhcp, netbios; const char *host, *ip; int label; const char *share; } c[] = {
+		/* one: the row fits 32 columns; else the label stays and the share name continues on the next row */
+		static const struct { int dhcp, netbios; const char *host, *ip; int one; const char *share; } c[] = {
 			{ 1, 1, "gamecube", "192.168.1.23", 1, "\\\\gamecube\\gamecube" },
 			{ 1, 0, "gamecube", "192.168.1.23", 1, "\\\\192.168.1.23\\gamecube" },
 			{ 0, 1, "gamecube", "192.168.1.23", 1, "\\\\192.168.1.23\\gamecube" },
 			{ 0, 0, "gamecube", "192.168.1.23", 1, "\\\\192.168.1.23\\gamecube" },
 			{ 1, 1, "abcdefghijklm", "192.168.1.23", 1, "\\\\abcdefghijklm\\gamecube" },       /* 13: exactly 32 */
-			{ 1, 1, "abcdefghijklmn", "192.168.1.23", 0, "\\\\abcdefghijklmn\\gamecube" },     /* 14: 33, no label */
+			{ 1, 1, "abcdefghijklmn", "192.168.1.23", 0, "\\\\abcdefghijklmn\\gamecube" },     /* 14: 33, two rows */
 			{ 1, 1, "abcdefghijklmno", "192.168.1.23", 0, "\\\\abcdefghijklmno\\gamecube" },   /* 15: 34 */
 			{ 0, 0, "gamecube", "192.168.10.123", 0, "\\\\192.168.10.123\\gamecube" },        /* 14: 33 */
 			{ 0, 0, "gamecube", "192.168.255.255", 0, "\\\\192.168.255.255\\gamecube" },      /* 15: 34 */
@@ -764,11 +765,17 @@ int main(int argc, char **argv)
 			char nm[64]; snprintf(nm, sizeof(nm), "smb %u %s", i, wide ? "64" : "32");
 			run_to(f, nm, &st);
 			const tv_screen *o = lay(&st);
-			char want[160];
-			snprintf(want, sizeof(want), "%s%s", (c[i].label || wide) ? C_DIM "SMB     " C_VALUE : C_VALUE, c[i].share);
-			CHECK(row_has(o, 3, want) || row_has(o, 4, want), "smbrow %u %s: want %s, rows: %s | %s", i, wide ? "64" : "32", want, o->row[3], o->row[4]);
+			char want[160], rest[160];
+			const char *cut = strrchr(c[i].share, '\\') + 1;
+			if (c[i].one || wide) snprintf(want, sizeof(want), C_DIM "SMB     " C_VALUE "%s", c[i].share);
+			else snprintf(want, sizeof(want), C_DIM "SMB     " C_VALUE "%.*s", (int)(cut - c[i].share), c[i].share);
+			snprintf(rest, sizeof(rest), "        " C_VALUE "%s", cut);
+			int at = row_has(o, 3, want) ? 3 : row_has(o, 4, want) ? 4 : -1;
+			CHECK(at > 0 && visible(o->row[at]) <= (wide ? 64 : 32), "smbrow %u %s: want %s, rows: %s | %s", i, wide ? "64" : "32", want, o->row[3], o->row[4]);
+			if (!c[i].one && !wide && at > 0) CHECK(!strstr(o->row[at] + strlen(want), cut) && row_has(o, at + 1, rest), "smbrow %u: the share continues on the next row: %s | %s", i, o->row[at], o->row[at + 1]);
 			CHECK(!any_row_has(o, "\\gc\x1b") && !strstr(o->row[4], "\\gc|"), "share name");
-			CHECK(row_has(o, 3, c[i].host), "the Host row shows the name");
+			{ int host_ok = 0; for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "Host    ") && strstr(o->row[r], c[i].host)) host_ok = 1;
+			  CHECK(host_ok, "smbrow %u %s: the Host row shows the name", i, wide ? "64" : "32"); }
 			for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "ftp://")) CHECK(strstr(o->row[r], c[i].ip) != NULL, "FTP keeps the IP");
 			for (int r = 0; r < o->n; r++) if (strstr(o->row[r], "gamecube@")) CHECK(strstr(o->row[r], c[i].ip) != NULL, "SSH keeps the IP");
 		}
@@ -807,7 +814,7 @@ int main(int argc, char **argv)
 			run_to(f, nm[k], &st);
 			const tv_screen *o = lay(&st);
 			if (k == 4) CHECK(!any_row_has(o, "SSH     gamecube@") && !any_row_has(o, " SSH") && !row_has(o, 2, C_NOTICE), "ssh failed: no row, no notice, no client square");
-			if (k == 5) CHECK(any_row_has(o, "Address ") && any_row_has(o, "All services off (Y:settings)") && !any_row_has(o, "Clients"), "all off");
+			if (k == 5) CHECK(any_row_has(o, "Address ") && any_row_has(o, "All services off (Y:setup)") && !any_row_has(o, "Clients"), "all off");
 			if (k == 0) CHECK(!any_row_has(o, "FTP") && !any_row_has(o, "SSH"), "off services are not shown");
 		}
 	}
@@ -1341,7 +1348,7 @@ int main(int argc, char **argv)
 			const tv_screen *o = lay(&st);
 			if (s == 0 && upd) CHECK(row_has(o, 1, "1-4/13") && row_has(o, 4, "Install v0.2 available"), "tight install slot");
 			if (s == 0 && !upd) CHECK(row_has(o, 1, "1-5/13") && !o->row[2][0] && !o->row[3][0] && row_has(o, 4, "FTP"), "only the message reserves rows");
-			if (s == 3) CHECK(row_has(o, 1, "Settings") && row_has(o, 1, "START:save") && row_has(o, 1, "B:back"), "wide menu bar");
+			if (s == 3) CHECK(row_has(o, 1, "Setup") && row_has(o, 1, "START:save") && row_has(o, 1, "B:back"), "wide menu bar");
 			CHECK(!row_has(o, 1, "A:") && any_row_has(o, " About "), "Settings keeps a separate help heading instead of navigation hints");
 			if (s == 3) CHECK(any_row_has(o, C_VALUE "*") && any_row_has(o, "Screen margin"), "wide menu labels and white change mark");
 		}

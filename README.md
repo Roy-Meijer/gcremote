@@ -142,7 +142,7 @@ No extra software needed: point the emulator at the share.
 ## Install
 
 Copy `apps/gcremote/` from the release zip to your SD card and start `default.dol` (`config-example.ini` in that folder lists every setting; to prepare your own, copy it to `.gcremote/config.ini` on the card first) from Swiss,
-the FlippyDrive menu or any other loader. The screen shows how to connect (`\\gamecube\gamecube` and the IP address), the folders, and what happens. The D-pad or control stick scrolls the full log; left and right move a page. Y opens Settings; Status shows the version, SSH host-key fingerprint and full launch path.
+the FlippyDrive menu or any other loader. The screen shows how to connect (`\\gamecube\gamecube` and the IP address), the folders, and what happens. The D-pad or control stick scrolls the full log; left and right move a page. Y opens Setup; Status shows the version, SSH host-key fingerprint and full launch path.
 
 Press START on the controller to quit gcremote and go back to the loader (`stop` in a shell, `SITE EXIT` in FTP do the same). If a transfer or save write is running, gcremote waits for it to finish before leaving. B goes back; hold START for 5 seconds to leave anyway. Releasing it resets the countdown. The warning identifies any save that may be damaged. Remote exit, reboot, restart and run commands refuse while work is active unless you add `FORCE`. Settings saves and TV updates also wait until transfers and saves are idle. Only transfers that moved data in the last 30 seconds count toward this wait.
 `exit` in a shell only closes that session; gcremote keeps running.
@@ -160,7 +160,7 @@ Edit `.gcremote/config.ini`, use `config section.key value` in the shell, or pre
 Use Left/Right for choices and numbers. Select with the D-pad or the control stick. Time zone has an Auto mode and a
 separate editor for the UTC offset and summer time. For text, move over the on-screen keyboard, type with A,
 erase with B, and switch case or symbols with X. Y shows or hides a password. START accepts the draft and holding B
-cancels it. START on the settings page saves; settings other than the margin take effect after a restart.
+cancels it. START on the Setup page saves; settings other than the margin take effect after a restart.
 
 | Section | Keys |
 |---------|------|
@@ -171,7 +171,7 @@ cancels it. START on the settings page saves; settings other than the margin tak
 | `[clock]` | `timezone` (`auto`: looked up online from the internet address, or hours from UTC: `+1`, `-5`, `+5:30`; add `eu` for European summer time), `sync` |
 | `[backup]` | `autobackup_saves` (on: copy a save before it is replaced or deleted), `save_backups_kept` (per save, 0 keeps all), `cache_roms` (off: copying a cartridge ROM always reads the cartridge), `target` (`\\pc\share\folder`), `user`, `password`: copy every save backup to a PC or NAS |
 | `[disc]` | `enabled`: look for the original disc drive |
-| `[screen]` | `video`: `auto` (the default) is 480p when something is on the digital AV port (component cable, GCVideo HDMI adapters such as Carby or GCHD) and 240p otherwise, both 60 Hz; `240p`, `480i`, `480p` (60 Hz) and `288p`, `576i`, `576p` (50 Hz) are one mode each, after a restart. On an NTSC console the 50 Hz modes are for the digital AV port: the analog picture may lose its colour. If the TV shows nothing, set it back over the network (`config screen.video auto` and `restart` in SSH). `margin`: the empty border around the text. `auto` (the default) is 1 percent on each side in the progressive modes (480p, 576p) and 5 percent in the interlaced and 240p / 288p modes; a number from 0 to 15 is that many percent of the picture on each side in every mode. In the settings menu (Y) on "Screen margin": A cycles auto, 0, 1, 5, 10, 15, Left and Right change it by one; it works at once, without a restart. X on "Screen margin" shows a test picture: the numbers on the rulers say how many percent the TV cuts off at that edge, the green frame is where the text goes; keep the smallest margin at which the whole green frame is visible (Left, Right and A change it, X or B go back) |
+| `[screen]` | `video`: `auto` (the default) is 480p when something is on the digital AV port (component cable, GCVideo HDMI adapters such as Carby or GCHD) and 240p otherwise, both 60 Hz; `240p`, `480i`, `480p` (60 Hz) and `288p`, `576i`, `576p` (50 Hz) are one mode each, after a restart. On an NTSC console the 50 Hz modes are for the digital AV port: the analog picture may lose its colour. If the TV shows nothing, set it back over the network (`config screen.video auto` and `restart` in SSH). `margin`: the empty border around the text. `auto` (the default) is 1 percent on each side in the progressive modes (480p, 576p) and 5 percent in the interlaced and 240p / 288p modes; a number from 0 to 15 is that many percent of the picture on each side in every mode. In Setup (Y) on "Screen margin": A cycles Auto, 0, 1, 5, 10, 15, Left and Right change it by one; it works at once, without a restart. X on "Screen margin" shows a test picture: the numbers on the rulers say how many percent the TV cuts off at that edge, the green frame is where the text goes; keep the smallest margin at which the whole green frame is visible (Left, Right and A change it, X or B go back) |
 | `[cards]` | `sd_sectors`: `auto` tries 64 sectors per read with a fallback to 8; or choose 8, 16, 32, 64 or 128. `bench <file>` measures it. |
 | `[update]` | `mode`: `off` (never looks by itself), `prompt` (the default: asks when a newer release exists, at an SSH login, and on the TV as a grey line on the home page: B hides it until the next start; to install it from the TV press Y, A on the first row `Install` and A again to confirm) or `auto` (installs without asking); `repo`: the GitHub repository it looks in. It looks about a minute after the start and then daily; the `update` command always works |
 
@@ -211,7 +211,7 @@ These work in the emulated test setup but have not run on a console yet:
 - The timezone lookup (`timezone = auto`) and the config.ini upgrade
 - GC Loader, MMCE memory card emulators; the disc drive without a FlippyDrive (with one it is tested)
 - Uploading a whole `card.raw` to a real memory card (importing and deleting single saves, reading and `card.raw` download are tested)
-- Switching SSH off (the settings menu, a fixed IP address and switching FTP, SMB and NetBIOS off are tested)
+- Switching SSH off (the Setup page, a fixed IP address and switching FTP, SMB and NetBIOS off are tested)
 - Formatting the GC Loader or MMCE cards (refused for now: their drivers report no size)
 - Windows 11 Explorer as SMB client (tested with smbclient and the Linux kernel client, signed)
 - `unzip` and `update` on the console (`wget` over https works)

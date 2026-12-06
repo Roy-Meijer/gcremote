@@ -535,15 +535,15 @@ static void test_images(const char *dir)
 		}
 		if (!strncmp(c[i].name, "frame-", 6)) {
 			unsigned want = strstr(c[i].name, "err") ? 0x316D31B8u : 0x7A437ABFu;
-			int bad = 0;
+			int bad = 0, box = g.cols - (int)strlen("X:status  Y:setup  START:exit");   /* the keys are right aligned */
 			for (int cell = 0; cell < g.cols; cell++) {
 				unsigned w = word_at(fb, &g, g.x0 + cell * g.cw + g.cw - 2, g.y0 + g.ch + last);
-				unsigned exp = cell < 8 ? want : BAR_PIXEL;
+				unsigned exp = cell >= box && cell < box + 8 ? want : BAR_PIXEL;
 				if (w != exp) bad++;
 			}
 			CHECK(bad == 0, "%s: %d cells of the key line have the wrong background", c[i].name, bad);
 			int glyph = 0;
-			for (int y = 0; y < g.ch; y++) for (int x = 0; x < 8 * g.cw; x += 2) if (word_at(fb, &g, g.x0 + x, g.y0 + g.ch + y) == 0xEB80EB80u) glyph = 1;
+			for (int y = 0; y < g.ch; y++) for (int x = 0; x < 8 * g.cw; x += 2) if (word_at(fb, &g, g.x0 + box * g.cw + x, g.y0 + g.ch + y) == 0xEB80EB80u) glyph = 1;
 			CHECK(glyph, "%s: white letters in the box", c[i].name);
 		}
 		if (!strncmp(c[i].name, "leave-xfer", 10) || !strncmp(c[i].name, "leave-both-480i", 15)) {

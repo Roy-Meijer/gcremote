@@ -1,6 +1,6 @@
 # worst-more 11 rows 32x11
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -13,7 +13,7 @@
 # rows=11 log_rows=1 back=0 status=0/0 menu=0/0
 # worst-more 12 rows 32x12
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -27,7 +27,7 @@
 # rows=12 log_rows=1 back=0 status=0/0 menu=0/0
 # worst-more 13 rows 32x13
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -42,7 +42,7 @@
 # rows=13 log_rows=2 back=0 status=0/0 menu=0/0
 # worst-more 14 rows 32x14
 {T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
-{K}X:status{K}  Y:settings  START:exit|
+{K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
 {D}FTP     {V}ftp://192.168.1.23|

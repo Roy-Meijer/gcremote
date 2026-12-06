@@ -978,7 +978,7 @@ static const helpentry helptab[] = {
 	{ "stop",    "stop [force]",                        "quit gcremote, back to the loader", "Same as START on the controller. gcremote stops answering. Refused while a transfer or a save write is running; add force to do it anyway." },
 	{ "passwd",  "passwd",                      "set or remove the password",    "One password for FTP, SSH, SFTP and SMB. Enter twice. Empty (just Enter twice) removes it." },
 	{ "config",  "config [section.key [value]]", "show or change a setting",     "Without arguments: the whole config.ini. With section.key: one setting. With a value: saves it; "
-	                                                                             "restart to use it. Example: config smb.enabled off. Also the settings menu on the TV (Y)." },
+	                                                                             "restart to use it. Example: config smb.enabled off. Also Setup on the TV (Y)." },
 	{ "restart", "restart [force]",             "start gcremote again",          "Needed after changing settings. Refused while a transfer or a save write is running; add force to do it anyway." },
 	{ "clear",   "clear",                       "clear the screen",              NULL },
 	{ "help",    "help [command]",              "this list, or help for one",    "Also: command --help." },

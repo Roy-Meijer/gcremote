@@ -62,7 +62,7 @@ int tv_margin_step(int cur, int dir)
 
 void tv_margin_text(char *out, size_t n, int v, int pct)
 {
-	if (v < 0) snprintf(out, n, "auto");
+	if (v < 0) snprintf(out, n, pct ? "Auto" : "auto");
 	else snprintf(out, n, pct ? "%d%%" : "%d", v);
 }
 
@@ -681,8 +681,7 @@ static void key_line(const tv_state *st, int w, char *out, size_t n)
 	else if (st->blink && st->warn_new) frame = C_FRAME_WARN;
 	char status[64];
 	snprintf(status, sizeof(status), "%sX:status" C_KEY, frame);
-	const char *items[] = { status, "Y:settings", "START:exit" };
-	if (w < 30) { items[1] = "Y:setup"; items[2] = "START:exit"; }
+	const char *items[] = { status, "Y:setup", "START:exit" };
 	legend_bar(out, n, w, items, 3, "Home", NULL);
 }
 
@@ -693,6 +692,32 @@ static void notice_row(const tv_state *st, int w, char *out, size_t n)
 	if ((int)strlen(text) > w) snprintf(text, sizeof(text), "Update %s avail", st->update_tag);
 	snprintf(out, n, C_NOTICE "%s", text);
 	pad_to(out, n, w);
+}
+
+/* a label and a value; a value too long for the row continues on the next rows, under the value, broken after
+ * the last \ / or @ that fits (else a dot, else anywhere) so an address stays readable */
+static void label_rows(char out[][TV_ROW_BYTES], int *n, int cap, int w, const char *label, const char *value)
+{
+	int avail = w - LABEL_W, len = (int)strlen(value), at = 0;
+	if (avail < 10) {                                  /* no room to break up an address: the value alone */
+		if (*n < cap) snprintf(out[(*n)++], TV_ROW_BYTES, C_VALUE "%s", value);
+		return;
+	}
+	while (*n < cap) {
+		int take = len - at;
+		if (take > avail) {
+			int major = 0, minor = 0;
+			for (int i = 0; i < avail; i++) {
+				char c = value[at + i];
+				if (c == '\\' || c == '/' || c == '@') major = i + 1;
+				else if (c == '.') minor = i + 1;
+			}
+			take = major ? major : minor ? minor : avail;
+		}
+		snprintf(out[(*n)++], TV_ROW_BYTES, "%s" C_VALUE "%.*s", at ? "        " : label, take, value + at);
+		at += take;
+		if (at >= len) break;
+	}
 }
 
 /* the connect block: Host, SMB, FTP, SSH (or Address and the hint), or the network status. Returns the rows. */
@@ -710,26 +735,25 @@ static int net_block(const tv_state *st, int w, char out[][TV_ROW_BYTES], int ca
 	const char *mode = st->dhcp ? " (DHCP)" : " (static)";
 	int hl = (int)strlen(host), show_mode = LABEL_W + hl + (int)strlen(mode) <= w;
 	snprintf(out[n++], TV_ROW_BYTES, C_DIM "Host    " C_VALUE "%s%s%s", host, show_mode ? C_DIM : "", show_mode ? mode : "");
+	char v[TV_ROW_BYTES];
 	if (st->smb) {
-		const char *name = (st->dhcp && st->netbios) ? host : ip;
-		int need = LABEL_W + 2 + (int)strlen(name) + 1 + 8;
-		if (need <= w) snprintf(out[n++], TV_ROW_BYTES, C_DIM "SMB     " C_VALUE "\\\\%s\\gamecube", name);
-		else snprintf(out[n++], TV_ROW_BYTES, C_VALUE "\\\\%s\\gamecube", name);
+		snprintf(v, sizeof(v), "\\\\%s\\gamecube", (st->dhcp && st->netbios) ? host : ip);
+		label_rows(out, &n, cap, w, C_DIM "SMB     ", v);
 	}
-	if (st->ftp) snprintf(out[n++], TV_ROW_BYTES, C_DIM "FTP     " C_VALUE "ftp://%s", ip);
-	if (st->ssh && st->ssh_state >= 0) snprintf(out[n++], TV_ROW_BYTES, C_DIM "SSH     " C_VALUE "gamecube@%s", ip);
+	if (st->ftp) { snprintf(v, sizeof(v), "ftp://%s", ip); label_rows(out, &n, cap, w, C_DIM "FTP     ", v); }
+	if (st->ssh && st->ssh_state >= 0) { snprintf(v, sizeof(v), "gamecube@%s", ip); label_rows(out, &n, cap, w, C_DIM "SSH     ", v); }
 	if (!st->smb && !st->ftp && !st->ssh) {
-		snprintf(out[n++], TV_ROW_BYTES, C_DIM "Address " C_VALUE "%s", ip);
-		snprintf(out[n++], TV_ROW_BYTES, C_WARN "All services off (Y:settings)");
+		label_rows(out, &n, cap, w, C_DIM "Address ", ip);
+		if (n < cap) snprintf(out[n++], TV_ROW_BYTES, C_WARN "All services off (Y:setup)");
 	}
 	return n;
 }
 
 static void main_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
-	char net[6][TV_ROW_BYTES], dev[TV_MAX_FOLDERS][TV_ROW_BYTES], cl[TV_ROW_BYTES], t[TEXT_BYTES];
+	char net[10][TV_ROW_BYTES], dev[TV_MAX_FOLDERS][TV_ROW_BYTES], cl[TV_ROW_BYTES], t[TEXT_BYTES];
 	int have_notice = st->update_tag && st->update_tag[0] && !st->update_hidden;
-	int nn = net_block(st, w, net, 6);
+	int nn = net_block(st, w, net, 10);
 	int nd = devices_block(st, w, TV_MAX_FOLDERS, dev, TV_MAX_FOLDERS);
 	int have_cl = clients_block(st, w, cl, sizeof(cl)), host_row = st->net_ready;
 	int left = rows - (3 + have_notice + nn + nd);
@@ -1036,7 +1060,7 @@ static void settings_page(const tv_state *st, tv_screen *o, int rows, int w)
 	char position[32] = "", t[TEXT_BYTES];
 	if (T > A) snprintf(position, sizeof(position), "%d-%d/%d", top + 1, top + A, T);
 	const char *items[] = { "START:save", "B:back" };
-	top_bar(o, rows, w, st, items, 2, "Settings", position);
+	top_bar(o, rows, w, st, items, 2, "Setup", position);
 	{                                                           /* the message rows: always there, blank without a message */
 		int off[8], ln[8], n = 0;
 		if (st->menu_msg && st->menu_msg[0]) n = wrap_text(st->menu_msg, (int)strlen(st->menu_msg), w - 1, w - 1, off, ln, 8);
@@ -1150,7 +1174,7 @@ void tv_zone_step(tv_zone *z, int dir)
 static void zone_page(const tv_state *st, tv_screen *o, int rows, int w)
 {
 	const char *items[] = { "B:cancel", "START:OK" };
-	top_bar(o, rows, w, st, items, 2, "Settings", NULL);
+	top_bar(o, rows, w, st, items, 2, "Setup", NULL);
 	put_raw(o, rows, w, C_LABEL " Time zone");
 	const tv_zone *z = st->zone;
 	static const char *const labels[] = { "Mode", "Offset", "Hours", "Minutes", "Summer time" };
