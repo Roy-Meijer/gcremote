@@ -80,7 +80,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q openssh-client sshpass smbclient cifs-utils dosfstools exfatprogs python3-pyte curl openssl
+          sudo apt-get install -y -q openssh-client sshpass smbclient cifs-utils dosfstools exfatprogs python3-pyte python3-pil curl openssl
           sudo sysctl -w vm.mmap_rnd_bits=28    # AddressSanitizer needs this on newer kernels
       - name: Tests (as root, so the Linux kernel SMB client test can mount)
         run: |
