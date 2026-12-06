@@ -70,6 +70,7 @@ static u8 gb_held;                                                  /* the keys 
 static int gb_writing;                                              /* a save write or a request runs: the keys are its own */
 static u32 gb_shown, gb_shown_n, gb_seek_looked;                    /* the cycle place of the last block seen, blocks seen, at the last look */
 static int gb_shown_new, gb_seek_tries;                             /* that block was new; requests since the last new block */
+static u32 gb_asked;                                                /* requests the reader took for this cartridge */
 static u8 av[4096] ATTRIBUTE_ALIGN(32);
 char gbpl_note[96];
 int gbpl_note_level;                                               /* how bad it is: 0 plain, 1 warning, 2 error (set with the note, the log line takes it) */
@@ -559,6 +560,7 @@ void gbpl_gb_forget(void)
 	memset(&gb.st, 0, sizeof(gb.st));
 	gb.nrom = gb.nsave = 0;
 	gb_shown_new = gb_seek_tries = 0;
+	gb_asked = 0;
 	gb_rom_got_n = gb_rom_of = 0;
 }
 
@@ -605,7 +607,7 @@ static void gb_step(u8 k)
 {
 	gb_key(k);
 	u64 until = gettime() + microsecs_to_ticks(GB_STEP_US);
-	while (diff_ticks(gettime(), until) > 0) LWP_YieldThread();
+	while (gbpl_before(gettime(), until)) LWP_YieldThread();
 }
 
 /* sends steps [from, to) of the block */
@@ -669,8 +671,10 @@ void gbpl_gb_seek_needed(void)
 	int seq = gbpl_seek_target(gb.got, gb.nrom, gb.nsave, gb.rom != NULL, gb_shown, GB_SEEK_AHEAD);
 	if (seq < 0) return;
 	gb_seek_tries++;                                                /* three requests without a new block: wait for the cycle */
-	gb_seek((u32)seq);
+	if (!gb_seek((u32)seq)) gb_asked++;
 }
+
+u32 gbpl_gb_asked(void) { return gb_asked; }
 
 /* mappers whose RAM is plain battery RAM at $A000: MBC1, MBC2, MBC3, MBC5 and ROM+RAM. Others (MBC7, HuC1, TAMA5,
  * the camera...) keep their save behind registers and are never written */
@@ -699,6 +703,8 @@ int gbpl_gb_save_write(const u8 *save, u32 size)
 			if (r && !stopping) log_info(DEVN_GBPLAYER, "save block %u of %u: %s%s", (unsigned)b + 1, (unsigned)nblocks, gb_write_why[r], t < 3 ? ", trying again" : "");
 		}
 		if (r) { gb_writing = 0; NOTE(2, "the " LW_GB_FULL " did not take save block %u of %u", (unsigned)b + 1, (unsigned)nblocks); return -1; }
+		u32 pct = (b + 1) * 100 / nblocks;
+		if (b + 1 < nblocks && pct / 25 != b * 100 / nblocks / 25) log_info(DEVN_GBPLAYER, "writing the save, %u%%", (unsigned)pct);
 	}
 	gb_writing = 0;
 	char took[24];

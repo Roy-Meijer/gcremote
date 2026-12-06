@@ -92,16 +92,15 @@ Measured on a PAL GameCube with a Broadband Adapter. Over the network the consol
 | Disc | 2 MB/s | |
 | Memory card | 190 blocks/s | writing a save: 2.3 blocks/s |
 | Game Boy Advance cartridge in the Game Boy Player | 160 KB/s | |
-| Game Boy cartridge in the Game Boy Player | 7.3 KB/s | |
+| Game Boy cartridge in the Game Boy Player | 16 KB/s | |
 | Game Boy Advance on the Game Boy Advance cable | 14 KB/s | |
 
 ## Not tested on a console yet
 
 - Writing a save to a Game Boy cartridge, clearing a cartridge save
 - GC Loader and MMCE (formatting them is refused for now); the disc drive without a FlippyDrive
-- Uploading a whole `card.raw` to a real memory card
 - Windows 11 Explorer (tested with smbclient and the Linux SMB client)
-- `update` and `unzip` on the console, backups to a PC or NAS share, the time zone lookup, switching SSH off
+- `update` on the console, backups to a PC or NAS share
 - Network adapters other than the Broadband Adapter
 
 ## Developing

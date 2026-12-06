@@ -25,6 +25,9 @@ int main(void)
 	check("a stalled read re-arms only after removing the cartridge",
 	      !gbpl_reader_needs_restart(1, 1, 1, 20000) && gbpl_reader_needs_restart(0, 1, 1, 20000));
 	check("don't reset a confirmed, idle reader", !gbpl_reader_needs_restart(0, 0, 1, 60000));
+	check("a key step waits while the time is before its end", gbpl_before(100, 112));
+	check("a key step ends on the tick", !gbpl_before(112, 112));
+	check("a key step ends after the tick too", !gbpl_before(113, 112));
 	/* 8 ROM blocks and 2 save blocks: the reader shows save 0, 1, then ROM 0-7 (places 0-9) */
 	u8 got[10] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 	check("nothing missing: no request", gbpl_seek_target(got, 8, 2, 1, 4, 2) == -1);

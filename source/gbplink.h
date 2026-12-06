@@ -31,6 +31,10 @@ typedef struct {
 	int wblk;                        /* the Game Boy's last write: the block (with state 8) */
 } gbpl_gb_t;
 
+/* time base ticks: now is still before until. Not diff_ticks(now, until) > 0: that takes until for the later one and
+ * is never below 0, so a wait on it ended only on the exact tick (a Game Boy save write waited for ever) */
+static inline int gbpl_before(u64 now, u64 until) { return (s64)(now - until) < 0; }
+
 typedef struct { u32 frames, last_ms; int active; } gbpl_read_watch;
 
 static inline int gbpl_read_stalled(gbpl_read_watch *watch, u32 now, u32 frames)
@@ -77,6 +81,7 @@ static inline int gbpl_seek_target(const u8 *got, u32 nrom, u32 nsave, int rom, 
 	return -1;
 }
 void gbpl_gb_seek_needed(void);                                   /* asks the reader for a block still needed when it is far on */
+u32 gbpl_gb_asked(void);                                          /* requests the reader took for this cartridge */
 void gbpl_gb_want_rom(int on);                                    /* collect ROM blocks (fresh) or drop them */
 int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len);                   /* 0 in and copied, 1 not yet, -1 none */
 u32 gbpl_gb_rom_got(u32 *of);                                     /* ROM blocks of 2 KB collected so far, *of: all of them */

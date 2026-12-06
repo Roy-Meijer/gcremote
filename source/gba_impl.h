@@ -365,7 +365,12 @@ static int gb_finish(void)
 	if (!r && !cache_path("gb", f, path)) x_delete(path);
 	ST_UNLOCK();
 	if (r) log_err(DEVN_GBPLAYER, "reading %s failed: could not write to the device", name);
-	else { char dir[96]; log_info(DEVN_GBPLAYER, "%s read, kept in %s", name, cache_dir_text("gb", dir, sizeof(dir))); }
+	else {
+		char dir[96];
+		u32 asked = gbpl_gb_asked();
+		if (asked) log_info(DEVN_GBPLAYER, "%s: asked the reader %u time%s for blocks it had missed", name, (unsigned)asked, asked == 1 ? "" : "s");
+		log_info(DEVN_GBPLAYER, "%s read, kept in %s", name, cache_dir_text("gb", dir, sizeof(dir)));
+	}
 	return r;
 }
 

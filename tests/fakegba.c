@@ -296,6 +296,8 @@ int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got)
 }
 
 u32 gbpl_gb_save_got(u32 *of) { *of = 1; return 1; }
+void gbpl_gb_seek_needed(void) {}
+u32 gbpl_gb_asked(void) { return 0; }
 
 int gbpl_gb_save_write(const u8 *save, u32 size)
 {
