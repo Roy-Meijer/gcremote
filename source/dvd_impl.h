@@ -359,16 +359,16 @@ static int di_flippy_ok(void)
 	return 1;
 }
 
-/* Leaving gcremote, with the bus back at the FlippyDrive: behind a FlippyDrive the drive sleeps until a disc is
- * booted. After gcremote woke it, a disc started from the FlippyDrive menu mostly showed the disc error screen, and
- * resetting the drive before leaving made the exit itself end there. Swiss leaves the same way as this: the
- * FlippyDrive restarts (its reset command; it reports back with a lid-closed signal, within 10 s). */
+/* Leaving gcremote, with the bus back at the FlippyDrive. Without more, the console's restart after gcremote ended
+ * on the disc error screen nearly every time (it read the original drive; once it started the game in it). Swiss
+ * leaves a FlippyDrive the same way as this: its reset command restarts it (it reports back with a lid-closed
+ * signal, within 10 s), then the console restarts. */
 static void dvd_leave(void)
 {
-	if (!drive_woken || !devices[0].mounted || di_drive) return;
+	if (!devices[0].mounted || di_drive) return;
 	flippy_reset();
 	drive_woken = 0;
-	log_info(DEVN_DISC, "FlippyDrive restarted for the next program");
+	log_info(DEVN_FLIPPY, "restarted for the next program");
 }
 
 /* hands the bus to the drive and makes the disc readable; 0 when it is */

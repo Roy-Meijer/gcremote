@@ -51,7 +51,7 @@ static void di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-06a"
+#define BUILD         "2026-12-06c"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -3455,9 +3455,6 @@ static void stop_cards(void)
 	ST_LOCK();                                   /* never released */
 	if (devices[0].mounted && di_flippy_ok()) flippy_closefrom(1);
 	di_to_flippy();                              /* the next program finds the FlippyDrive as usual */
-#ifndef GCREMOTE_HOST
-	dvd_leave();
-#endif
 	gbpl_stop();
 	for (int i = 1; i < NDEV; i++)
 		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else if (devices[i].kind == DEV_FAT) fat_unmount_all(i); }
@@ -3510,6 +3507,9 @@ static void do_action(int act)
 		snprintf(argv0, sizeof(argv0), "%.*s:%s", slash ? (int)(slash - run_name - 1) : 0, run_name + 1, slash ? slash : "/");
 		run_dol(run_image, run_len, argv0);              /* does not return when it works */
 	}
+#ifndef GCREMOTE_HOST
+	dvd_leave();                                         /* the console restarts: the FlippyDrive restarts first */
+#endif
 	if (act == ACT_REBOOT) SYS_ResetSystem(SYS_HOTRESET, 0, 0);
 	exit(0);
 }
