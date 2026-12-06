@@ -93,7 +93,7 @@ Measured on a PAL GameCube with a Broadband Adapter. Over the network the consol
 | Memory card | 190 blocks/s | 2.3 blocks/s | |
 | Game Boy Advance cartridge in the Game Boy Player | 136 KiB/s | 1 KiB/s | an 8 KiB EEPROM save |
 | Game Boy cartridge in the Game Boy Player | 15.5 KiB/s | 0.8 KiB/s | a 32 KiB save |
-| Game Boy Advance on the Game Boy Advance cable | 14 KiB/s | | |
+| Game Boy Advance on the Game Boy Advance cable | 14 KiB/s | 0.6 KiB/s | an 8 KiB EEPROM save |
 
 Devices measured on the console itself (`bench`, copies between devices). A cartridge is only written as a save, which is then read back and compared (in the speed). 1 KiB is 1024 bytes, 1 MiB is 1024 KiB; 1 Mbps is a million bits per second.
 
