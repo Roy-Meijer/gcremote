@@ -387,7 +387,9 @@ static int json_str(const char *from, const char *to, const char *key, char *out
 	return -1;
 }
 
-/* [clock] timezone = auto: the zone of the console's internet address (ip-api.com), summer time included */
+/* [clock] timezone = auto: the zone of the console's internet address (ip-api.com), summer time included.
+ * A failed lookup is said once and tried again every minute (tz_retry) until it works. */
+static u32 tz_retry_at;                          /* when to try the lookup again, 0 = not needed */
 static int tz_lookup(void)
 {
 	static u8 buf[512];
@@ -397,15 +399,24 @@ static int tz_lookup(void)
 	url = getenv("GCREMOTE_TEST_TZ");
 	if (!url) return -1;
 #endif
-	if (http_get(url, "application/json", mem_sink_fn, &m)) { log_warn(LS_TIMEZONE, "online lookup failed, using UTC%+d", tz_minutes / 60); return -1; }
-	buf[m.len] = 0;
-	const char *end = (const char *)buf + m.len, *off = strstr((const char *)buf, "\"offset\"");
-	char status[16], zone[40];
-	if (json_str((const char *)buf, end, "status", status, sizeof(status)) || strcmp(status, "success") || !off) return -1;
-	off = strchr(off, ':');
-	if (!off) return -1;
+	const char *err = http_get(url, "application/json", mem_sink_fn, &m);
+	char status[16] = "", zone[40];
+	const char *off = NULL, *end = (const char *)buf;
+	if (!err) {
+		buf[m.len] = 0;
+		end = (const char *)buf + m.len;
+		off = strstr((const char *)buf, "\"offset\"");
+		if (json_str((const char *)buf, end, "status", status, sizeof(status)) || strcmp(status, "success") || !off || !(off = strchr(off, ':')) ||
+		    abs(atoi(off + 1) / 60) > 14 * 60) err = "no zone in the answer";
+	}
+	if (err) {
+		if (!tz_retry_at) { char v[16]; tz_text(tz_minutes, tz_eu, v, sizeof(v)); log_warning(WARN_TIMEZONE, LS_TIMEZONE, "online lookup failed (%s), using UTC%s for now", err, v); }
+		tz_retry_at = now_ms() + 60000 ? now_ms() + 60000 : 1;
+		return -1;
+	}
+	tz_retry_at = 0;
+	log_warning_resolved(WARN_TIMEZONE);
 	int mins = atoi(off + 1) / 60;
-	if (abs(mins) > 14 * 60) return -1;
 	if (json_str((const char *)buf, end, "timezone", zone, sizeof(zone))) zone[0] = 0;
 	if (mins != tz_minutes || tz_eu || strcmp(zone, tz_name)) {
 		char v[16];
@@ -416,6 +427,15 @@ static int tz_lookup(void)
 	tz_eu = 0;                                   /* the offset already includes summer time */
 	snprintf(tz_name, sizeof(tz_name), "%s", zone);
 	return 0;
+}
+
+/* the time zone lookup again after it failed; a zone that differs from the one in use sets the clock again */
+static void tz_retry(void)
+{
+	time_t before = time(NULL), utc = gcremote_time(NULL);           /* UTC with the zone in use until now */
+	if (tz_lookup()) return;
+	u32 local = to_local((u32)(utc + (time(NULL) - before)));
+	if (clock_synced && labs((long)local - (long)time(NULL)) > 2) clock_set_local(local, clock_source);
 }
 
 static char update_check_line[128];             /* why the last update_check found nothing, as the log says it (gh_check_text); "" when it found a release */

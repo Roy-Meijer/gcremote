@@ -164,7 +164,7 @@ static inline void net_count_rx(unsigned n) { atomic_fetch_add_explicit(&net_rx_
 static atomic_uint log_err_count, log_warn_count;     /* errors and warnings said since start (the status page and the blinking box, PLAN-crt-video.md 5.7 and 5.8) */
 enum {
 	WARN_HISTORY = 0, WARN_GENERAL = 1u << 0, WARN_PLAYER_READ = 1u << 1,
-	WARN_PLAYER_SETUP = 1u << 2, WARN_NETWORK = 1u << 3, WARN_CLOCK = 1u << 4
+	WARN_PLAYER_SETUP = 1u << 2, WARN_NETWORK = 1u << 3, WARN_CLOCK = 1u << 4, WARN_TIMEZONE = 1u << 5
 };
 static unsigned log_pending_warn;                  /* unseen issues only, under log_lock */
 static char log_last_err[96], log_last_warn[96];      /* the text of the last error and warning, and the uptime (seconds) when it was said; under log_lock; Z on the status page clears all four */
@@ -3750,6 +3750,7 @@ static void *background_thread(void *arg)
 		dvd_probe_idle();
 		if (cfg.clock_sync && (s32)(now_ms() - next_clock) >= 0)
 			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
+		if (tz_retry_at && (s32)(now_ms() - tz_retry_at) >= 0) tz_retry();      /* the time zone lookup failed: once a minute until it works */
 		update_poll();
 		if (pcb_due || (s32)(now_ms() - next_pcb) >= 0) {
 			pcb_due = 0;
