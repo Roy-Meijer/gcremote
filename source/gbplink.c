@@ -60,7 +60,6 @@ static mutex_t lock = LWP_MUTEX_NULL;
 static int ar_ready, booted, boot_failed, powered, restarted, gb_cart;
 static volatile int stopping, booting;    /* gbpl_stop: nothing switches the GBA on any more */
 static int handshake, lost;                /* our program runs: it holds its line low while it waits for a word */
-static u32 dump_left, dump_sum;
 static u64 last_use;
 static struct { int known; u8 hdr[0xC0]; s32 rom; u32 save; } kept;   /* the last look at the cartridge */
 static int gb_running, gb_tries, cart_inserted;
@@ -404,30 +403,25 @@ static int same_cart(const u8 *hdr)
 	return r ? r : memcmp(now, hdr, 0xC0) ? 1 : 0;
 }
 
-int gbpl_dump_begin(const u8 *hdr)
+/* n bytes of the ROM at off (both multiples of 4): 0, 1 another or no cartridge, -1 no answer, -2 the checks did not
+ * match (a word lost or doubled on the way: read it again) */
+int gbpl_read(const u8 *hdr, u32 off, u8 *buf, u32 n)
 {
-	u8 now[0xC0];
-	s32 rom;
-	u32 save;
-	int r = live_info(now, &rom, &save);
+	int r = same_cart(hdr);
 	if (r) return r;
-	if (memcmp(now, hdr, 0xC0)) return 1;
-	if (command(SIO_DUMP, 2000)) return -1;
-	dump_left = rom;
-	dump_sum = 0;
-	return 0;
-}
-
-int gbpl_dump_next(u8 *buf, u32 n)
-{
+	if (command(SIO_READ, 2000)) return -1;
+	xchg(off);
+	xchg(n);
+	if (xchg(0) != n) return lost ? -1 : 1;
+	u32 a = 0, b = 0;
 	for (u32 i = 0; i < n; i += 4) {
 		u32 w = xchg(0);
-		dump_sum += w;
+		a += w; b += a;
 		buf[i] = w; buf[i + 1] = w >> 8; buf[i + 2] = w >> 16; buf[i + 3] = w >> 24;
 	}
-	dump_left -= n;
-	if (!dump_left && xchg(0) != dump_sum) return -1;
-	return lost ? -1 : 0;
+	u32 ga = xchg(0), gb2 = xchg(0);
+	if (lost) return -1;
+	return ga == a && gb2 == b ? 0 : -2;
 }
 
 int gbpl_save_read(const u8 *hdr, u8 *buf, u32 size)

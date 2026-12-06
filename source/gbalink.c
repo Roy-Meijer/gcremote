@@ -206,17 +206,33 @@ static int same_cart(int chn, const u8 *hdr, u32 *savesize)
 	return 0;
 }
 
-int gbal_dump_begin(int chn, const u8 *hdr)
-{
-	u32 save;
-	int r = same_cart(chn, hdr, &save);
-	return r ? r : command(chn, 1);
-}
+#define RANGE_FLAG 0x80000000u    /* the GBA's answer before a part of the ROM: this flag and the length it sends */
 
-int gbal_dump_next(int chn, u8 *buf, u32 n)
+/* words straight from JOYTR, as the GBA puts them there */
+static int recv_words(int chn, u8 *buf, u32 n)
 {
 	for (u32 i = 0; i < n; i += 4) if (recv_raw(chn, buf + i)) return -1;
 	return 0;
+}
+
+/* n bytes of the ROM at off (both multiples of 4): 0, 1 another or no cartridge, -1 no answer, -2 the checks did not
+ * match (the GameCube takes a word about every 100 us without waiting, so a slow GBA can lose or double one) */
+int gbal_read(int chn, const u8 *hdr, u32 off, u8 *buf, u32 n)
+{
+	u32 save, got, ga, gb;
+	int r = same_cart(chn, hdr, &save);
+	if (r) return r;
+	if (send_num(chn, 1) || send_num(chn, off) || send_num(chn, n) || wait_num(chn, 0, 5000, &got) || send_num(chn, 0)) return -1;
+	u32 len = got & ~RANGE_FLAG, a = 0, b = 0;
+	if (!(got & RANGE_FLAG) || len > n) return -1;                  /* out of step */
+	for (u32 i = 0; i < len; i += 4) {
+		if (recv_raw(chn, buf + i)) return -1;
+		u32 w = buf[i] | buf[i + 1] << 8 | buf[i + 2] << 16 | (u32)buf[i + 3] << 24;
+		a += w; b += a;
+	}
+	if (recv_num(chn, &ga) || recv_num(chn, &gb)) return -1;
+	if (len != n) return 1;
+	return ga == a && gb == b ? 0 : -2;
 }
 
 int gbal_save_read(int chn, const u8 *hdr, u8 *buf, u32 size)
@@ -226,7 +242,7 @@ int gbal_save_read(int chn, const u8 *hdr, u8 *buf, u32 size)
 	if (r) return r;
 	if (save != size) { command(chn, 0); return 1; }
 	if (command(chn, 2) || wait_num(chn, size, 15000, NULL) || send_num(chn, 0)) return -1;
-	return gbal_dump_next(chn, buf, size);
+	return recv_words(chn, buf, size);
 }
 
 int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size)
@@ -248,5 +264,5 @@ int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size)
 int gbal_bios(int chn, u8 *buf)
 {
 	if (command(chn, 5)) return -1;
-	return gbal_dump_next(chn, buf, 0x4000);
+	return recv_words(chn, buf, 0x4000);
 }

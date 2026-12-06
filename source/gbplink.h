@@ -13,8 +13,7 @@ int gbpl_cart_inserted(void);                                      /* switch sta
 int gbpl_gb_preparing(void);
 void gbpl_gb_rearm_after_removal(int stalled);
 int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize);
-int gbpl_dump_begin(const u8 *hdr);
-int gbpl_dump_next(u8 *buf, u32 n);
+int gbpl_read(const u8 *hdr, u32 off, u8 *buf, u32 n);          /* a part of the ROM; -2: the checks failed, read it again */
 int gbpl_save_read(const u8 *hdr, u8 *buf, u32 size);
 int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size);   /* buf NULL clears the save */
 int gbpl_bios(u8 *buf);

@@ -108,11 +108,16 @@ int main(void)
 			xchg(savesize);
 			for (i = 0; i < 0xC0; i += 4) xchg(*(vu32 *)(0x08000000 + i));
 			break;
-		case SIO_DUMP:
+		case SIO_READ: {                                       /* a part of the ROM: two running checks catch a lost or doubled word */
 			xchg(SIO_READY);
-			for (i = 0, sum = 0; i < (u32)gamesize; i += 4) { u32 w = *(vu32 *)(0x08000000 + i); sum += w; xchg(w); }
-			xchg(sum);
+			u32 off = xchg(0), len = xchg(0), a = 0, b = 0;
+			if (gamesize < 0 || (off & 3) || (len & 3) || off > (u32)gamesize || len > (u32)gamesize - off) len = 0;
+			xchg(len);
+			for (i = 0; i < len; i += 4) { u32 w = *(vu32 *)(0x08000000 + off + i); a += w; b += a; xchg(w); }
+			xchg(a);
+			xchg(b);
 			break;
+		}
 		case SIO_SAVE_READ:
 			get_save(savesize);
 			xchg(SIO_READY);

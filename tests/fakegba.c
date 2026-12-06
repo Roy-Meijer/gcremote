@@ -7,7 +7,9 @@
  * (default 50; gbal_info says 2 meanwhile), and going away is noticed the same way. gba.log gets "cart reading",
  * "cart found", "cart removed" and "cart bounce" (a candidate that vanished before it was reported).
  * "gba.bounce": one character per header read while gba.rom exists, '1' = the read is right, '0' = it gives garbage
- * (a cartridge that is being pushed in); the characters are used up, then reads are right again. */
+ * (a cartridge that is being pushed in); the characters are used up, then reads are right again.
+ * "gba.flaky": a number; that many of the next ROM part reads fail their checks (-2, as a lost word would), each is
+ * logged as "read flaky <offset>". */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,7 +19,6 @@
 #include "../source/gbalink.h"
 #include "../gba/watch.h"
 
-static FILE *dump;
 
 static void note(const char *what)
 {
@@ -157,21 +158,30 @@ static void slow_write(void)
 	if (getenv("GCREMOTE_TEST_WRITE_MS")) usleep(atoi(getenv("GCREMOTE_TEST_WRITE_MS")) * 1000);
 }
 
-int gbal_dump_begin(int chn, const u8 *hdr)
+int gbal_read(int chn, const u8 *hdr, u32 off, u8 *buf, u32 n)
 {
 	u32 save;
 	int r = same(hdr, &save);
 	if (r) return r;
-	if (dump) fclose(dump);
-	dump = fopen("gba.rom", "rb");
-	note("dump");
-	return dump ? 0 : -1;
-}
-
-int gbal_dump_next(int chn, u8 *buf, u32 n)
-{
+	FILE *f = fopen("gba.rom", "rb");
+	if (!f) return -1;
+	if (!off) note("dump");
 	usleep(n);                                   /* about 1 MB/s */
-	return dump && fread(buf, 1, n, dump) == n ? 0 : -1;
+	int ok = !fseek(f, off, SEEK_SET) && fread(buf, 1, n, f) == n;
+	fclose(f);
+	if (!ok) return -1;
+	FILE *k = fopen("gba.flaky", "r");
+	int left = 0;
+	if (k) { if (fscanf(k, "%d", &left) != 1) left = 0; fclose(k); }
+	if (left > 0) {
+		k = fopen("gba.flaky", "w");
+		if (k) { fprintf(k, "%d", left - 1); fclose(k); }
+		char t[48];
+		snprintf(t, sizeof(t), "read flaky %u", (unsigned)off);
+		note(t);
+		return -2;
+	}
+	return 0;
 }
 
 int gbal_save_read(int chn, const u8 *hdr, u8 *buf, u32 size)
@@ -230,8 +240,7 @@ int gbpl_present(int *inserted)
 	return *inserted || fsize("gbp.present") >= 0;
 }
 int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize) { return -1; }
-int gbpl_dump_begin(const u8 *hdr) { return -1; }
-int gbpl_dump_next(u8 *buf, u32 n) { return -1; }
+int gbpl_read(const u8 *hdr, u32 off, u8 *buf, u32 n) { (void)hdr; (void)off; (void)buf; (void)n; return -1; }
 int gbpl_save_read(const u8 *hdr, u8 *buf, u32 size) { return -1; }
 int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size) { return -1; }
 int gbpl_bios(u8 *buf) { return -1; }

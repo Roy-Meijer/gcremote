@@ -15,8 +15,7 @@
 /* the GBA is on the link cable, or inside a Game Boy Player (gbplink.c, no cable) */
 static int gba_gbp;
 static int link_info(int c, u8 *h, s32 *rom, u32 *save) { return gba_gbp ? gbpl_info(h, rom, save) : gbal_info(c, h, rom, save); }
-static int link_dump_begin(int c, const u8 *h) { return gba_gbp ? gbpl_dump_begin(h) : gbal_dump_begin(c, h); }
-static int link_dump_next(int c, u8 *b, u32 n) { return gba_gbp ? gbpl_dump_next(b, n) : gbal_dump_next(c, b, n); }
+static int link_read(int c, const u8 *h, u32 off, u8 *b, u32 n) { return gba_gbp ? gbpl_read(h, off, b, n) : gbal_read(c, h, off, b, n); }
 static int link_save_read(int c, const u8 *h, u8 *b, u32 n) { return gba_gbp ? gbpl_save_read(h, b, n) : gbal_save_read(c, h, b, n); }
 static int link_save_write(int c, const u8 *h, const u8 *b, u32 n) { return gba_gbp ? gbpl_save_write(h, b, n) : gbal_save_write(c, h, b, n); }
 static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c, b); }
@@ -552,6 +551,29 @@ static void gba_poll(void)
 	}
 }
 
+/* one part of the ROM; a part whose checks do not match (a word lost on the way) is read again, up to 3 times */
+static u32 gba_reread;                     /* parts read again in the copy that runs */
+static int gba_read_part(const gba_info_t *g, u32 off, u8 *buf, u32 n)
+{
+	for (int t = 0; ; t++) {
+		int r = link_read(gba_chn, g->hdr, off, buf, n);
+		if (r != -2) return r;
+		if (t == 3) return -2;
+		gba_reread++;
+	}
+}
+
+/* why a ROM copy stopped, from gba_read_part's answer */
+static const char *gba_part_why(int r)
+{
+	return r == -2 ? "a part did not arrive intact in 4 tries" : r > 0 ? "the cartridge was taken out or changed" : "the " LW_GBA_FULL " stopped answering";
+}
+
+static void gba_reread_note(const gba_info_t *g)
+{
+	if (gba_reread) log_info(gba_log_folder(), "%s: %u part%s of 64 KB read again (a check did not match)", g->name, (unsigned)gba_reread, gba_reread == 1 ? "" : "s");
+}
+
 /* cache_roms off: the ROM into the ring, from the start; readers follow gba_dumped */
 static void gba_dump_ram(const gba_info_t *g)
 {
@@ -565,17 +587,19 @@ static void gba_dump_ram(const gba_info_t *g)
 		if (!ring) ring_cap = 0;
 	}
 	LWP_MutexUnlock(gba_state);
-	int ok = ring && g->cart && gba_chn >= 0 && !link_dump_begin(gba_chn, g->hdr);
+	int ok = ring && g->cart && gba_chn >= 0, why = 0;
+	gba_reread = 0;
 	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s for the copy (%s, about %s)", g->name, fmt_size(sz, g->romsize), fmt_time(tm, (g->romsize / (gba_gbp ? 4800000 : 700000) + 1) * 60000)); }
 	for (u32 off = 0; ok && off < g->romsize; off += GBA_CHUNK) {
 		u32 n = g->romsize - off > GBA_CHUNK ? GBA_CHUNK : g->romsize - off;
-		if (link_dump_next(gba_chn, ring + off % ring_cap, n)) ok = 0;
+		if ((why = gba_read_part(g, off, ring + off % ring_cap, n))) ok = 0;
 		else gba_dumped = off + n;
 	}
+	if (ok) gba_reread_note(g);
 	if (!ok) {
 		gba_dump_failed = 1;
-		log_err(gba_log_folder(), "reading %s failed: the " LW_GBA_FULL " stopped answering", g->name);
-		gba_chn = -1;
+		log_err(gba_log_folder(), "reading %s failed: %s", g->name, gba_part_why(why));
+		if (why < 0 && why != -2) gba_chn = -1;
 	}
 }
 
@@ -594,14 +618,12 @@ static void gba_dump(void)
 	ST_LOCK();
 	if (ok && (gba_cache_path(g.cache, final) || snprintf(part, sizeof(part), "%s.part", final) >= (int)sizeof(part))) ok = 0;
 	ST_UNLOCK();
-	if (ok && link_dump_begin(gba_chn, g.hdr)) ok = 0;
+	gba_reread = 0;
 	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s (%s, about %s)", g.name, fmt_size(sz, g.romsize), fmt_time(tm, (g.romsize / (gba_gbp ? 4800000 : 700000) + 1) * 60000)); }
-	/* once started, the GBA sends everything: keep reading even if writing the card fails */
-	int write_ok = ok;
-	for (u32 off = 0; ok && off < g.romsize; off += GBA_CHUNK) {
+	int write_ok = ok, why = 0;
+	for (u32 off = 0; ok && write_ok && off < g.romsize; off += GBA_CHUNK) {
 		u32 n = g.romsize - off > GBA_CHUNK ? GBA_CHUNK : g.romsize - off;
-		if (link_dump_next(gba_chn, buf, n)) { ok = 0; break; }
-		if (!write_ok) continue;
+		if ((why = gba_read_part(&g, off, buf, n))) { ok = 0; break; }
 		vfile vf;
 		ST_LOCK();
 		if (x_open(part, &vf, &fi, 1, off)) write_ok = 0;
@@ -627,11 +649,11 @@ static void gba_dump(void)
 	}
 	if (!(ok && write_ok) && part[0]) x_delete(part);
 	ST_UNLOCK();
-	if (ok && write_ok) { char dir[96]; log_info(gba_log_folder(), "%s read, kept in %s", g.name, cache_dir_text("gba", dir, sizeof(dir))); }
+	if (ok && write_ok) { char dir[96]; gba_reread_note(&g); log_info(gba_log_folder(), "%s read, kept in %s", g.name, cache_dir_text("gba", dir, sizeof(dir))); }
 	else {
 		gba_dump_failed = 1;
-		log_err(gba_log_folder(), "reading %s failed: %s", g.name, ok ? "could not write to the device" : "the " LW_GBA_FULL " stopped answering");
-		if (!ok) gba_chn = -1;
+		log_err(gba_log_folder(), "reading %s failed: %s", g.name, ok ? "could not write to the device" : gba_part_why(why));
+		if (!ok && why < 0 && why != -2) gba_chn = -1;
 	}
 	free(buf);
 }

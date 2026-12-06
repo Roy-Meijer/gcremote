@@ -8,8 +8,7 @@
 
 int gbal_find(int *seen);                                         /* channel running the payload, or -1; seen also identifies an unresponsive GBA */
 int gbal_info(int chn, u8 *hdr, s32 *romsize, u32 *savesize);    /* hdr: 0xC0 bytes */
-int gbal_dump_begin(int chn, const u8 *hdr);                      /* then the whole ROM with gbal_dump_next */
-int gbal_dump_next(int chn, u8 *buf, u32 n);
+int gbal_read(int chn, const u8 *hdr, u32 off, u8 *buf, u32 n);  /* a part of the ROM; -2: the checks failed, read it again */
 int gbal_save_read(int chn, const u8 *hdr, u8 *buf, u32 size);
 int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size);   /* buf NULL clears the save */
 int gbal_bios(int chn, u8 *buf);                                  /* 16 KB */

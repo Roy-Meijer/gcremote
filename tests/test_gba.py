@@ -126,6 +126,20 @@ check("cache off: reading from the middle (resume)", b.getvalue() == rom[700001:
 os.remove(os.path.join(run, "gba.rom")); time.sleep(3.5)
 open(os.path.join(run, "gba.rom"), "wb").write(rom); time.sleep(3.5)
 check("cache off: cartridge out and in again: read from the cartridge again", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 2, cable())
+def reinsert():
+    os.remove(os.path.join(run, "gba.rom")); time.sleep(3.5)
+    open(os.path.join(run, "gba.rom"), "wb").write(rom); time.sleep(3.5)
+def server_text(): return open(os.path.join(run, "server.log"), errors="replace").read()
+reinsert()
+open(os.path.join(run, "gba.flaky"), "w").write("2")
+check("a part whose checks do not match is read again, the copy is right", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("read flaky 0") == 2, cable()[-8:])
+check("the log says how many parts were read again", "TESTGAME [ATSE01]: 2 parts of 64 KB read again (a check did not match)" in server_text(), server_text()[-600:])
+reinsert()
+open(os.path.join(run, "gba.flaky"), "w").write("4")
+try: get(f, "/gbalink-2/TESTGAME [ATSE01].gba"); stopped = False
+except ftplib.Error: stopped = True
+check("four failed checks in a row stop the copy, the log says why", stopped and "a part did not arrive intact in 4 tries" in server_text(), server_text()[-600:])
+check("the next copy reads it again and is right", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom)
 gc = os.path.join(run, "flippyroot", ".gcremote")
 left = [os.path.join(d, n) for d, _, ns in os.walk(gc) for n in ns if n.endswith((".gba", ".part", ".bin"))] if os.path.isdir(gc) else []
 check("cache off: no ROM, part or BIOS file on the card", not left, left)

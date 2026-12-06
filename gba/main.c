@@ -19,6 +19,7 @@
 #define ST_RUNNING 0x20          /* JOYSTAT: the payload runs */
 #define ST_BUSY    0x10          /* JOYSTAT: measuring a cartridge right now, ask again later */
 #define TICK_FRAMES 60           /* about one second */
+#define RANGE_FLAG 0x80000000u   /* JOYTR before a part of the ROM: this flag and the length that follows */
 
 static watch_t w;
 static s32 gamesize = -1;
@@ -29,6 +30,7 @@ static unsigned completed;
 static char info[UI_INFO_LEN + 1], drawn[UI_INFO_LEN + 1];
 static unsigned info_pct, xfer_total, step_mask;
 static int cell, cell_row;                                 /* the status line character being drawn, a row at a time */
+static s32 rom_next = -1;                                  /* where the next part of a ROM copy starts: its screen goes on */
 
 static void show(void)
 {
@@ -168,17 +170,32 @@ int main(void)
 			wait_write();
 			u32 cmd = REG_JOYRE;
 			u32 ime = REG_IME;
-			if (cmd == 1) {                                    /* the whole ROM */
-				transfer_start(UI_ROM, gamesize);
+			if (cmd == 1) {                                    /* a part of the ROM: offset and length follow; two running checks after it */
+				wait_write();
+				u32 off = REG_JOYRE;
+				wait_write();
+				u32 len = REG_JOYRE, a = 0, b = 0;
+				if ((off & 3) || (len & 3) || off > (u32)gamesize || len > (u32)gamesize - off) len = 0;
+				if (!off || rom_next < 0) transfer_start(UI_ROM, gamesize);   /* a new copy; the next part or a part read again goes on */
+				REG_JOYTR = RANGE_FLAG | len;                  /* the GameCube writes once it has seen it: no old read counts */
+				wait_write();
 				REG_IME = 0;
-				for (i = 0; i < (u32)gamesize; i += 4) {
-					REG_JOYTR = *(vu32 *)(0x08000000 + i);
-					transfer_wait(JOY_READ, i, gamesize);
+				for (i = 0; i < len; i += 4) {
+					u32 v = *(vu32 *)(0x08000000 + off + i);
+					a += v; b += a;
+					REG_JOYTR = v;
+					transfer_wait(JOY_READ, off + i, gamesize);
 				}
+				REG_JOYTR = a;
+				wait_read();
+				REG_JOYTR = b;
+				wait_read();
 				REG_IME = ime;
 				REG_JOYTR = 0;
-				transfer_done();
+				rom_next = off + len;
+				if (!len || off + len >= (u32)gamesize) { rom_next = -1; transfer_done(); }
 			} else if (cmd == 2) {                             /* read the save */
+				rom_next = -1;
 				transfer_start(UI_SAVE_OUT, savesize);
 				REG_IME = 0;
 				get_save(savesize);
@@ -192,6 +209,7 @@ int main(void)
 				REG_JOYTR = 0;
 				transfer_done();
 			} else if (cmd == 3 || cmd == 4) {                 /* write or clear the save */
+				rom_next = -1;
 				transfer_start(cmd == 3 ? UI_SAVE_IN : UI_SAVE_CLEAR, savesize);
 				REG_JOYTR = savesize;
 				if (cmd == 3) {
@@ -212,6 +230,7 @@ int main(void)
 			REG_HS_CTRL |= JOY_RW;
 			if (REG_JOYRE == 5) {                              /* the BIOS, 16 KB */
 				u32 ime = REG_IME;
+				rom_next = -1;
 				transfer_start(UI_BIOS, 0x4000);
 				REG_IME = 0;
 				for (i = 0; i < 0x4000; i += 4) {
