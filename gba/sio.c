@@ -101,7 +101,10 @@ int main(void)
 				gamesize = game_size();
 				savesize = gamesize < 0 ? 0 : SaveSize(save_data, gamesize);
 				memcpy(header, (const void *)0x080000A0, sizeof(header));
-				known = gamesize >= 0;
+				/* kept only when the GameCube would take it (gbplink.c live_info): a cartridge measured while it went in
+				 * stayed "not found" until it was taken out (console, 6 Dec); now it is measured again on the next look */
+				known = gamesize >= (1 << 20) && gamesize <= (32 << 20) && !(gamesize & (gamesize - 1)) &&
+				        (savesize == 0 || savesize == 0x200 || savesize == 0x2000 || savesize == 0x8000 || savesize == 0x10000 || savesize == 0x20000);
 			}
 			xchg(SIO_READY);
 			xchg(gamesize);
