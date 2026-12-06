@@ -167,6 +167,11 @@ static int web_parse(const char *url, web_url *u)
 	return u->port ? 0 : -1;
 }
 
+/* names whose DNS answer often does not come: ip-api.com gives its address with TTL 0, so a router asks its name servers
+ * every time and those often do not answer (the time zone lookup failed at every start on 6 Dec). Their address, as it
+ * has been for years, when DNS gives none; the request still names the host */
+static const struct { const char *host, *ip; } dns_fallback[] = { { "ip-api.com", "208.95.112.1" } };
+
 static const char *web_connect(web_conn *c, const web_url *u)
 {
 	static char why[96];
@@ -175,6 +180,8 @@ static const char *web_connect(web_conn *c, const web_url *u)
 	c->len = c->pos = 0;
 	u32 ip = inet_addr(!strcmp(u->host, "localhost") ? "127.0.0.1" : u->host);
 	if (ip == INADDR_NONE) ip = dns_lookup(u->host);
+	for (unsigned i = 0; (!ip || ip == INADDR_NONE) && i < sizeof(dns_fallback) / sizeof(dns_fallback[0]); i++)
+		if (!strcmp(u->host, dns_fallback[i].host)) ip = inet_addr(dns_fallback[i].ip);
 	if (!ip || ip == INADDR_NONE) { snprintf(why, sizeof(why), "cannot find %s (DNS)", u->host); return why; }
 	if (sockets_in_use() + 1 > SOCKET_LIMIT) return "the console has no free network socket right now";
 	c->sock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
