@@ -1,5 +1,5 @@
 # margin0-40x20 40x20
-{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+         {^}880KB/s {v}890KB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                   |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -16,7 +16,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=9 back=0 status=0/0 menu=0/0
 # margin0-80x40 80x40
-{T}gcremote v0.1+                                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                                           |
 {D}Host    {V}gamecube{D} (DHCP)|

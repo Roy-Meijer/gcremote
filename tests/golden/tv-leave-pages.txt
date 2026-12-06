@@ -1,5 +1,5 @@
 # leave over page 0 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -9,7 +9,7 @@
  {V}anyway|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave over page 1 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -19,7 +19,7 @@
  {V}anyway|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave over page 2 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|

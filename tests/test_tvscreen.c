@@ -89,7 +89,7 @@ static tv_state base(int cols, int rows)
 	st.net_ready = 1; st.status = "";
 	st.ip = "192.168.1.23"; st.host = "gamecube"; st.dhcp = 1; st.netbios = 1; st.smb = st.ftp = st.ssh = 1; st.ssh_state = 1;
 	st.ftp_max = 3; st.ssh_max = 2; st.smb_max = 4;
-	st.up_bps = 880000; st.down_bps = 888000;
+	st.up_rate = 901120; st.down_rate = 909312;
 	st.log = "";
 	st.ssh_key = "SHA256:abcdef0123456789abcdef0123456789abcdef01234";
 	return st;
@@ -165,20 +165,21 @@ static void test_pure(void)
 {
 	char o[64];
 	/* speeds (5.3) */
+	/* bytes per second, 1 KB = 1024 bytes */
 	static const struct { unsigned long long bps; const char *tight; } sp[] = {
-		{ 0, "0Kbps" }, { 40, "0Kbps" }, { 400, "0.4Kbps" }, { 1000, "1.0Kbps" }, { 9960, "10Kbps" }, { 88000, "88Kbps" }, { 99500, "100Kbps" },
-		{ 100000, "100Kbps" }, { 880000, "880Kbps" }, { 888000, "890Kbps" }, { 123456, "120Kbps" }, { 994999, "1.0Mbps" }, { 2100000, "2.1Mbps" },
-		{ 8400000, "8.4Mbps" }, { 987654321ULL, "990Mbps" }, { 1000000000ULL, "1.0Gbps" } };
+		{ 0, "0KB/s" }, { 40, "0KB/s" }, { 400, "0.4KB/s" }, { 1024, "1.0KB/s" }, { 10199, "10KB/s" }, { 90112, "88KB/s" }, { 101888, "100KB/s" },
+		{ 102400, "100KB/s" }, { 901120, "880KB/s" }, { 909312, "890KB/s" }, { 126418, "120KB/s" }, { 1018828, "990KB/s" }, { 1018829, "1.0MB/s" },
+		{ 2202010, "2.1MB/s" }, { 8808038, "8.4MB/s" }, { 1038090240ULL, "990MB/s" }, { 1073741824ULL, "1.0GB/s" } };
 	for (unsigned i = 0; i < sizeof(sp) / sizeof(sp[0]); i++) {
-		tv_fmt_bits(o, sp[i].bps, 0);
-		CHECK(!strcmp(o, sp[i].tight), "tv_fmt_bits(%llu) = %s, want %s", sp[i].bps, o, sp[i].tight);
-		tv_fmt_bits(o, sp[i].bps, 1);
+		tv_fmt_rate(o, sp[i].bps, 0);
+		CHECK(!strcmp(o, sp[i].tight), "tv_fmt_rate(%llu) = %s, want %s", sp[i].bps, o, sp[i].tight);
+		tv_fmt_rate(o, sp[i].bps, 1);
 		char want[32]; size_t k = strlen(sp[i].tight) - 4;
 		snprintf(want, sizeof(want), "%.*s %s", (int)k, sp[i].tight, sp[i].tight + k);
 		CHECK(!strcmp(o, want) && strlen(o) <= 8, "spaced %llu = %s, want %s", sp[i].bps, o, want);
 	}
 	for (unsigned long long v = 0; v < 4300000000ULL; v += 99991) {
-		tv_fmt_bits(o, v, 0);
+		tv_fmt_rate(o, v, 0);
 		size_t l = strlen(o);
 		CHECK(l <= 7 && !strchr(o, ' '), "sweep %llu -> %s", v, o);
 		if (l == 7 || (l >= 6 && o[2] != '.' && o[1] != '.' && isdigit((unsigned char)o[2]))) { /* 3 digit values end in 0 */ }
@@ -682,7 +683,7 @@ int main(int argc, char **argv)
 	{
 		static const int widths[] = { 32, 40, 64, 63, 31, 30, 20, 12 };
 		for (unsigned i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) for (int rel = 0; rel < 2; rel++) {
-			st = base(widths[i], 16); st.build_mark = rel ? "" : "+"; st.up_bps = 890000; st.down_bps = 890000;
+			st = base(widths[i], 16); st.build_mark = rel ? "" : "+"; st.up_rate = 911360; st.down_rate = 911360;
 			char row[512], name[64];
 			tv_title_row(row, sizeof(row), &st, widths[i]);
 			char t[1024]; int vis = tagged(row, t);
@@ -690,11 +691,11 @@ int main(int argc, char **argv)
 			CHECK(vis == widths[i] || widths[i] < 8, "%s: %d wide", name, vis);
 			CHECK(!strstr(row, "a1b2c3d"), "%s: git hash in the title", name);
 			fprintf(f, "%s: %s|\n", name, t);
-			if (widths[i] == 32 && !rel) CHECK(strstr(t, "gcremote v0.1+ {^}890Kbps {v}890Kbps"), "32 wide test build: %s", t);
-			if (widths[i] == 31 && !rel) CHECK(strstr(t, "gcremote ") && !strstr(t, "v0.1") && strstr(t, "{^}890Kbps {v}890Kbps"), "31 wide: left becomes gcremote: %s", t);
-			if (widths[i] == 20) CHECK(!strstr(t, "Kbps") && strstr(t, "gcremote"), "20 wide: speeds dropped: %s", t);
-			if (widths[i] >= 64) CHECK(strstr(t, "{^} 890 Kbps {v} 890 Kbps"), "64 wide is spaced: %s", t);
-			if (widths[i] == 63) CHECK(strstr(t, "{^}890Kbps {v}890Kbps"), "63 wide is tight");
+			if (widths[i] == 32 && !rel) CHECK(strstr(t, "gcremote v0.1+ {^}890KB/s {v}890KB/s"), "32 wide test build: %s", t);
+			if (widths[i] == 31 && !rel) CHECK(strstr(t, "gcremote ") && !strstr(t, "v0.1") && strstr(t, "{^}890KB/s {v}890KB/s"), "31 wide: left becomes gcremote: %s", t);
+			if (widths[i] == 20) CHECK(!strstr(t, "KB/s") && strstr(t, "gcremote"), "20 wide: speeds dropped: %s", t);
+			if (widths[i] >= 64) CHECK(strstr(t, "{^} 890 KB/s {v} 890 KB/s"), "64 wide is spaced: %s", t);
+			if (widths[i] == 63) CHECK(strstr(t, "{^}890KB/s {v}890KB/s"), "63 wide is tight");
 		}
 	}
 	fclose(f);
@@ -939,13 +940,13 @@ int main(int argc, char **argv)
 	/* ---- the speeds in the title bar are two fixed width fields: nothing moves when a number changes (item 4) ---- */
 	f = open_case(dir, "speeds");
 	{
-		static const unsigned long long bps[] = { 0, 2100000ULL / 1000 * 1000, 880000, 888000, 12000000ULL, 100000000ULL, 1000000000ULL };    /* 0 Kbps, 2.1 Mbps, 880 Kbps, 888 Kbps, 12 Mbps, 100 Mbps, 1.0 Gbps */
+		static const unsigned long long bps[] = { 0, 2202010, 901120, 909312, 12582912ULL, 104857600ULL, 1073741824ULL };    /* 0, 2.1 MB/s, 880 KB/s, 888 KB/s, 12 MB/s, 100 MB/s, 1.0 GB/s */
 		static const int widths[] = { 32, 36, 40, 64 };
 		for (unsigned wi = 0; wi < sizeof(widths) / sizeof(widths[0]); wi++) {
 			int up_col = -1, dn_col = -1, up_end = -1, dn_end = -1;
 			for (unsigned i = 0; i < sizeof(bps) / sizeof(bps[0]); i++) for (unsigned j = 0; j < sizeof(bps) / sizeof(bps[0]); j++) {
-				st = base(widths[wi], 16); st.up_bps = (unsigned)bps[i]; st.down_bps = (unsigned)bps[j];
-				if (i == j || (i == 0 && j == 3)) { char nm[64]; snprintf(nm, sizeof(nm), "speeds %dx16 up %u down %u", widths[wi], st.up_bps, st.down_bps); run_to(f, nm, &st); }
+				st = base(widths[wi], 16); st.up_rate = (unsigned)bps[i]; st.down_rate = (unsigned)bps[j];
+				if (i == j || (i == 0 && j == 3)) { char nm[64]; snprintf(nm, sizeof(nm), "speeds %dx16 up %u down %u", widths[wi], st.up_rate, st.down_rate); run_to(f, nm, &st); }
 				const tv_screen *o = lay(&st);
 				const char *r = o->row[0];
 				const char *u = strchr(r, 1), *d = strchr(r, 2);
@@ -957,11 +958,11 @@ int main(int argc, char **argv)
 				CHECK(visible(r) == widths[wi], "%d columns: title bar width %d", widths[wi], visible(r));
 			}
 			/* the number is right aligned: the unit ends the field */
-			st = base(widths[wi], 16); st.up_bps = 0; st.down_bps = 888000;
+			st = base(widths[wi], 16); st.up_rate = 0; st.down_rate = 909312;
 			const tv_screen *o = lay(&st); const char *d = strchr(o->row[0], 2);
-			CHECK(d && !strncmp(d + 1, widths[wi] >= 64 ? " 890 Kbps" : "890Kbps", widths[wi] >= 64 ? 9 : 7), "%d columns: 890 Kbps (888000 bps) fills its field", widths[wi]);
+			CHECK(d && !strncmp(d + 1, widths[wi] >= 64 ? " 890 KB/s" : "890KB/s", widths[wi] >= 64 ? 9 : 7), "%d columns: 890 KB/s (888 KB/s) fills its field", widths[wi]);
 			const char *u = strchr(o->row[0], 1);
-			CHECK(u && !strncmp(u + 1, widths[wi] >= 64 ? "   0 Kbps" : "  0Kbps", widths[wi] >= 64 ? 9 : 7), "%d columns: 0 Kbps is padded on the left of its field", widths[wi]);
+			CHECK(u && !strncmp(u + 1, widths[wi] >= 64 ? "   0 KB/s" : "  0KB/s", widths[wi] >= 64 ? 9 : 7), "%d columns: 0 KB/s is padded on the left of its field", widths[wi]);
 		}
 	}
 	fclose(f);

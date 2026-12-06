@@ -1,5 +1,5 @@
 # status 64x32 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
 {D}Error    {D}none|

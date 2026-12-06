@@ -1,5 +1,5 @@
 # update mode 0 check -1 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -28,7 +28,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 0 check 0 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -57,7 +57,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 0 check 1 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -86,7 +86,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 0 check 2 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -115,7 +115,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 1 check -1 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -144,7 +144,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 1 check 0 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -173,7 +173,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 1 check 1 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -202,7 +202,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 1 check 2 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -231,7 +231,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 2 check -1 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -260,7 +260,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 2 check 0 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -289,7 +289,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 2 check 1 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -318,7 +318,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update mode 2 check 2 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -347,7 +347,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update auto pending 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -376,7 +376,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # update offered, hidden 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -405,7 +405,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # saves writing 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -434,7 +434,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # saves none 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -463,7 +463,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # saves note wraps 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -492,7 +492,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # problems 0 12000 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {O}9999+ warning|
 {D}Error    {D}none|
@@ -521,7 +521,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # problems 1 9999 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}9999 warnings|
 {D}Error    {D}none|
@@ -550,7 +550,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # problems 2 2 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}2 errors{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -579,7 +579,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # problems 9999 1 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}9999 errors{V}, {O}1 warning|
 {D}Error    {D}none|
@@ -608,7 +608,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # problems 12000 0 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Error    {D}none|
@@ -637,7 +637,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # ssh failed 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Error    {D}none|
@@ -663,7 +663,7 @@
 {D}Started  {V}unknown|
 # rows=24 log_rows=0 back=0 status=38/22 menu=0/0
 # long ip static, no gateway 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Error    {D}none|
@@ -692,7 +692,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # config 1 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Error    {D}none|
@@ -721,7 +721,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # config 3 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Error    {D}none|
@@ -750,7 +750,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # config 2 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Error    {D}none|
@@ -779,7 +779,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # config 0 32x40
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warning|
 {D}Error    {D}none|
@@ -808,7 +808,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # config 64 loaded 64x40
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {E}9999+ errors{V}, {V}0 warnings{V} since start|
 {D}Error    {D}none|

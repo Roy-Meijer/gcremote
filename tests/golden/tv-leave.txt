@@ -1,5 +1,5 @@
 # leave-both64 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -23,7 +23,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=22 log_rows=22 back=0 status=0/0 menu=0/0
 # leave-both32 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -33,7 +33,7 @@
  {O}Active save may be damaged|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-xfer32-ask 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -42,7 +42,7 @@
  {V}anyway|
 # rows=7 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-xfer32-hold 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -51,7 +51,7 @@
  {V}anyway|
 # rows=7 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-save32-hold 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -61,7 +61,7 @@
  {O}Active save may be damaged|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-save64-cancelled 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -85,7 +85,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=22 log_rows=22 back=0 status=0/0 menu=0/0
 # leave-nothing32 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -93,7 +93,7 @@
  {V}anyway|
 # rows=6 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-nothing64 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -117,7 +117,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=22 log_rows=22 back=0 status=0/0 menu=0/0
 # leave-wait32 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -127,7 +127,7 @@
  {O}Active save may be damaged|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-wait64 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -151,7 +151,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=22 log_rows=22 back=0 status=0/0 menu=0/0
 # leave-single 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -162,7 +162,7 @@
  {O}Active save may be damaged|
 # rows=9 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-cap 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -172,7 +172,7 @@
  {O}Active save may be damaged|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-64x24 64x24
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -196,7 +196,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=22 log_rows=14 back=0 status=0/0 menu=0/0
 # leave-64x23 64x23
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Leave                                                     B:back|
  {V}Waiting for transfers / saves...|
  {V}2 transfers, 1 save write|
@@ -204,7 +204,7 @@
  {O}Active save may be damaged|
 # rows=6 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-32x14 32x14
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -214,7 +214,7 @@
  {O}Active save may be damaged|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-32x10 32x10
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -224,7 +224,7 @@
  {O}Active save may be damaged|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-pal32 32x19
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                          B:back|
  {V}Waiting for transfers / saves..|
  {V}.|
@@ -234,7 +234,7 @@
  {O}Active save may be damaged|
 # rows=8 log_rows=0 back=0 status=0/0 menu=0/0
 # leave-40 40x20
-{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+         {^}880KB/s {v}890KB/s|
 {K}                                  B:back|
  {V}Waiting for transfers / saves...|
  {V}1 transfer|

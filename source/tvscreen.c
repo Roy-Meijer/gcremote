@@ -18,20 +18,20 @@
 
 /* ---------- small pure helpers ---------- */
 
-void tv_fmt_bits(char *out, unsigned long long bps, int spaced)
+void tv_fmt_rate(char *out, unsigned long long rate, int spaced)
 {
-	if (bps > 990000000000ULL) bps = 990000000000ULL;
-	unsigned long long U = 1, n = 0;
+	if (rate > 999ULL << 30) rate = 999ULL << 30;
+	unsigned long long U = 1024, n = 0;
 	int u;
 	for (u = 0; u < 3; u++) {
-		n = (bps + 50 * U) / (100 * U);
+		n = (rate * 10 + U / 2) / U;                      /* tenths of the unit */
 		if (n < 9950 || u == 2) break;
-		U *= 1000;
+		U *= 1024;
 	}
-	static const char *const unit[3] = { "Kbps", "Mbps", "Gbps" };
+	static const char *const unit[3] = { "KB/s", "MB/s", "GB/s" };
 	const char *sp = spaced ? " " : "";
 	if (u > 2) u = 2;
-	if (n == 0) snprintf(out, 12, "0%s%s", sp, "Kbps");
+	if (n == 0) snprintf(out, 12, "0%s%s", sp, "KB/s");
 	else if (n < 100) snprintf(out, 12, "%u.%u%s%s", (unsigned)(n / 10), (unsigned)(n % 10), sp, unit[u]);
 	else if (n < 1000) snprintf(out, 12, "%u%s%s", (unsigned)((n + 5) / 10), sp, unit[u]);
 	else snprintf(out, 12, "%u%s%s", (unsigned)(((n + 50) / 100) * 10), sp, unit[u]);
@@ -450,9 +450,9 @@ void tv_title_row(char *out, size_t n, const tv_state *st, int w)
 {
 	char up[16], dn[16], left[64], right[64];
 	int spaced = w >= 64;
-	tv_fmt_bits(up, st->up_bps, spaced);
-	tv_fmt_bits(dn, st->down_bps, spaced);
-	/* two fixed width fields: the arrows and the units never move, the number is right aligned inside its field (8 characters "888 Kbps" at 64 columns, 7 characters "888Kbps" in the tight modes) */
+	tv_fmt_rate(up, st->up_rate, spaced);
+	tv_fmt_rate(dn, st->down_rate, spaced);
+	/* two fixed width fields: the arrows and the units never move, the number is right aligned inside its field (8 characters "888 KB/s" at 64 columns, 7 characters "888KB/s" in the tight modes) */
 	int fw = spaced ? 8 : 7;
 	snprintf(right, sizeof(right), TV_UP "%s%*s " TV_DOWN "%s%*s", spaced ? " " : "", fw, up, spaced ? " " : "", fw, dn);
 	snprintf(left, sizeof(left), "gcremote v%s%s", st->version ? st->version : "", st->build_mark ? st->build_mark : "");

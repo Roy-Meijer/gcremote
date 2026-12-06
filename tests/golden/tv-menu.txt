@@ -1,5 +1,5 @@
 # menu 32x16 update 0 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-5/13        START:save  B:back|
 |
 |
@@ -17,7 +17,7 @@
  {D}|
 # rows=16 log_rows=0 back=0 status=0/0 menu=5/13
 # menu 32x16 update 1 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-4/13        START:save  B:back|
 |
 |
@@ -35,7 +35,7 @@
  {D}update|
 # rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu 32x14 update 0 32x14
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-3/13        START:save  B:back|
 |
 |
@@ -51,7 +51,7 @@
  {D}|
 # rows=14 log_rows=0 back=0 status=0/0 menu=3/13
 # menu 32x14 update 1 32x14
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-2/13        START:save  B:back|
 |
 |
@@ -67,7 +67,7 @@
  {D}update|
 # rows=14 log_rows=0 back=0 status=0/0 menu=2/13
 # menu 32x19 update 0 32x19
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-8/13        START:save  B:back|
 |
 |
@@ -88,7 +88,7 @@
  {D}|
 # rows=19 log_rows=0 back=0 status=0/0 menu=8/13
 # menu 32x19 update 1 32x19
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-7/13        START:save  B:back|
 |
 |
@@ -109,7 +109,7 @@
  {D}update|
 # rows=19 log_rows=0 back=0 status=0/0 menu=7/13
 # menu 64x32 update 0 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Setup                                         START:save  B:back|
 |
 {T}>{D} {L}FTP                       {G}On|
@@ -143,7 +143,7 @@
  {D}|
 # rows=32 log_rows=0 back=0 status=0/0 menu=24/13
 # menu 64x32 update 1 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Setup                                         START:save  B:back|
 |
 {T}>{D} {V}Install v0.2 available|
@@ -177,7 +177,7 @@
  {D}update|
 # rows=32 log_rows=0 back=0 status=0/0 menu=23/13
 # menu scrolled 1 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}2-5/13        START:save  B:back|
 |
 |
@@ -195,7 +195,7 @@
  {D}update|
 # rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu scrolled 4 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}5-8/13        START:save  B:back|
 |
 |
@@ -213,7 +213,7 @@
  {D}update|
 # rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu scrolled 999 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}10-13/13      START:save  B:back|
 |
 |
@@ -231,7 +231,7 @@
  {D}update|
 # rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu 2 row message 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-4/13        START:save  B:back|
  {O}Put address, netmask and|
  {O}gateway in config.ini first|
@@ -249,7 +249,7 @@
  {D}update|
 # rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu transfers running notice 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-4/13        START:save  B:back|
  {O}Transfers or saves running, try|
  {O}again later|
@@ -267,7 +267,7 @@
  {D}update|
 # rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu confirm 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-4/13        START:save  B:back|
 |
 |
@@ -285,7 +285,7 @@
  {D}update|
 # rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu cursor on the margin row 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}4-7/13        START:save  B:back|
 |
 |
@@ -303,7 +303,7 @@
  {D}|
 # rows=16 log_rows=0 back=0 status=0/0 menu=4/13
 # menu help first row 32x16 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-5/13        START:save  B:back|
 |
 |
@@ -321,7 +321,7 @@
  {D}ftp.enabled|
 # rows=16 log_rows=0 back=0 status=0/0 menu=5/13
 # menu help first row other 32x19
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-8/13        START:save  B:back|
 |
 |
@@ -342,7 +342,7 @@
  {D}ftp.enabled|
 # rows=19 log_rows=0 back=0 status=0/0 menu=8/13
 # menu help first row other 40x20
-{T}gcremote v0.1+         {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+         {^}880KB/s {v}890KB/s|
 {K}1-9/13                START:save  B:back|
 |
 |
@@ -364,7 +364,7 @@
  {D}ftp.enabled|
 # rows=20 log_rows=0 back=0 status=0/0 menu=9/13
 # menu help first row 64x32 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Setup                                         START:save  B:back|
 |
 {T}>{D} {L}FTP                       {D}Off|

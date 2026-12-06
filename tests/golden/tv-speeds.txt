@@ -1,5 +1,5 @@
 # speeds 32x16 up 0 down 0 32x16
-{T}gcremote v0.1+ {^}  0Kbps {v}  0Kbps|
+{T}gcremote v0.1+ {^}  0KB/s {v}  0KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -9,8 +9,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 32x16 up 0 down 888000 32x16
-{T}gcremote v0.1+ {^}  0Kbps {v}890Kbps|
+# speeds 32x16 up 0 down 909312 32x16
+{T}gcremote v0.1+ {^}  0KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -20,8 +20,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 32x16 up 2100000 down 2100000 32x16
-{T}gcremote v0.1+ {^}2.1Mbps {v}2.1Mbps|
+# speeds 32x16 up 2202010 down 2202010 32x16
+{T}gcremote v0.1+ {^}2.1MB/s {v}2.1MB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -31,8 +31,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 32x16 up 880000 down 880000 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}880Kbps|
+# speeds 32x16 up 901120 down 901120 32x16
+{T}gcremote v0.1+ {^}880KB/s {v}880KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -42,8 +42,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 32x16 up 888000 down 888000 32x16
-{T}gcremote v0.1+ {^}890Kbps {v}890Kbps|
+# speeds 32x16 up 909312 down 909312 32x16
+{T}gcremote v0.1+ {^}890KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -53,8 +53,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 32x16 up 12000000 down 12000000 32x16
-{T}gcremote v0.1+ {^} 12Mbps {v} 12Mbps|
+# speeds 32x16 up 12582912 down 12582912 32x16
+{T}gcremote v0.1+ {^} 12MB/s {v} 12MB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -64,8 +64,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 32x16 up 100000000 down 100000000 32x16
-{T}gcremote v0.1+ {^}100Mbps {v}100Mbps|
+# speeds 32x16 up 104857600 down 104857600 32x16
+{T}gcremote v0.1+ {^}100MB/s {v}100MB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -75,8 +75,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 32x16 up 1000000000 down 1000000000 32x16
-{T}gcremote v0.1+ {^}1.0Gbps {v}1.0Gbps|
+# speeds 32x16 up 1073741824 down 1073741824 32x16
+{T}gcremote v0.1+ {^}1.0GB/s {v}1.0GB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -87,7 +87,7 @@
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # speeds 36x16 up 0 down 0 36x16
-{T}gcremote v0.1+     {^}  0Kbps {v}  0Kbps|
+{T}gcremote v0.1+     {^}  0KB/s {v}  0KB/s|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -97,8 +97,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                            |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 36x16 up 0 down 888000 36x16
-{T}gcremote v0.1+     {^}  0Kbps {v}890Kbps|
+# speeds 36x16 up 0 down 909312 36x16
+{T}gcremote v0.1+     {^}  0KB/s {v}890KB/s|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -108,8 +108,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                            |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 36x16 up 2100000 down 2100000 36x16
-{T}gcremote v0.1+     {^}2.1Mbps {v}2.1Mbps|
+# speeds 36x16 up 2202010 down 2202010 36x16
+{T}gcremote v0.1+     {^}2.1MB/s {v}2.1MB/s|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -119,8 +119,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                            |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 36x16 up 880000 down 880000 36x16
-{T}gcremote v0.1+     {^}880Kbps {v}880Kbps|
+# speeds 36x16 up 901120 down 901120 36x16
+{T}gcremote v0.1+     {^}880KB/s {v}880KB/s|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -130,8 +130,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                            |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 36x16 up 888000 down 888000 36x16
-{T}gcremote v0.1+     {^}890Kbps {v}890Kbps|
+# speeds 36x16 up 909312 down 909312 36x16
+{T}gcremote v0.1+     {^}890KB/s {v}890KB/s|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -141,8 +141,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                            |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 36x16 up 12000000 down 12000000 36x16
-{T}gcremote v0.1+     {^} 12Mbps {v} 12Mbps|
+# speeds 36x16 up 12582912 down 12582912 36x16
+{T}gcremote v0.1+     {^} 12MB/s {v} 12MB/s|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -152,8 +152,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                            |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 36x16 up 100000000 down 100000000 36x16
-{T}gcremote v0.1+     {^}100Mbps {v}100Mbps|
+# speeds 36x16 up 104857600 down 104857600 36x16
+{T}gcremote v0.1+     {^}100MB/s {v}100MB/s|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -163,8 +163,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                            |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 36x16 up 1000000000 down 1000000000 36x16
-{T}gcremote v0.1+     {^}1.0Gbps {v}1.0Gbps|
+# speeds 36x16 up 1073741824 down 1073741824 36x16
+{T}gcremote v0.1+     {^}1.0GB/s {v}1.0GB/s|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -175,7 +175,7 @@
 {K}Activity                            |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # speeds 40x16 up 0 down 0 40x16
-{T}gcremote v0.1+         {^}  0Kbps {v}  0Kbps|
+{T}gcremote v0.1+         {^}  0KB/s {v}  0KB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -185,8 +185,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                                |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 40x16 up 0 down 888000 40x16
-{T}gcremote v0.1+         {^}  0Kbps {v}890Kbps|
+# speeds 40x16 up 0 down 909312 40x16
+{T}gcremote v0.1+         {^}  0KB/s {v}890KB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -196,8 +196,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                                |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 40x16 up 2100000 down 2100000 40x16
-{T}gcremote v0.1+         {^}2.1Mbps {v}2.1Mbps|
+# speeds 40x16 up 2202010 down 2202010 40x16
+{T}gcremote v0.1+         {^}2.1MB/s {v}2.1MB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -207,8 +207,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                                |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 40x16 up 880000 down 880000 40x16
-{T}gcremote v0.1+         {^}880Kbps {v}880Kbps|
+# speeds 40x16 up 901120 down 901120 40x16
+{T}gcremote v0.1+         {^}880KB/s {v}880KB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -218,8 +218,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                                |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 40x16 up 888000 down 888000 40x16
-{T}gcremote v0.1+         {^}890Kbps {v}890Kbps|
+# speeds 40x16 up 909312 down 909312 40x16
+{T}gcremote v0.1+         {^}890KB/s {v}890KB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -229,8 +229,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                                |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 40x16 up 12000000 down 12000000 40x16
-{T}gcremote v0.1+         {^} 12Mbps {v} 12Mbps|
+# speeds 40x16 up 12582912 down 12582912 40x16
+{T}gcremote v0.1+         {^} 12MB/s {v} 12MB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -240,8 +240,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                                |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 40x16 up 100000000 down 100000000 40x16
-{T}gcremote v0.1+         {^}100Mbps {v}100Mbps|
+# speeds 40x16 up 104857600 down 104857600 40x16
+{T}gcremote v0.1+         {^}100MB/s {v}100MB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -251,8 +251,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D} {Q:s}0/4{G} SMB{D} {Q:f}0/3{L} FTP|
 {K}Activity                                |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 40x16 up 1000000000 down 1000000000 40x16
-{T}gcremote v0.1+         {^}1.0Gbps {v}1.0Gbps|
+# speeds 40x16 up 1073741824 down 1073741824 40x16
+{T}gcremote v0.1+         {^}1.0GB/s {v}1.0GB/s|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -263,7 +263,7 @@
 {K}Activity                                |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # speeds 64x16 up 0 down 0 64x16
-{T}gcremote v0.1+                             {^}   0 Kbps {v}   0 Kbps|
+{T}gcremote v0.1+                             {^}   0 KB/s {v}   0 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -273,8 +273,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 64x16 up 0 down 888000 64x16
-{T}gcremote v0.1+                             {^}   0 Kbps {v} 890 Kbps|
+# speeds 64x16 up 0 down 909312 64x16
+{T}gcremote v0.1+                             {^}   0 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -284,8 +284,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 64x16 up 2100000 down 2100000 64x16
-{T}gcremote v0.1+                             {^} 2.1 Mbps {v} 2.1 Mbps|
+# speeds 64x16 up 2202010 down 2202010 64x16
+{T}gcremote v0.1+                             {^} 2.1 MB/s {v} 2.1 MB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -295,8 +295,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 64x16 up 880000 down 880000 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 880 Kbps|
+# speeds 64x16 up 901120 down 901120 64x16
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 880 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -306,8 +306,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 64x16 up 888000 down 888000 64x16
-{T}gcremote v0.1+                             {^} 890 Kbps {v} 890 Kbps|
+# speeds 64x16 up 909312 down 909312 64x16
+{T}gcremote v0.1+                             {^} 890 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -317,8 +317,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 64x16 up 12000000 down 12000000 64x16
-{T}gcremote v0.1+                             {^}  12 Mbps {v}  12 Mbps|
+# speeds 64x16 up 12582912 down 12582912 64x16
+{T}gcremote v0.1+                             {^}  12 MB/s {v}  12 MB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -328,8 +328,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 64x16 up 100000000 down 100000000 64x16
-{T}gcremote v0.1+                             {^} 100 Mbps {v} 100 Mbps|
+# speeds 64x16 up 104857600 down 104857600 64x16
+{T}gcremote v0.1+                             {^} 100 MB/s {v} 100 MB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -339,8 +339,8 @@
 {D}Clients {Q:h}0/2{S} SSH{D}  {Q:s}0/4{G} SMB{D}  {Q:f}0/3{L} FTP|
 {K}Activity                                                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
-# speeds 64x16 up 1000000000 down 1000000000 64x16
-{T}gcremote v0.1+                             {^} 1.0 Gbps {v} 1.0 Gbps|
+# speeds 64x16 up 1073741824 down 1073741824 64x16
+{T}gcremote v0.1+                             {^} 1.0 GB/s {v} 1.0 GB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|

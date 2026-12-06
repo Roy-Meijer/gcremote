@@ -1,5 +1,5 @@
 # log 200 back 0 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}187-200/200              B: back|
  {Q:f}2{D} {V}entry 187|
  {D}>{V} FTP: entry 188|
@@ -17,7 +17,7 @@
  {D}>{V} FTP: entry 200|
 # rows=16 log_rows=14 back=0 status=0/0 menu=0/0
 # log 200 back 50 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}137-150/200              B: back|
  {Q:f}2{D} {V}entry 137|
  {D}>{V} FTP: entry 138|
@@ -35,7 +35,7 @@
  {D}>{V} FTP: entry 150|
 # rows=16 log_rows=14 back=50 status=0/0 menu=0/0
 # log 200 back 9999 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1-14/200                 B: back|
  {Q:f}2{D} {V}entry 1|
  {D}>{V} FTP: entry 2|
@@ -53,7 +53,7 @@
  {D}>{V} FTP: entry 14|
 # rows=16 log_rows=14 back=186 status=0/0 menu=0/0
 # log 1500 back 0 (4 digit counts) 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}1487-1500/1500           B: back|
  {Q:f}1{D} {V}entry number 1487|
  {Q:f}1{D} {V}entry number 1488|
@@ -71,7 +71,7 @@
  {Q:f}1{D} {V}entry number 1500|
 # rows=16 log_rows=14 back=0 status=0/0 menu=0/0
 # log 64x32 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Log  171-200/200                                         B: back|
  {Q:f}2{D} {V}entry 171|
  {D}>{V} FTP: entry 172|
@@ -105,12 +105,12 @@
  {D}>{V} FTP: entry 200|
 # rows=32 log_rows=30 back=0 status=0/0 menu=0/0
 # log empty 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                         B: back|
 {D}No log entries|
 # rows=3 log_rows=14 back=0 status=0/0 menu=0/0
 # log with the settings page open 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}              START:save  B:back|
 |
 |

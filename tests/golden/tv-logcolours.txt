@@ -1,5 +1,5 @@
 # logcolours 32 32x60
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}                         B: back|
  {Q:s}1{D} {V}opened /games/a.iso|
  {Q:f}2{D} {V}STOR /x OK|
@@ -31,7 +31,7 @@
  {D}>{V} bytes ??? done|
 # rows=30 log_rows=46 back=0 status=0/0 menu=0/0
 # logcolours 64 64x40
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Log                                                      B: back|
  {Q:s}1{D} {V}opened /games/a.iso|
  {Q:f}2{D} {V}STOR /x OK|

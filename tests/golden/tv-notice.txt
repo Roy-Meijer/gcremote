@@ -1,5 +1,5 @@
 # notice 32 0 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -11,7 +11,7 @@
 {K}Activity                        |
 # rows=10 log_rows=6 back=0 status=0/0 menu=0/0
 # notice 32 1 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2-a-very-long avail   |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -23,7 +23,7 @@
 {K}Activity                        |
 # rows=10 log_rows=6 back=0 status=0/0 menu=0/0
 # notice 32 2 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2-a-very-long-tag-name|
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -35,7 +35,7 @@
 {K}Activity                        |
 # rows=10 log_rows=6 back=0 status=0/0 menu=0/0
 # notice 64 0 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -47,7 +47,7 @@
 {K}Activity                                                        |
 # rows=10 log_rows=22 back=0 status=0/0 menu=0/0
 # notice 64 1 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2-a-very-long available                               |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -59,7 +59,7 @@
 {K}Activity                                                        |
 # rows=10 log_rows=22 back=0 status=0/0 menu=0/0
 # notice 64 2 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2-a-very-long-tag-name-of-40-characters available     |
 {D}Host    {V}gamecube{D} (DHCP)|

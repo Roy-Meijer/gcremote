@@ -1,5 +1,5 @@
 # idle64x32 64x32
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|

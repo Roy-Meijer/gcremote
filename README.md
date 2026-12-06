@@ -58,10 +58,10 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
   - **The save** is read when the cartridge goes in and kept in memory, so copying it is instant.
     Copy a `.sav` into the folder, under any name, and it is written to the cartridge (the size must match);
     deleting it clears it. The old save is backed up first, the new one is read back from the cartridge and
-    compared, and if that goes wrong the old one is put back. Writing a save to a Game Boy cartridge takes
-    about a minute for 32 KB, so a copy may seem to hang at 100% for that long.
-  - **The ROM** is read from the cartridge every time you copy it: 16 MB takes about 2 minutes in the Player
-    and about 18 over the cable, a Game Boy game a little over 2 minutes per MB. While the cartridge stays in, the last ROM read may
+    compared, and if that goes wrong the old one is put back. Writing a save to a Game Boy cartridge runs at
+    about 0.5 KB/s (a minute for 32 KB), so a copy may seem to hang at 100% for that long.
+  - **The ROM** is read from the cartridge every time you copy it: about 160 KB/s in the Player (16 MB in under
+    2 minutes), 14 KB/s over the cable and 7.3 KB/s for a Game Boy game. While the cartridge stays in, the last ROM read may
     stay in memory for the next copy. With `cache_roms = on` it is kept on the card gcremote was started from,
     so the next copy is fast.
   - **Game Boy cartridges** need the Player in Game Boy mode before the cartridge goes in: start gcremote
@@ -119,10 +119,10 @@ console is the limit, not the network). Times include opening and closing the fi
 | SD2SP2 | 2.1 MB/s | SMB 1.6 / 1.1 MB/s, FTP 1.8 / 1.4 MB/s, SFTP and SCP 0.8 / 0.7 MB/s |
 | SD Gecko in slot A | 2.1 MB/s | uploads about 0.25 MB/s: slot A shares its bus with the network adapter |
 | Disc | 2 MB/s (a 1.4 GB disc in about 12 minutes) | as fast as the card it is copied to allows |
-| Memory card | 1.5 MB/s (`card.raw` of a 59-block card in 0.3 s) | writing a save: about 3 s for 7 blocks, checked afterwards |
-| GBA cartridge in the Game Boy Player | 10 MB/min (8 MB in 50 s) | the save is read when the cartridge goes in, so copying it is instant |
-| Game Boy cartridge in the Game Boy Player | 2.3 minutes per MB (2 MB in 4 min 40 s; a second copy comes from memory in seconds) | the same |
-| GBA on the link cable | 0.9 MB/min (8 MB in 9.5 minutes) | the same |
+| Memory card | 190 blocks/s (1.5 MB/s; `card.raw` of a 59-block card in 0.3 s) | writing a save: about 2.3 blocks/s (19 KB/s; 7 blocks in 3 s), checked afterwards |
+| GBA cartridge in the Game Boy Player | 160 KB/s (8 MB in 50 s) | the save is read when the cartridge goes in, so copying it is instant |
+| Game Boy cartridge in the Game Boy Player | 7.3 KB/s (2 MB in 4 min 40 s; a second copy comes from memory in seconds) | the same |
+| GBA on the link cable | 14 KB/s (8 MB in 9.5 minutes) | the same |
 
 Copies on the console: FlippyDrive to an SD card 16 MB in 8 to 10 s. The first FlippyDrive access after the
 disc drive had the bus waits about 4 s while the drive stops its motor and hands the bus over.

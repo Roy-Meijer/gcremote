@@ -51,7 +51,7 @@ static void di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-06c"
+#define BUILD         "2026-12-06d"
 #define VERSION       "0.1"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -3290,16 +3290,16 @@ static void draw_screen(void)
 	st->log = copy;
 	{                                                                /* the speeds: the average of the last second, worked out once a second (5.3) */
 		static u32 net_t0, net_tx0, net_rx0;
-		static unsigned up_bps, down_bps;
+		static unsigned up_rate, down_rate;
 		u32 t = now_ms(), tx = atomic_load(&net_tx_bytes), rx = atomic_load(&net_rx_bytes);
 		if (!net_t0) { net_t0 = t ? t : 1; net_tx0 = tx; net_rx0 = rx; }
 		else if (t - net_t0 >= 1000) {
 			u32 dt = t - net_t0;
-			up_bps = (unsigned)((u64)(tx - net_tx0) * 8000 / dt);
-			down_bps = (unsigned)((u64)(rx - net_rx0) * 8000 / dt);
+			up_rate = (unsigned)((u64)(tx - net_tx0) * 1000 / dt);
+			down_rate = (unsigned)((u64)(rx - net_rx0) * 1000 / dt);
 			net_t0 = t; net_tx0 = tx; net_rx0 = rx;
 		}
-		st->up_bps = up_bps; st->down_bps = down_bps;
+		st->up_rate = up_rate; st->down_rate = down_rate;
 	}
 	st->menu_restart = menu_open && menu_needs_restart();
 	if (zone_item >= 0) st->zone = &zone;

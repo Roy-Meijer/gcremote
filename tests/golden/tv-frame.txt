@@ -1,5 +1,5 @@
 # frame cols 32 err 0 warn 0 blink 0 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -16,7 +16,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 0 warn 0 blink 1 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -33,7 +33,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 0 warn 1 blink 0 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -50,7 +50,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 0 warn 1 blink 1 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   {W}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -67,7 +67,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 1 warn 0 blink 0 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -84,7 +84,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 1 warn 0 blink 1 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   {E}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -101,7 +101,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 1 warn 1 blink 0 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -118,7 +118,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 1 warn 1 blink 1 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   {E}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -135,7 +135,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 64 err 0 warn 0 blink 0 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -153,7 +153,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 0 warn 0 blink 1 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -171,7 +171,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 0 warn 1 blink 0 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -189,7 +189,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 0 warn 1 blink 1 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               {W}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -207,7 +207,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 1 warn 0 blink 0 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -225,7 +225,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 1 warn 0 blink 1 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               {E}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -243,7 +243,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 1 warn 1 blink 0 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -261,7 +261,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 1 warn 1 blink 1 64x16
-{T}gcremote v0.1+                             {^} 880 Kbps {v} 890 Kbps|
+{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
 {K}Home                               {E}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|

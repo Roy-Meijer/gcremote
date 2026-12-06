@@ -1,5 +1,5 @@
 # status release 32x40
-{T}gcremote v0.1  {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1  {^}880KB/s {v}890KB/s|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -28,7 +28,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # status release bottom 32x16
-{T}gcremote v0.1  {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1  {^}880KB/s {v}890KB/s|
 {K}8-21/25   X:log  Z:clear  B:back|
    {G}memcard-a   {V}0 bytes|
    {O}sdcard-b    {O}unsupported|

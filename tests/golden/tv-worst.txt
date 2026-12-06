@@ -1,5 +1,5 @@
 # worst (D1 only) 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -17,7 +17,7 @@
    {V}abcdefghijklmnopqrstuvwxyz|
 # rows=16 log_rows=4 back=0 status=0/0 menu=0/0
 # worst-ssh 32x16
-{T}gcremote v0.1+ {^}880Kbps {v}890Kbps|
+{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}Host    {V}gamecube{D} (DHCP)|

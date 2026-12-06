@@ -311,7 +311,7 @@ static tv_state picture(const tv_geom *g)
 	st.cols = g->cols; st.rows = g->rows; st.version = "0.1"; st.build_mark = "+"; st.git_hash = "a1b2c3d";
 	st.net_ready = 1; st.status = ""; st.ip = "192.168.1.23"; st.host = "gamecube"; st.dhcp = st.netbios = st.smb = st.ftp = st.ssh = 1; st.ssh_state = 1;
 	st.ftp_max = 3; st.ssh_max = 2; st.smb_max = 4; st.ftp_n = 2; st.ssh_n = 1; st.smb_n = 1;
-	st.up_bps = 880000; st.down_bps = 888000; st.update_tag = "v0.2"; st.ssh_key = "SHA256:abcdef0123456789abcdef0123456789abcdef01234";
+	st.up_rate = 901120; st.down_rate = 909312; st.update_tag = "v0.2"; st.ssh_key = "SHA256:abcdef0123456789abcdef0123456789abcdef01234";
 	st.nfolders = 5;
 	for (int i = 0; i < 5; i++) { st.folders[i].name = names[i]; st.folders[i].free_bytes = -1; }
 	picbuf[0] = 0;

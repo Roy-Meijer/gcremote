@@ -83,7 +83,7 @@ typedef struct {
 	const char *ip, *host; int dhcp, netbios, smb, ftp, ssh, ssh_state;
 	int nfolders; tv_folder folders[TV_MAX_FOLDERS];
 	int ftp_n, ftp_max, ssh_n, ssh_max, smb_n, smb_max;
-	unsigned up_bps, down_bps;                 /* bits per second sent / received over the last second */
+	unsigned up_rate, down_rate;               /* bytes per second sent / received over the last second */
 	const char *log;                           /* whole log, oldest first, '\n' between entries, two prefix bytes each */
 	int back;                                  /* entries scrolled back on the log page */
 	int err_new, warn_new, blink;              /* the box behind X:status (5.8) */
@@ -125,7 +125,7 @@ typedef struct {
 void tv_layout(const tv_state *st, tv_screen *out);
 
 /* ---- pure helpers (tested) ---- */
-void tv_fmt_bits(char *out, unsigned long long bps, int spaced);     /* "880Kbps", spaced "880 Kbps"; out at least 12 bytes */
+void tv_fmt_rate(char *out, unsigned long long rate, int spaced);    /* bytes per second: "880KB/s", spaced "880 KB/s" (1 KB = 1024 bytes); out at least 12 bytes */
 void tv_fmt_uptime(char *out, unsigned secs);                        /* "3d 03:12:09" or "1:01:01"; out at least 16 */
 void tv_fmt_size(char out[24], long long bytes);                     /* "830 MB", "12.4 GB", "" when unknown */
 const char *tv_adapter_name(const char *ifname);
