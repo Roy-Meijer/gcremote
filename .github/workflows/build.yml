@@ -38,8 +38,13 @@ jobs:
             dkp-pacman -Q $(cut -d" " -f1 tools/ci-versions.txt) > /tmp/have.txt
             diff -u tools/ci-versions.txt /tmp/have.txt || { echo "the toolchain image is not the pinned one"; exit 1; }
             arm=$($DEVKITPRO/devkitARM/bin/arm-none-eabi-gcc -dumpversion); [ "$arm" = 16.1.0 ] || { echo "devkitARM gcc $arm, not 16.1.0"; exit 1; }
-            make -C lib/libogc2 -j$(nproc) install > /tmp/libogc2.log 2>&1 || { tail -40 /tmp/libogc2.log; exit 1; }
-            echo "libogc2 $(git -C lib/libogc2 rev-parse --short HEAD) built and installed"
+            git config --global --add safe.directory "*"
+            # libogc2 at the commit the lib/libogc2 submodule points to, from a full clone (its Makefile reads .git/HEAD
+            # and counts the commits for its version string; a submodule has no .git folder)
+            OGC=$(git rev-parse HEAD:lib/libogc2)
+            git clone -q https://github.com/extremscorner/libogc2 /tmp/libogc2 && git -C /tmp/libogc2 checkout -q $OGC
+            make -C /tmp/libogc2 -j$(nproc) install > /tmp/libogc2.log 2>&1 || { tail -40 /tmp/libogc2.log; exit 1; }
+            echo "libogc2 $(git -C /tmp/libogc2 describe --always) ($(git -C /tmp/libogc2 rev-list --count HEAD) commits) built and installed"
             rm -f gcremote.dol gcremote.elf
             make dist 2>&1 | tee /tmp/build.log
             if grep -E "error:|warning:|undefined reference" /tmp/build.log; then echo "the build has errors or warnings"; exit 1; fi
