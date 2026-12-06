@@ -116,7 +116,7 @@ static void draw_screen(void);
 static settings cfg = {
 	.dhcp = 1, .address = "192.168.1.250", .netmask = "255.255.255.0", .gateway = "192.168.1.1",
 	.ftp = 1, .ssh = 1, .smb = 1, .smb_guest = 1, .netbios = 1, .clock_sync = 1, .save_backup = 1, .disc = 1,
-	.save_keep = 20, .update_mode = UPD_PROMPT,
+	.save_keep = 20, .rom_cache = 1, .update_mode = UPD_PROMPT,
 	.analog_mode = VID_AUTO, .digital_mode = VID_480P, .analog_margin = 5, .digital_margin = 1,
 };
 

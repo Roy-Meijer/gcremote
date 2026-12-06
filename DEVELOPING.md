@@ -77,6 +77,8 @@ The artwork in `package/hero.png` is the visual reference. `source/theme.h` supp
 TV renderer and the SSH prompt, with darker mint bars on TV. Keep warning/error colours and service markers distinct.
 Do not send terminal colours in SSH exec output.
 
+Regenerate the hero, Depot banner and launcher banner together with `python3 tools/make_banner.py package`.
+
 ## Adding a TV setting
 
 Add its label, section/key, editor kind and help to `menu_items[]` in `source/main.c`. Start the help with

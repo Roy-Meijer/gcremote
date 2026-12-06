@@ -70,7 +70,7 @@ save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
 new = bytes((i * 3 + 7) & 0xFF for i in range(0x8000))
 
 # ---- an MBC1 cartridge with a 32 KB save ----
-run, p, f = start(0x03, save, env={"GCREMOTE_TEST_WRITE_MS": "650"})
+run, p, f = start(0x03, save, extra_ini="[backup]\ncache_roms = off\n", env={"GCREMOTE_TEST_WRITE_MS": "650"})
 names = sorted(f.nlst(("/" + D.GBPLAYER)))
 check("the cartridge shows as .gb and .sav", names == ["TESTGB.gb", "TESTGB.sav"], names)
 check("the save reads as it is on the cartridge", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == save)

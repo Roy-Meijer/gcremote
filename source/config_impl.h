@@ -495,7 +495,11 @@ static void conf_init(void)
 	}
 	ST_UNLOCK();
 	int home = data_dev;
-	if (home < 0) { log_info(LS_SETTINGS, "no device, using the defaults"); return; }
+	if (home < 0) {
+		cfg.rom_cache = 0;
+		log_info(LS_SETTINGS, "no device, using the defaults without ROM caching");
+		return;
+	}
 	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].folder);
 	if (launch_dev >= 0 && home == launch_dev) log_info(LS_SETTINGS, "on %s, the device gcremote was started from%s", conf_card, found ? "" : " (new)");
 	else if (launch_dev < 0) log_info(LS_SETTINGS, "gcremote was started without a device name (network, or a loader that gives none), using %s", conf_card);

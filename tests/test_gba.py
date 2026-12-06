@@ -14,7 +14,7 @@ def check(n, c, d=""):
 
 run = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
 os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
-open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[backup]\ncache_roms = on\nsave_backups_kept = 2\n")
+open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[backup]\nsave_backups_kept = 2\n")
 import gbahdr
 import devnames as D
 hdr = gbahdr.make()
@@ -39,7 +39,7 @@ check("save read", get(f, "/gbalink-2/TESTGAME [ATSE01].sav") == save)
 
 check("ROM dumped while it is read", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom)
 cache = os.path.join(run, "flippyroot", ".gcremote", "gba")
-check("dump kept on the card", any(n.endswith(".gba") and os.path.getsize(os.path.join(cache, n)) == len(rom) for n in os.listdir(cache)), os.listdir(cache))
+check("dump kept on the card by default", any(n.endswith(".gba") and os.path.getsize(os.path.join(cache, n)) == len(rom) for n in os.listdir(cache)), os.listdir(cache))
 check("ROM read again from the card, no new dump", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 1, cable())
 result, traffic = signed_copy(PORT + 3, r"gbalink-2\TESTGAME [ATSE01].gba", D.SDCARD_A + r"\cached.gba")
 cached = Path(run, "sda:", "cached.gba")
@@ -116,9 +116,10 @@ except subprocess.TimeoutExpired: p.kill()
 t = open(os.path.join(run, "server.log"), errors="replace").read()
 check("server clean", "Sanitizer" not in t and "runtime error" not in t, t[-500:])
 
-# cache_roms = off (the default): nothing on the card, every copy reads the cartridge
+# cache_roms = off: nothing is kept on the card
 run = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
-os.makedirs(os.path.join(run, "flippyroot")); os.mkdir(os.path.join(run, "sda:"))
+os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
+Path(run, "flippyroot", ".gcremote", "config.ini").write_text("[backup]\ncache_roms = off\n")
 open(os.path.join(run, "gba.rom"), "wb").write(rom)
 open(os.path.join(run, "gba.sav"), "wb").write(save)
 log = open(os.path.join(run, "server.log"), "wb")
@@ -157,6 +158,26 @@ try: p.wait(8)
 except subprocess.TimeoutExpired: p.kill()
 t = open(os.path.join(run, "server.log"), errors="replace").read()
 check("server clean (cache off)", "Sanitizer" not in t and "runtime error" not in t, t[-500:])
+
+# Booting without any storage still permits ROM downloads.
+run = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
+Path(run, "gba.rom").write_bytes(rom)
+Path(run, "gba.sav").write_bytes(save)
+with open(os.path.join(run, "server.log"), "wb") as log:
+    p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
+                         env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+    try:
+        time.sleep(3)
+        with ftplib.FTP() as f:
+            f.connect("127.0.0.1", PORT, timeout=60); f.login("a", "b")
+            check("no storage: ROM read from the cartridge", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom)
+    finally:
+        p.terminate()
+        try: p.wait(8)
+        except subprocess.TimeoutExpired: p.kill(); p.wait()
+check("no storage: caching skipped and server clean",
+      "no device, using the defaults without ROM caching" in (t := server_text()) and
+      "Sanitizer" not in t and "runtime error" not in t, t[-500:])
 
 # the payload's rules for waiting for a cartridge (gba/watch.h) and its screen (gba/ui.h), on the host
 hd = tempfile.mkdtemp(prefix="gbawatch.", dir=PARENT)

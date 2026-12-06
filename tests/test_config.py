@@ -52,7 +52,7 @@ gc = os.path.join(s.run, "flippyroot", ".gcremote")
 check("old files removed", not os.path.exists(os.path.join(gc, "config.txt")) and not os.path.exists(os.path.join(gc, "ssh_password")))
 example = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "package", "config-example.ini"), "rb").read()
 check("the config-example.ini written at start is the file in package/", open(os.path.join(gc, "config-example.ini"), "rb").read() == example)
-check("config.ini explains itself", "[backup]" in ini and "autobackup_saves = on" in ini and "; before a save is replaced" in ini, ini)
+check("config.ini explains itself", "[backup]" in ini and "autobackup_saves = on" in ini and "cache_roms = on" in ini and "; before a save is replaced" in ini, ini)
 try: ftp("a", "wrong"); check("FTP refuses a wrong password", False)
 except ftplib.error_perm as e: check("FTP refuses a wrong password", "530" in str(e), str(e))
 try:
@@ -144,7 +144,7 @@ s.stop()
 old = "[network]\nname = cube7\n\n[memcard]\nreplace = off\n\n[ftp]\nenabled = off ; mine\n"
 s = Server(ini=old); ini = s.ini()
 check("upgrade: the user's values and comments are kept", "name = cube7" in ini and "enabled = off ; mine" in ini and "replace = off" in ini, ini)
-check("upgrade: a new setting comes with its explanation", "; store a copy of cartridge ROMs" in ini and "cache_roms = off" in ini, ini)
+check("upgrade: a new setting comes with its explanation", "; store a copy of cartridge ROMs" in ini and "cache_roms = on" in ini, ini)
 check("upgrade: said in the log", "new settings added to config.ini" in s.text(), s.text()[-500:])
 ex = open(os.path.join(s.run, "flippyroot", ".gcremote", "config-example.ini")).read()
 check("config-example.ini shows the current defaults", "autobackup_saves = on" in ex and "[gameboy]" not in ex, ex[:200])
@@ -184,9 +184,9 @@ check("an old fast_driver key is ignored: the program starts and the password st
 s.stop()
 
 # a setting that is new since the last default is added, once, with its explanation and without blank lines between
-prev = first.replace("cache_roms = off\n", "").replace("; store a copy of cartridge ROMs for faster repeat downloads\n", "").replace(";   Off: read the cartridge again for each download\n", "")
+prev = first.replace("cache_roms = on\n", "").replace("; store a copy of cartridge ROMs for faster repeat downloads\n", "").replace(";   Off: read the cartridge again for each download\n", "")
 s = Server(ini=prev, files={"config.default": prev + "# marker\n"}); ini = s.ini()
-check("a setting new since the last default is added", "cache_roms = off" in ini and "; store a copy of cartridge ROMs" in ini, ini)
+check("a setting new since the last default is added", "cache_roms = on" in ini and "; store a copy of cartridge ROMs" in ini, ini)
 check("added next to its neighbours, no blank line between", "\n\ncache_roms" not in ini and "\n\n; store a copy of cartridge ROMs" not in ini, ini)
 s.stop()
 # a config.ini too big to be read whole is left alone
@@ -195,10 +195,13 @@ s = Server(ini=big)
 check("a too big config.ini is not rewritten", s.ini() == big and "too big" in s.text(), s.text()[-300:])
 s.stop()
 # an untouched older default is replaced by the new default
-older = "[ftp]\nenabled = on\n\n[smb]\nenabled = on\n"
+older = first.replace("cache_roms = on\n", "cache_roms = off\n")
 s = Server(ini=older, files={"config.default": older}); ini = s.ini()
-check("an unchanged older default becomes the new default", "cache_roms = off" in ini and "autobackup_saves = on" in ini and ini == open(os.path.join(s.run, "flippyroot", ".gcremote", "config.default")).read(), ini[:200])
+check("an unchanged older default becomes the new default", "cache_roms = on" in ini and "autobackup_saves = on" in ini and ini == open(os.path.join(s.run, "flippyroot", ".gcremote", "config.default")).read(), ini[:200])
 check("said in the log that it was replaced", "was not changed by anyone" in s.text(), s.text()[-300:])
+s.stop()
+s = Server(ini=older.replace("name = cube7\n", "name = cube7 ; mine\n"), files={"config.default": older})
+check("a customized config keeps ROM caching off", "cache_roms = off" in s.ini() and "name = cube7 ; mine" in s.ini(), s.ini())
 s.stop()
 
 # an old config.ini that still has [telnet] loads without trouble; the key is ignored and not added again
