@@ -1,0 +1,121 @@
+name: build and test
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dol:
+    name: GameCube build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Version mark (a plain version only for a clean checkout of its tag)
+        run: |
+          VER=$(sed -n 's/^#define VERSION *"\(.*\)".*/\1/p' source/main.c)
+          echo "GIT_HASH=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          if [ "$(git describe --exact-match --tags HEAD 2>/dev/null)" = "v$VER" ] && [ -z "$(git status --porcelain)" ]; then
+            echo "BUILD_MARK=" >> "$GITHUB_ENV"
+          else
+            echo "BUILD_MARK=+" >> "$GITHUB_ENV"
+          fi
+          echo "VERSION=$VER" >> "$GITHUB_ENV"
+      - name: Toolchain image (pinned, .github/ci/Dockerfile)
+        run: docker build -t gcremote-build .github/ci
+      - name: Build
+        run: |
+          docker run --rm -v "$PWD":/work -w /work -e GIT_HASH -e BUILD_MARK gcremote-build bash -ec -o pipefail '
+            command -v zip > /dev/null || { apt-get update -q > /dev/null && apt-get install -y -q zip > /dev/null; }
+            dkp-pacman -Q $(cut -d" " -f1 tools/ci-versions.txt) > /tmp/have.txt
+            diff -u tools/ci-versions.txt /tmp/have.txt || { echo "the toolchain image is not the pinned one"; exit 1; }
+            arm=$($DEVKITPRO/devkitARM/bin/arm-none-eabi-gcc -dumpversion); [ "$arm" = 16.1.0 ] || { echo "devkitARM gcc $arm, not 16.1.0"; exit 1; }
+            make -C lib/libogc2 -j$(nproc) install > /tmp/libogc2.log 2>&1 || { tail -40 /tmp/libogc2.log; exit 1; }
+            echo "libogc2 $(git -C lib/libogc2 rev-parse --short HEAD) built and installed"
+            rm -f gcremote.dol gcremote.elf
+            make dist 2>&1 | tee /tmp/build.log
+            if grep -E "error:|warning:|undefined reference" /tmp/build.log; then echo "the build has errors or warnings"; exit 1; fi
+            tools/check_build.sh'
+      - name: Summary
+        run: |
+          {
+            echo "### gcremote v$VERSION$BUILD_MARK ($GIT_HASH)"
+            echo '```'
+            sha256sum gcremote.dol gcremote-*.zip
+            md5sum gcremote.dol
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gcremote
+          path: |
+            gcremote.dol
+            gcremote-*.zip
+          if-no-files-found: error
+
+  tests:
+    name: Tests (Linux build with emulated cards)
+    runs-on: ubuntu-latest
+    needs: dol
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v8
+        with:
+          name: gcremote
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q openssh-client sshpass smbclient cifs-utils dosfstools exfatprogs python3-pyte curl openssl
+          sudo sysctl -w vm.mmap_rnd_bits=28    # AddressSanitizer needs this on newer kernels
+      - name: Tests (as root, so the Linux kernel SMB client test can mount)
+        run: sudo -E env "PATH=$PATH" tests/run.sh "$RUNNER_TEMP/t"
+
+  gameboy:
+    name: Game Boy program in the PyBoy emulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: RGBDS 1.0.4 and PyBoy 2.9.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/rgbds"
+          curl -sSL https://github.com/gbdev/rgbds/releases/download/v1.0.4/rgbds-linux-x86_64.tar.xz | tar -xJ -C "$RUNNER_TEMP/rgbds"
+          echo "RGBDS=$(dirname "$(find "$RUNNER_TEMP/rgbds" -name rgbasm -type f | head -1)")" >> "$GITHUB_ENV"
+          pip install -q pyboy==2.9.0 numpy
+      - name: gb/gbdump.bin is gb/gbdump.asm assembled
+        run: |
+          cp gb/gbdump.bin "$RUNNER_TEMP/committed.bin"
+          sh gb/build.sh
+          cmp gb/gbdump.bin "$RUNNER_TEMP/committed.bin"
+      - name: Emulator tests
+        run: PYTHON=python sh gb/emutest/run.sh
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [dol, tests, gameboy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: gcremote
+      - name: Draft release with gcremote.dol and the zip (published by hand after a console test)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --repo "$GITHUB_REPOSITORY" --title "gcremote ${GITHUB_REF_NAME#v}" \
+            --notes "Built by GitHub Actions from $GITHUB_SHA. Install: see the README." gcremote.dol gcremote-*.zip

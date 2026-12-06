@@ -17,8 +17,27 @@ working copy once the new build answers.
 
 The default config.ini is one file, `package/config-example.ini`: the Makefile builds it into the program (and into the release zip), `tests/run.sh` does the same for the host build.
 
+## GitHub Actions
+
+`.github/workflows/build.yml` runs on every push:
+
+- **GameCube build** in a pinned toolchain (`.github/ci/Dockerfile`: libogc2's image and devkitARM by digest;
+  `tools/ci-versions.txt` lists the package versions it must contain; libogc2 itself is built from the
+  `lib/libogc2` submodule). `tools/check_build.sh` checks the result. The DOL and the zip are kept as an artifact,
+  and the job summary shows their checksums.
+- **Tests:** `tests/run.sh` (as root, so the Linux kernel SMB client test can mount the share).
+- **Game Boy program:** `gb/gbdump.asm` assembled with RGBDS must give the committed `gb/gbdump.bin`, and
+  `gb/emutest/run.sh` runs it in PyBoy.
+
+Push and check the result there instead of running the whole suite locally. Updating the toolchain or libogc2 is a
+deliberate change (new digests or submodule commit, `tools/ci-versions.txt`), followed by a test on a console.
+
+## Releases
+
 A release is tagged `v<VERSION>` (the `VERSION` in `source/main.c`) and carries the two files `make dist` makes:
-`gcremote-<VERSION>.zip` and `gcremote.dol` (the one `update` downloads).
+`gcremote-<VERSION>.zip` and `gcremote.dol` (the one `update` downloads). Pushing the tag makes GitHub Actions build,
+test and create a **draft** release with both files. Try that `gcremote.dol` on a console, then publish the draft:
+only a published release is offered by `update`.
 
 ## Device names
 

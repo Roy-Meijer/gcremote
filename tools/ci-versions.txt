@@ -1,0 +1,9 @@
+devkitPPC r51-1
+devkitppc-binutils 2.47-2
+devkitppc-gcc 16.2.0-1
+devkitppc-newlib-git r22758.d77b500-1
+general-tools 1.4.4-1
+libogc2-libdvm-git r86.39a0c0b-1
+libogc2-libsmb2 7.0.0-1
+ppc-zlib-ng 2.3.3-4
+ppc-zlib-ng-compat 2.3.3-4
