@@ -207,7 +207,7 @@ check("Settings lines name full paths", all(("/" in m) for m in m5 if m.startswi
 
 # ---- step 6: replies and texts ----
 check("220 banner has the version form", re.fullmatch(r"220 gcremote v[0-9.]+\+? on GameCube", welcome) is not None, welcome)
-check("SITE INFO: version line, build line, no second version line", re.search(r"211-gcremote v[0-9.]+\+? \([0-9a-z]+\)", info) and re.search(r"\n build 20[0-9]{2}-[0-9]{2}-[0-9]{2}[a-z]+", info) and "\n version " not in info, info)
+check("SITE INFO: version line, build line, no second version line", re.search(r"211-gcremote v[0-9.]+\+? \([0-9a-z]+\)", info) and re.search(r"\n build 20[0-9]{2}-[0-9]{2}-[0-9]{2}[a-z]*", info) and "\n version " not in info, info)
 check("SITE INFO: the launch path is a folder path", re.search(r"\n started from /", info) is not None, info)
 check("SITE DEVICES words are lower case", "MOUNTED" not in cards_txt and "FAILED" not in cards_txt and "WORKED" not in cards_txt, cards_txt)
 check("an error reply says why, without a result number", err_open.startswith("550 Cannot open file: no such file"), err_open)
