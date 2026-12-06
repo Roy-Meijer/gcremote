@@ -104,16 +104,19 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all ("all" in config.ini) */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
 	int remote_pad;                       /* [security] remote_pad: SITE PAD and the pad command press controller keys; off by default */
-	int margin;                           /* [screen] margin: TV_MARGIN_AUTO (-1, `auto`) = per video mode, else the percent of the picture left empty on EACH side, 0..15 */
-	int video;                            /* [screen] video: VID_* */
+	int analog_mode, digital_mode;        /* [screen] analog, digital: VID_* for each AV port */
+	int analog_margin, digital_margin;    /* [screen] analog_margin, digital_margin: percent of the picture left empty on EACH side, 0..15 */
 } settings;
 enum { VID_AUTO, VID_240P, VID_480I, VID_480P, VID_288P, VID_576I, VID_576P };
 static const char *video_name(void);
+static void video_apply(int now);
+static void draw_screen(void);
 
 static settings cfg = {
 	.dhcp = 1, .address = "192.168.1.250", .netmask = "255.255.255.0", .gateway = "192.168.1.1",
 	.ftp = 1, .ssh = 1, .smb = 1, .smb_guest = 1, .netbios = 1, .clock_sync = 1, .save_backup = 1, .disc = 1,
-	.save_keep = 20, .update_mode = UPD_PROMPT, .margin = TV_MARGIN_AUTO,
+	.save_keep = 20, .update_mode = UPD_PROMPT,
+	.analog_mode = VID_AUTO, .digital_mode = VID_480P, .analog_margin = 5, .digital_margin = 1,
 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
@@ -2092,6 +2095,13 @@ static void site_log(session *s)
 	reply(s, "211 End");
 }
 
+#ifndef GCREMOTE_HOST
+/* Something on the digital AV port: its detect bit (VI DTV status, 0xCC00206E bit 0). libogc2's VIDEO_HaveComponentCable
+ * also counts the 54 MHz clock that a progressive mode selects by itself, so in 480p it never read "free" again and auto
+ * did not switch back to 240p when the cable was taken out (seen on a console). */
+static int digital_port_used(void) { return *(vu16 *)0xCC00206E & 1; }
+#endif
+
 static void site_info(session *s)
 {
 	char cards[64] = "";
@@ -2106,7 +2116,7 @@ static void site_info(session *s)
 	reply(s, " devices%s", cards);
 	if (devices[0].mounted && devices[DVD_DEV].mounted) reply(s, " disc bus %s", disc_has_bus() ? DEVN_DISC : DEVN_FLIPPY);
 #ifndef GCREMOTE_HOST
-	reply(s, " video %s, digital AV port %s", video_name(), VIDEO_HaveComponentCable() ? "in use" : "free");
+	reply(s, " video %s, digital AV port %s", video_name(), digital_port_used() ? "in use" : "free");
 #endif
 	if (home_dev() >= 0) reply(s, " data %s:/%s", conf_card, conf_dir);
 	else reply(s, " data none");
@@ -2690,9 +2700,12 @@ enum { MENU_BOOL, MENU_MARGIN, MENU_CHOICE, MENU_NUMBER, MENU_TEXT, MENU_IP, MEN
 typedef struct { int value; const char *ini, *label; } menu_option;
 static const menu_option update_opts[] = {
 	{ UPD_OFF, "off", "Off" }, { UPD_PROMPT, "prompt", "Ask" }, { UPD_AUTO, "auto", "Auto" }, { 0, NULL, NULL }
-}, video_opts[] = {
-	{ VID_AUTO, "auto", "Auto" }, { VID_240P, "240p", "240p" }, { VID_480I, "480i", "480i" }, { VID_480P, "480p", "480p" },
-	{ VID_288P, "288p", "288p" }, { VID_576I, "576i", "576i" }, { VID_576P, "576p", "576p" }, { 0, NULL, NULL }
+}, analog_opts[] = {
+	{ VID_AUTO, "auto", "Auto" }, { VID_240P, "240p", "240p" }, { VID_288P, "288p", "288p" }, { VID_480I, "480i", "480i" },
+	{ VID_576I, "576i", "576i" }, { 0, NULL, NULL }
+}, digital_opts[] = {
+	{ VID_240P, "240p", "240p" }, { VID_288P, "288p", "288p" }, { VID_480I, "480i", "480i" },
+	{ VID_576I, "576i", "576i" }, { VID_480P, "480p", "480p" }, { VID_576P, "576p", "576p" }, { 0, NULL, NULL }
 }, sectors_opts[] = {
 	{ 0, "auto", "Auto" }, { 8, "8", "8" }, { 16, "16", "16" }, { 32, "32", "32" }, { 64, "64", "64" }, { 128, "128", "128" },
 	{ 0, NULL, NULL }
@@ -2726,8 +2739,10 @@ static const menu_item menu_items[] = {
 	{ "ROM caching", "backup", "cache_roms", "Store a copy of cartridge ROMs for faster repeat downloads.", "On: reuse copies. Off: save space.", NULL, MENU_BOOL, 0, &cfg.rom_cache },
 	{ "Update", "update", "mode", "Off: manual only. Ask: offer an update. Auto: install verified updates.", NULL, NULL, MENU_CHOICE, 0, &cfg.update_mode, update_opts },
 	{ "Update repo", "update", "repo", "GitHub repository for updates, as owner/repo.", NULL, NULL, MENU_TEXT, 95 },
-	{ "Video mode", "screen", "video", "Auto: 480p on digital out, else 240p.", NULL, NULL, MENU_CHOICE, 0, &cfg.video, video_opts },
-	{ "Screen margin", "screen", "margin", "Auto or 0 to 15 percent on each side. X: test picture.", NULL, NULL, MENU_MARGIN, 0, &cfg.margin },
+	{ "Analog AV", "screen", "analog", "Mode on the analog AV port. Auto: 240p on NTSC, 288p on PAL consoles.", NULL, NULL, MENU_CHOICE, 0, &cfg.analog_mode, analog_opts },
+	{ "Digital AV", "screen", "digital", "Mode with something on the digital AV port.", NULL, NULL, MENU_CHOICE, 0, &cfg.digital_mode, digital_opts },
+	{ "Margin analog", "screen", "analog_margin", "0 to 15 percent on each side on the analog AV port. X: test picture.", NULL, NULL, MENU_MARGIN, 0, &cfg.analog_margin },
+	{ "Margin digital", "screen", "digital_margin", "0 to 15 percent on each side on the digital AV port. X: test picture.", NULL, NULL, MENU_MARGIN, 0, &cfg.digital_margin },
 	{ "SD read size", "sdcard", "sectors", "Sectors read at once. Auto tries 64 and can fall back.", NULL, NULL, MENU_CHOICE, 0, &cfg.sd_sectors, sectors_opts },
 	{ "Disc drive", "disc", "enabled", "Original disc drive access.", "On: show the drive. Off: leave it alone.", NULL, MENU_BOOL, 0, &cfg.disc },
 	{ "Remote pad", "security", "remote_pad", "Send controller input with SSH pad or FTP SITE PAD.", "On: allow network control. Off: local only.", RECOMMENDED, MENU_BOOL, 0, &cfg.remote_pad },
@@ -2754,10 +2769,17 @@ static int tv_refuse_busy(void)
 	menu_notice_until = now_ms() + TV_NOTICE_MS;
 	return 1;
 }
-static int test_open, test_dirty;               /* the test picture is on the screen / has to be drawn again */
-static const char menu_saved_msg[] = "Saved";   /* shown for 3 seconds after a save that did not restart (the margin is live) */
+static int test_open, test_dirty, test_item;    /* the test picture is on the screen / has to be drawn again / the margin row it belongs to */
+static const char menu_saved_msg[] = "Saved";   /* shown for 3 seconds after a save that did not restart (modes and margins are live) */
+static const char menu_putback_msg[] = "Video mode put back";
 static const char menu_no_card[] = "No device for settings";
 #define MENU_SAVED_MS 3000
+/* after Setup changed the picture's video mode: A keeps it, B or 10 seconds without A put the old modes back (a TV that
+ * shows nothing cannot be answered); a restart for other changed settings waits until then */
+#define VCONFIRM_MS 10000
+static int vconfirm, vconfirm_restart, vconfirm_left, vconfirm_old[2];
+static u32 vconfirm_since;
+static char vconfirm_msg[64];
 /* saving the changes made now restarts gcremote: a changed setting that is not live (the margin works at once) */
 static int menu_changed(int i)
 {
@@ -2766,16 +2788,19 @@ static int menu_changed(int i)
 
 static int menu_needs_restart(void)
 {
-	for (int i = 0; i < MENU_N; i++) if (menu_changed(i) && menu_items[i].kind != MENU_MARGIN) return 1;
+	for (int i = 0; i < MENU_N; i++)
+		if (menu_changed(i) && menu_items[i].kind != MENU_MARGIN && menu_items[i].val != &cfg.analog_mode && menu_items[i].val != &cfg.digital_mode) return 1;
 	return 0;
 }
 
-/* the margin in percent per side: the value being changed while the settings page is open, else the saved one */
+/* the margin in percent per side of the AV port in use: the value being changed while the settings page is open (the test
+ * picture shows the row it was opened from), else the saved one */
 static int margin_in_use(void)
 {
-	int v = cfg.margin;
-	if (menu_open) for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) v = menu_val[i];
-	return v < 0 ? TV_MARGIN_AUTO : v > 15 ? 15 : v;
+	int *port = digital_port_used() ? &cfg.digital_margin : &cfg.analog_margin, v = *port;
+	if (menu_open) for (int i = 0; i < MENU_N; i++) if (menu_items[i].val == port) v = menu_val[i];
+	if (menu_open && test_open) v = menu_val[test_item];
+	return v < 0 ? 0 : v > 15 ? 15 : v;
 }
 
 static const menu_option *menu_option_for(const menu_item *m, int value, int dir)
@@ -2783,6 +2808,52 @@ static const menu_option *menu_option_for(const menu_item *m, int value, int dir
 	int n = 0, current = 0;
 	while (m->options[n].ini) { if (m->options[n].value == value) current = n; n++; }
 	return &m->options[(current + dir + n) % n];
+}
+
+static void menu_restart_now(void)
+{
+	static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
+	const char *why = restart_self(&fi, NULL);
+	if (why) { log_err(LS_GCREMOTE, "restart failed: %s", why); menu_msg = "Saved. Start gcremote again to use them"; }
+	else menu_open = 0;
+}
+
+/* the countdown line of the keep-or-undo question, from the main loop; 10 seconds without A put the old modes back */
+static void vconfirm_done(int keep);
+static void vconfirm_tick(void)
+{
+	if (!vconfirm) return;
+	u32 gone = now_ms() - vconfirm_since;
+	if (gone >= VCONFIRM_MS) { vconfirm_done(0); return; }
+	int left = (int)((VCONFIRM_MS - gone + 999) / 1000);
+	if (left == vconfirm_left) return;
+	vconfirm_left = left;
+	snprintf(vconfirm_msg, sizeof(vconfirm_msg), "Keep %s? A: keep, B: undo (%d)", video_name(), left);
+	menu_msg = vconfirm_msg;
+	draw_screen();
+}
+
+static void vconfirm_done(int keep)
+{
+	vconfirm = 0;
+	if (keep) log_info(LS_SETTINGS, "video mode %s kept", video_name());
+	else {
+		conf_change back[2];
+		int n = 0;
+		for (int i = 0; i < MENU_N; i++) {
+			int k = menu_items[i].val == &cfg.analog_mode ? 0 : menu_items[i].val == &cfg.digital_mode ? 1 : -1;
+			if (k < 0) continue;
+			*menu_items[i].val = menu_val[i] = vconfirm_old[k];
+			back[n++] = (conf_change){ menu_items[i].section, menu_items[i].key, menu_option_for(&menu_items[i], vconfirm_old[k], 0)->ini };
+		}
+		if (conf_set_batch(back, n)) log_err(LS_SETTINGS, "could not write config.ini");
+		video_apply(1);
+		log_info(LS_SETTINGS, "video mode not kept, back to %s", video_name());
+	}
+	menu_msg = keep ? menu_saved_msg : menu_putback_msg;
+	menu_notice_until = now_ms() + MENU_SAVED_MS;
+	if (vconfirm_restart) menu_restart_now();
+	draw_screen();
 }
 
 static const char *menu_check_text(const menu_item *m, const char *s)
@@ -2909,9 +2980,14 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 		tv_update_ask = 0;
 		return;
 	}
-	if (test_open) {                                                            /* the test picture: Left and Right change the margin (auto, 0 .. 15), A cycles it, */
-		for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) {
-			int v = menu_val[i];
+	if (vconfirm) {                                                             /* the keep-or-undo question owns A and B */
+		if (down & PAD_BUTTON_A) vconfirm_done(1);
+		else if (down & PAD_BUTTON_B) vconfirm_done(0);
+		return;
+	}
+	if (test_open) {                                                            /* the test picture: Left and Right change the margin (0 .. 15), A cycles it, */
+		{
+			int i = test_item, v = menu_val[i];
 			if (down & PAD_BUTTON_LEFT) v = tv_margin_step(v, -1);
 			if (down & PAD_BUTTON_RIGHT) v = tv_margin_step(v, 1);
 			if (down & PAD_BUTTON_A) v = tv_margin_a(v);
@@ -2947,8 +3023,8 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 	if (it >= 0 && it < MENU_N && menu_items[it].kind == MENU_MARGIN) {
 		if (down & PAD_BUTTON_LEFT) menu_val[it] = tv_margin_step(menu_val[it], -1);
 		if (down & PAD_BUTTON_RIGHT) menu_val[it] = tv_margin_step(menu_val[it], 1);
-		if (down & PAD_BUTTON_A) menu_val[it] = tv_margin_a(menu_val[it]);        /* A on the margin row: auto, 0, 1, 5, 10, 15 and round */
-		if (down & PAD_BUTTON_X) { test_open = 1; test_dirty = 1; return; }       /* X on the margin row: the test picture */
+		if (down & PAD_BUTTON_A) menu_val[it] = tv_margin_a(menu_val[it]);        /* A on a margin row: 0, 1, 5, 10, 15 and round */
+		if (down & PAD_BUTTON_X) { test_open = 1; test_item = it; test_dirty = 1; return; }       /* X on a margin row: the test picture */
 	}
 	if (it >= 0 && it < MENU_N) {
 		const menu_item *m = &menu_items[it];
@@ -3003,17 +3079,24 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 			menu_msg = "Could not write config.ini";
 			return;
 		}
-		for (int i = 0; i < MENU_N; i++) if (menu_items[i].kind == MENU_MARGIN) cfg.margin = menu_val[i];     /* the margin works without a restart */
+		int old[2] = { cfg.analog_mode, cfg.digital_mode };
+		GXRModeObj *before = rmode;
+		for (int i = 0; i < MENU_N; i++)                                    /* the modes and the margins work without a restart */
+			if (menu_items[i].kind == MENU_MARGIN || menu_items[i].val == &cfg.analog_mode || menu_items[i].val == &cfg.digital_mode) *menu_items[i].val = menu_val[i];
+		video_apply(1);
 		log_info(LS_SETTINGS, "saved");
-		if (!restart) {                                                     /* only live settings (the margin) changed, or none: the page stays, the message row says it is saved */
+		if (rmode != before) {                                              /* the picture changed: keep or undo first */
+			vconfirm = 1; vconfirm_restart = restart; vconfirm_old[0] = old[0]; vconfirm_old[1] = old[1];
+			vconfirm_since = now_ms(); vconfirm_left = -1;
+			vconfirm_tick();
+			return;
+		}
+		if (!restart) {                                                     /* only live settings (modes, margins) changed, or none: the page stays, the message row says it is saved */
 			menu_msg = menu_saved_msg;
 			menu_notice_until = now_ms() + MENU_SAVED_MS;
 			return;
 		}
-		static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
-		const char *why = restart_self(&fi, NULL);
-		if (why) { log_err(LS_GCREMOTE, "restart failed: %s", why); menu_msg = "Saved. Start gcremote again to use them"; }
-		else menu_open = 0;
+		menu_restart_now();
 	}
 }
 #endif
@@ -3369,17 +3452,17 @@ static void maybe_draw(void)
  * main
  * ==================================================================== */
 
-/* [screen] video: auto is 480p with something on the digital AV port (component cable, GCVideo HDMI
- * adapters), else 240p, both 60 Hz (NTSC timing on NTSC and MPAL consoles, PAL 60 on PAL ones). 288p, 576i
- * and 576p are the 50 Hz PAL modes, only when chosen. */
-static GXRModeObj *video_pick(int want)
+/* [screen] digital with something on the digital AV port (component cable, GCVideo HDMI adapters), else [screen] analog,
+ * whose auto is 240p on NTSC and MPAL consoles and 288p on PAL ones. 240p, 480i and 480p are 60 Hz (PAL 60 on PAL
+ * consoles), 288p, 576i and 576p the 50 Hz PAL modes. */
+static GXRModeObj *video_pick(void)
 {
 #ifdef GCREMOTE_HOST
-	(void)want;
 	return VIDEO_GetPreferredMode(NULL);
 #else
 	u32 tv = VIDEO_GetCurrentTvMode();
-	if (want == VID_AUTO) want = VIDEO_HaveComponentCable() ? VID_480P : VID_240P;
+	int want = digital_port_used() ? cfg.digital_mode : cfg.analog_mode;
+	if (want == VID_AUTO) want = tv == VI_PAL || tv == VI_EURGB60 ? VID_288P : VID_240P;     /* the analog port's auto */
 	if (want == VID_480P) return tv == VI_NTSC ? &TVNtsc480Prog : tv == VI_MPAL ? &TVMpal480Prog : &TVEurgb60Hz480Prog;
 	if (want == VID_240P) return tv == VI_NTSC ? &TVNtsc240Ds : tv == VI_MPAL ? &TVMpal240Ds : &TVEurgb60Hz240Ds;
 	if (want == VID_288P) return &TVPal288DsScale;
@@ -3420,26 +3503,26 @@ static void video_set(GXRModeObj *m)
 #endif
 }
 
-/* after config.ini, and about once a second from the main loop: with auto, plugging something into the digital
- * AV port or taking it out switches between 480p and 240p / 288p (after the same answer twice, 2 s apart) */
-static void video_apply(void)
+/* after config.ini and Setup (now = 1), and 4 times a second from the main loop: plugging something into the digital AV
+ * port or taking it out switches to the mode of that port (after the same answer twice in a row) */
+static void video_apply(int now)
 {
 #ifdef GCREMOTE_HOST
+	(void)now;
 	return;
 #else
 	static GXRModeObj *seen;
 	static int logged;
-	GXRModeObj *m = video_pick(cfg.video);
+	GXRModeObj *m = video_pick();
 	if (m == rmode && logged) { seen = NULL; return; }
 	if (m != rmode) {
-		if (cfg.video == VID_AUTO && logged && m != seen) { seen = m; return; }
+		if (!now && logged && m != seen) { seen = m; return; }
 		seen = NULL;
 		video_set(m);
 		memset(&tv_g_last, 0, sizeof(tv_g_last));
 	}
 	logged = 1;
-	if (cfg.video != VID_AUTO) log_info(LS_GCREMOTE, "video mode %s", video_name());
-	else log_info(LS_GCREMOTE, "video mode %s (auto: %s on the digital AV port)", video_name(), VIDEO_HaveComponentCable() ? "something" : "nothing");
+	log_info(LS_GCREMOTE, "video mode %s", video_name());
 #endif
 }
 
@@ -3447,7 +3530,7 @@ static void init_video(void)
 {
 	VIDEO_Init();
 	PAD_Init();
-	video_set(video_pick(VID_AUTO));
+	video_set(video_pick());
 }
 
 /* Stops card activity for good: waits for the operation in progress, then lets
@@ -3724,7 +3807,7 @@ int main(int argc, char **argv)
 	};
 
 	conf_init();
-	video_apply();
+	video_apply(1);
 	update_startup();
 	devices[DVD_DEV].mounted = cfg.disc && !devices[6].mounted && dvd_hw_present();
 	if (devices[DVD_DEV].mounted) dvd_check_media();
@@ -3877,17 +3960,18 @@ int main(int argc, char **argv)
 		}
 		if (menu_notice_until && (s32)(now_ms() - menu_notice_until) >= 0) {      /* the "Transfers running" line has been shown for 5 seconds */
 			menu_notice_until = 0;
-			if (menu_msg == menu_busy_msg || menu_msg == menu_saved_msg) { menu_msg = ""; draw_screen(); }
+			if (menu_msg == menu_busy_msg || menu_msg == menu_saved_msg || menu_msg == menu_putback_msg) { menu_msg = ""; draw_screen(); }
 		}
 		if (tv_update_ask && now_ms() - tv_update_ask_since >= 10000) { tv_update_ask = 0; draw_screen(); }      /* 10 seconds without the second A cancel the ask */
+		vconfirm_tick();
 #endif
 		update_tick();
 		{
 			static u64 video_checked;
-			if (cfg.video == VID_AUTO && diff_msec(video_checked, gettime()) >= 1000) {   /* the digital AV port plugged in or out */
+			if (diff_msec(video_checked, gettime()) >= 250) {     /* the digital AV port plugged in or out */
 				video_checked = gettime();
 				GXRModeObj *was = rmode;
-				video_apply();
+				video_apply(0);
 				if (rmode != was) draw_screen();
 			}
 		}

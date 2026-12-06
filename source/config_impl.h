@@ -441,10 +441,14 @@ static void conf_load(const char *text)
 	}
 	if (!ini_get(text, "update", "mode", v, sizeof(v))) cfg.update_mode = !strcasecmp(v, "off") ? UPD_OFF : !strcasecmp(v, "auto") ? UPD_AUTO : UPD_PROMPT;
 	B("security", "remote_pad", remote_pad);
-	if (!ini_get(text, "screen", "margin", v, sizeof(v))) cfg.margin = tv_margin_parse(v, cfg.margin);       /* `auto` or a number 0..15; a number from an earlier build keeps meaning that number */
-	if (!ini_get(text, "screen", "video", v, sizeof(v))) {
+	if (!ini_get(text, "screen", "analog_margin", v, sizeof(v))) cfg.analog_margin = tv_margin_parse(v, cfg.analog_margin);       /* 0..15 */
+	if (!ini_get(text, "screen", "digital_margin", v, sizeof(v))) cfg.digital_margin = tv_margin_parse(v, cfg.digital_margin);
+	{
 		static const char *const modes[] = { "auto", "240p", "480i", "480p", "288p", "576i", "576p" };   /* VID_* order */
-		for (int k = 0; k < 7; k++) if (!strcasecmp(v, modes[k])) cfg.video = k;
+		if (!ini_get(text, "screen", "analog", v, sizeof(v)))
+			for (int k = 0; k < 7; k++) if (!strcasecmp(v, modes[k]) && k != VID_480P && k != VID_576P) cfg.analog_mode = k;   /* progressive is digital only */
+		if (!ini_get(text, "screen", "digital", v, sizeof(v)))
+			for (int k = 1; k < 7; k++) if (!strcasecmp(v, modes[k])) cfg.digital_mode = k;              /* no auto */
 	}
 #undef B
 #undef IP

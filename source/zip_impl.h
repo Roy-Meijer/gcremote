@@ -123,7 +123,7 @@ static const char *unzip_to(term *t, session *s, const char *zip, const char *de
 		const char *x = zip_extract(&in, lho + 30 + le16(lh + 26) + le16(lh + 28), csize, usize, method, crc, out, s);
 		if (x) { snprintf(why, sizeof(why), "%s: %s", name, x); err = why; break; }
 		(*files)++;
-		if (diff_msec(shown, gettime()) > 2000) { term_printf(t, "\r%d files   ", *files); shown = gettime(); }
+		if (t->crlf && !t->cap && !t->output && diff_msec(shown, gettime()) > 2000) { term_printf(t, "\r%d file%s   ", *files, *files == 1 ? "" : "s"); shown = gettime(); }
 		if (term_interrupted(t)) err = "stopped";
 	}
 	free(cd);
@@ -144,10 +144,10 @@ static void cmd_unzip(cmdctx *c)
 	if (!v_isdir(dp) && (zip_mkdirs(dp, 1) || !v_isdir(dp))) { term_err(c->t, "unzip: cannot make %s\n", dp); return; }
 	int files, skipped;
 	const char *err = unzip_to(c->t, c->s, zp, dp, 0, &files, &skipped);
-	term_puts(c->t, "\r");
+	if (c->t->crlf && !c->t->cap && !c->t->output) term_puts(c->t, "\r\x1b[K");
 	if (err) term_err(c->t, "unzip: %s\n", err);
-	else term_printf(c->t, "%d files into %s\n", files, dp);
-	if (!err && skipped) term_printf(c->t, "%d entries skipped (names outside the folder, or unsupported packing)\n", skipped);
+	else term_printf(c->t, "%d file%s into %s\n", files, files == 1 ? "" : "s", dp);
+	if (!err && skipped) term_printf(c->t, "%d entr%s skipped (names outside the folder, or unsupported packing)\n", skipped, skipped == 1 ? "y" : "ies");
 }
 
 /* ---------- zip: make an archive (deflate, data descriptors, no zip64) ---------- */
@@ -294,5 +294,5 @@ static void cmd_zip(cmdctx *c)
 	if (v_close(&z.out)) z.bad = 1;
 	free(z.e);
 	if (r || z.bad) { v_delete(z.self); term_err(c->t, "%s", "zip: failed (a file could not be read, or the device is full)\n"); return; }
-	{ char sz[24]; term_printf(c->t, "%s: %d entries, %s\n", z.self, z.n, fmt_size(sz, z.pos)); }
+	{ char sz[24]; term_printf(c->t, "%s: %d entr%s, %s\n", z.self, z.n, z.n == 1 ? "y" : "ies", fmt_size(sz, z.pos)); }
 }

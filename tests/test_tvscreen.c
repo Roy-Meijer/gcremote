@@ -320,18 +320,15 @@ static void test_pure(void)
 		CHECK(tv_free_refresh_due(0, 1, 1, 6000, 5000, 60000) == 1 && tv_free_refresh_due(1, 1, 1, 6000, 5000, 60000) == 0, "right after a write, delete or format, unless busy");
 		CHECK(tv_free_refresh_due(0, 1, 0, 100, 4294967000u, 60000) == 0 && tv_free_refresh_due(0, 1, 0, 60000, 4294967000u, 60000) == 1, "wrap safe");
 	}
-	/* the margin setting: auto or 0..15 in config.ini, A cycles auto, 0, 1, 5, 10, 15, Left and Right step by one through auto, 0 .. 15 */
-	CHECK(tv_margin_parse("auto", 7) == TV_MARGIN_AUTO && tv_margin_parse("AUTO", 7) == TV_MARGIN_AUTO && tv_margin_parse("Auto ; x", 7) == TV_MARGIN_AUTO && tv_margin_parse(" auto", 7) == TV_MARGIN_AUTO, "margin parse: auto");
-	CHECK(tv_margin_parse("10", 7) == 10 && tv_margin_parse("0", 7) == 0 && tv_margin_parse("15", 7) == 15 && tv_margin_parse("5 ; mine", 7) == 5, "margin parse: numbers (an old margin = 10 stays 10)");
-	CHECK(tv_margin_parse("16", 7) == 7 && tv_margin_parse("", 7) == 7 && tv_margin_parse("autumn", 7) == 7 && tv_margin_parse("-3", 7) == 7 && tv_margin_parse("x", 7) == 7 && tv_margin_parse(NULL, 7) == 7, "margin parse: a bad value changes nothing");
+	/* the margins: 0..15 in config.ini, A cycles 0, 1, 5, 10, 15, Left and Right step by one and stop at 0 and 15 */
+	CHECK(tv_margin_parse("10", 7) == 10 && tv_margin_parse("0", 7) == 0 && tv_margin_parse("15", 7) == 15 && tv_margin_parse("5 ; mine", 7) == 5 && tv_margin_parse(" 1", 7) == 1, "margin parse: numbers");
+	CHECK(tv_margin_parse("16", 7) == 7 && tv_margin_parse("", 7) == 7 && tv_margin_parse("auto", 7) == 7 && tv_margin_parse("-3", 7) == 7 && tv_margin_parse("x", 7) == 7 && tv_margin_parse(NULL, 7) == 7, "margin parse: a bad value changes nothing");
 	{
-		int v = TV_MARGIN_AUTO, want[] = { 0, 1, 5, 10, 15, TV_MARGIN_AUTO, 0 };
-		for (int k = 0; k < 7; k++) { v = tv_margin_a(v); CHECK(v == want[k], "margin A cycle step %d: %d", k, v); }
-		CHECK(tv_margin_a(3) == 5 && tv_margin_a(0) == 1 && tv_margin_a(1) == 5 && tv_margin_a(7) == 10 && tv_margin_a(12) == 15 && tv_margin_a(15) == TV_MARGIN_AUTO, "margin A from a number between two stops goes up");
-		CHECK(tv_margin_step(TV_MARGIN_AUTO, -1) == TV_MARGIN_AUTO && tv_margin_step(TV_MARGIN_AUTO, 1) == 0 && tv_margin_step(0, -1) == TV_MARGIN_AUTO && tv_margin_step(14, 1) == 15 && tv_margin_step(15, 1) == 15, "margin step");
+		int v = 0, want[] = { 1, 5, 10, 15, 0, 1 };
+		for (int k = 0; k < 6; k++) { v = tv_margin_a(v); CHECK(v == want[k], "margin A cycle step %d: %d", k, v); }
+		CHECK(tv_margin_a(3) == 5 && tv_margin_a(7) == 10 && tv_margin_a(12) == 15 && tv_margin_a(15) == 0, "margin A from a number between two stops goes up");
+		CHECK(tv_margin_step(0, -1) == 0 && tv_margin_step(0, 1) == 1 && tv_margin_step(14, 1) == 15 && tv_margin_step(15, 1) == 15, "margin step");
 		char t[16];
-		tv_margin_text(t, sizeof(t), TV_MARGIN_AUTO, 1); CHECK(!strcmp(t, "Auto"), "text auto");
-		tv_margin_text(t, sizeof(t), TV_MARGIN_AUTO, 0); CHECK(!strcmp(t, "auto"), "file auto");
 		tv_margin_text(t, sizeof(t), 10, 1); CHECK(!strcmp(t, "10%"), "text 10");
 		tv_margin_text(t, sizeof(t), 0, 0); CHECK(!strcmp(t, "0"), "file 0");
 	}

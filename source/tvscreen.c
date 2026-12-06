@@ -41,7 +41,6 @@ int tv_margin_parse(const char *v, int cur)
 {
 	if (!v) return cur;
 	while (*v == ' ' || *v == '\t') v++;
-	if (!strncasecmp(v, "auto", 4) && (v[4] == 0 || v[4] == ' ' || v[4] == '\t' || v[4] == ';' || v[4] == '#' || v[4] == '\r' || v[4] == '\n')) return TV_MARGIN_AUTO;
 	if (*v >= '0' && *v <= '9') { int n = atoi(v); if (n <= 15) return n; }
 	return cur;
 }
@@ -49,15 +48,14 @@ int tv_margin_parse(const char *v, int cur)
 int tv_margin_a(int cur)
 {
 	static const int cycle[] = { 0, 1, 5, 10, 15 };
-	if (cur < 0) return 0;
 	for (int i = 0; i < 5; i++) if (cycle[i] > cur) return cycle[i];
-	return TV_MARGIN_AUTO;
+	return 0;
 }
 
 int tv_margin_step(int cur, int dir)
 {
 	int v = cur + (dir < 0 ? -1 : dir > 0 ? 1 : 0);
-	return v < TV_MARGIN_AUTO ? TV_MARGIN_AUTO : v > 15 ? 15 : v;
+	return v < 0 ? 0 : v > 15 ? 15 : v;
 }
 
 void tv_margin_text(char *out, size_t n, int v, int pct)

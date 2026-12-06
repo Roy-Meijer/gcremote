@@ -300,7 +300,7 @@ static int wget_sink(void *arg, const u8 *data, int n, s64 total)
 		}
 	}
 	u64 now = gettime();
-	if (!w->quiet && diff_msec(w->shown, now) > 2000) {
+	if (!w->quiet && w->t && w->t->crlf && !w->t->cap && !w->t->output && diff_msec(w->shown, now) > 2000) {
 		u32 ms = diff_msec(w->t0, now);
 		{ char a[24], b[24], c[24]; if (total > 0) term_printf(w->t, "\r%s of %s, %s   ", fmt_size(a, w->done), fmt_size(b, total), fmt_speed(c, w->done, ms));
 		else term_printf(w->t, "\r%s, %s   ", fmt_size(a, w->done), fmt_speed(c, w->done, ms)); }

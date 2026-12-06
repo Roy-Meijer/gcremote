@@ -165,10 +165,9 @@ int tv_netbios_on(int configured, int state);
  * after it was mounted (have = 0); when something was written, deleted or formatted since the last read (dirty); else every period_ms while idle. */
 int tv_free_refresh_due(int busy, int have, int dirty, unsigned now_ms, unsigned last_ms, unsigned period_ms);
 
-/* the screen margin setting (7.1): TV_MARGIN_AUTO (-1, written `auto` in config.ini) = per video mode (1 percent in 480p / 576p, 5 percent in the interlaced and 240p / 288p modes), else a
- * number 0..15 that overrides every mode. tv_margin_parse: the value of the config key (`auto` or a number 0..15), `cur` when it is neither (a bad value changes nothing). tv_margin_a: what
- * A does on the settings row, auto, 0, 1, 5, 10, 15 and round (a number between two of them goes to the next one up). tv_margin_step: Left (-1) and Right (+1) move by one through
- * auto, 0, 1 .. 15 and stop at the ends. tv_margin_text: "Auto" or "10%" (pct, as the menu shows it) / "auto" or "10" (the config file). */
+/* the screen margins (7.1), one per AV port: the percent of the picture left empty on each side, 0..15. tv_margin_parse: the value of the config key, `cur` when it is not
+ * a number 0..15 (a bad value changes nothing). tv_margin_a: what A does on a margin row, 0, 1, 5, 10, 15 and round (a number between two of them goes to the next one up).
+ * tv_margin_step: Left (-1) and Right (+1) move by one and stop at 0 and 15. tv_margin_text: "10%" (pct, as the menu shows it) / "10" (the config file). */
 #ifndef TV_MARGIN_AUTO
 #define TV_MARGIN_AUTO (-1)
 #endif

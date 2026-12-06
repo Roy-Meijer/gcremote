@@ -68,9 +68,10 @@ Settings are in `.gcremote/config.ini` on the card gcremote was started from, or
 `.gcremote` folder. Change them in Setup (Y), with `config <section>.<key> <value>` in the shell, or in the file;
 `config-example.ini` next to it explains every setting. Most take effect after a restart.
 
-- **Video:** `auto` is 480p on the digital AV port and 240p otherwise; or choose 240p, 480i, 480p, 288p, 576i or 576p.
-  If the TV shows nothing, run `config screen.video auto` and `restart` over SSH.
-- **Screen margin:** raise it in Setup if the TV cuts off the edges; X there shows a test picture.
+- **Video:** the analog and the digital AV port each have their own mode: Analog AV `auto` is 240p, or 288p on a PAL
+  console; Digital AV is 480p. gcremote switches when something is plugged into the digital AV port or taken out.
+  If the TV shows nothing, run `config screen.analog auto` over SSH.
+- **Margins:** each AV port has one; raise it in Setup if the TV cuts off the edges. X on a margin row shows a test picture.
 - **Updates:** gcremote looks for a new release every day and asks before installing it; `update install` in the shell
   installs it at once.
 
