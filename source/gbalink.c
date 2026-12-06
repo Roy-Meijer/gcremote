@@ -169,8 +169,15 @@ int gbal_find(int *seen)
 /* asks for size, save size and header; the GBA then waits for a command */
 static int info(int chn, u8 *hdr, s32 *romsize, u32 *savesize)
 {
-	u32 v, rom, save;
-	if (recv_num(chn, &v) || v) return -1;                      /* 0: idle, and this read starts it */
+	u32 v = 1, rom, save;
+	/* 0: idle, and this read starts it. After a part in which the GameCube took a word twice (it does not wait for the
+	 * GBA), the GBA still waits for one more read: this read gives it that, and a moment later it is idle (console, 6 Dec:
+	 * a 16 MiB copy over the cable stopped after 3 MiB) */
+	for (int k = 0; k < 4 && v; k++) {
+		if (k) usleep(2000);
+		if (recv_num(chn, &v)) return -1;
+	}
+	if (v) return -1;
 	if (wait_num(chn, 0, 10000, &rom) || send_num(chn, 0) || recv_num(chn, &save) || send_num(chn, 0)) return -1;
 	*romsize = (s32)rom;
 	*savesize = save;
