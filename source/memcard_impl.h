@@ -12,8 +12,6 @@
 #define MC_RAW_MAX    (2048 * MC_BLOCK)
 #define MC_DIRLEN     127
 
-#define MC_RESULT_NO_BACKUP 90           /* refused: the backup copy could not be made */
-
 static u8 *mc_work[2];                         /* CARD_Mount work areas, 32-byte aligned */
 static int mc_inited;
 
@@ -614,6 +612,19 @@ static void vmc_name(const u8 *e, char out[80])
 	memcpy(d.company, e + 4, 2);
 	memcpy(d.filename, e + 8, CARD_FILENAMELEN);
 	mc_name(&d, out, 80);
+}
+
+static int mc_check_dolphin_upload(const vfile *vf)
+{
+	if (vf->size < 64 + MC_BLOCK || (vf->size - 64) % MC_BLOCK ||
+	    get32(vf->mem) == 0xFFFFFFFF || get16(vf->mem + 0x38) != (vf->size - 64) / MC_BLOCK)
+		return FLIPPY_RESULT_INVALID_PARAMETER;
+	if (vf->dolphin_replace) {
+		char name[80];
+		vmc_name(vf->mem, name);
+		if (strcasecmp(name, vf->dolphin_replace)) return FLIPPY_RESULT_INVALID_NAME;
+	}
+	return 0;
 }
 
 static int vmc_validate(const u8 *dir, const u8 *bat, u32 blocks)

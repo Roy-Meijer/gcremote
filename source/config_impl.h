@@ -430,6 +430,7 @@ static void conf_load(const char *text)
 	B("clock", "sync", clock_sync);
 	B("backup", "autobackup_saves", save_backup);
 	B("backup", "cache_roms", rom_cache);
+	B("memcard", "dolphin_gci", dolphin_gci);
 	if (!ini_get(text, "backup", "save_backups_kept", v, sizeof(v))) {
 		if (!strncasecmp(v, "all", 3)) cfg.save_keep = 0;
 		else if (isdigit((unsigned char)v[0]) && atoi(v) > 0) cfg.save_keep = atoi(v);

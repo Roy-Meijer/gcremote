@@ -45,6 +45,15 @@ for all protocols. If your computer can't find `gamecube`, use the IP address fr
 - **File transfers:** use SSH (shell, SFTP or SCP), SMB or FTP to copy files between the GameCube and a computer,
   phone or other device on the network. Use the SSH shell to copy or move files between GameCube devices, or to
   rename and delete them where supported. Use a client that supports resuming to continue interrupted transfers.
+  SMB clients that request CopyChunk keep the file data on the GameCube when copying within the share, including
+  cartridge ROMs and saves, memory card files, and disc images. Save imports still need the whole file and follow
+  the same validation and backup rules. An uncached cartridge read can take minutes and the client can time out.
+  Use `cp "/gbplayer/Game.gb" /sdcard-sp2/` in gcremote's SSH shell to copy an uncached ROM locally without an SMB timeout.
+  **ROM caching** speeds up subsequent copies.
+  Clients that don't request CopyChunk can still relay data through the PC; use the SSH shell to guarantee a local copy.
+  gcremote refuses direct CopyChunk requests from `/disc` to `/flippy` because they share the disc bus.
+  Copy to an SD card first, then move the completed image to FlippyDrive in the SSH shell:
+  `cp /disc/X.iso /sdcard-sp2/ && mv /sdcard-sp2/X.iso /flippy/` (replace `X.iso` with the disc's filename).
 - **Rip discs:** download `/disc/<title> [<ID>].iso`, or copy it to an SD card on the console.
 - **Memory cards:** download individual save files as `.gci`, as used by Dolphin and Swiss. To restore an individual
   save file, copy its `.gci` into `/memcard-a` or `/memcard-b`. Older GameCube memory card formats (`.gcs` and `.sav`)
@@ -52,10 +61,29 @@ for all protocols. If your computer can't find `gamecube`, use the IP address fr
   A supported memory card image named `<name>.raw` on FlippyDrive or mounted FAT storage (including GC Loader and
   MMCE) appears with a `<name>.raw.contents` folder for accessing individual save files. This does not apply to optical discs:
   `/disc` exposes the disc as an ISO, not the files inside it.
+  To use a save in Dolphin's **GCI Folder** mode, stop emulation and copy the `.gci` into
+  `GC/<region>/Card A` (or `Card B`) under Dolphin's user folder. Use the region of the game you're running:
+  `USA`, `EUR`, or `JAP`. Copy updated `.gci` files back to the GameCube after stopping emulation.
+  To use a **live** card over SMB instead, turn on **Dolphin GCI** in the GameCube's Setup (**Y**) and
+  choose **Save and restart**. You can also set `[memcard] dolphin_gci = on` in `config.ini` and restart gcremote.
+  In Dolphin, choose **GCI Folder** for the slot and select a region folder, for example
+  `\\gamecube\gamecube\memcard-a\EUR` or `\\gamecube\gamecube\flippy\saves\Game.raw.contents\EUR`.
+  The region folders (`USA`, `EUR`, `JAP`, `DEV`) on each card all refer to the **same saves**, not separate cards.
+  Use only one client per card at a time. Dolphin's `.gci.deleted` rename puts the old save in
+  `.gcremote/backups/`; deletion through the region folders is refused if backups are disabled or fail.
 - **Game Boy Cartridges:** the folder shows the ROM and the save file (`.sav`), if the cartridge has one. gcremote reads
   the save file when the cartridge is plugged in, so you can copy it without reading the cartridge again. To write it
   back, copy a compatible `.sav` into the cartridge folder. With `[backup] cache_roms` off (the default), copies read
   the ROM from the cartridge. Turn it on to store and reuse a ROM copy.
+  - With **Auto backup saves** on, closing a new SMB cartridge save waits for a local SD card to store it, not for
+    the cartridge write. Leave the cartridge inserted while Status shows a save being written. If the write fails or the power goes out,
+    gcremote keeps the new `.sav` in `.gcremote/pending-saves` on the SD card and shows a warning. When it next
+    detects the matching game, press **A: retry** on the TV to write the save to the original cartridge, or
+    **B: later** to leave it pending. **X: keep** moves only that save into `.gcremote/pending-saves/kept` on the
+    same SD card, so it won't prompt again or block future saves. It never retries by itself. To recover without
+    the TV, move a still-pending `.sav` out of `pending-saves` first, then copy the saved file into the matching cartridge folder.
+    When backups are on, SMB refuses the upload if there is no writable SD card.
+    With backups off, nothing is staged on SD and SMB waits for the cartridge write and verification.
   - Game Boy Player: put a Game Boy cartridge in after gcremote has started, when Status says `Insert cartridge`.
   - GameCube Game Boy Advance Link Cable: switch the Game Boy Advance on with the cable connected and no cartridge,
     then plug the cartridge in. That carries a small risk for the save file, so back it up first if it matters.
@@ -67,8 +95,8 @@ for all protocols. If your computer can't find `gamecube`, use the IP address fr
   `screenshot` to save the TV picture. `format` erases an SD card and sets it up as FAT32 or exFAT. Type `help` for
   the full list or `man <command>` for examples.
 
-Something fun to try: add `\\gamecube\gamecube\flippy\Games` as a game path in Dolphin, or open a ROM from the share
-in mGBA, without copying it to your computer first.
+Something fun to try: add `\\gamecube\gamecube\flippy\Games` as a game path in Dolphin, without copying the games to
+your computer first.
 
 ## On the TV
 

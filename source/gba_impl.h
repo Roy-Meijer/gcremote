@@ -12,6 +12,7 @@
 #include "gbalink.h"
 #include "gbplink.h"
 #include "gbpsio.h"          /* SAVE_SIZE_UNCLEAR */
+#include <zlib.h>
 
 /* the GBA is on the link cable, or inside a Game Boy Player (gbplink.c, no cable) */
 static int gba_gbp;
@@ -32,6 +33,7 @@ static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c
 #define GBA_RESULT_WRITE 96      /* the write failed; the old save was put back and checked */
 #define GBA_RESULT_HALF 97       /* the write failed and the old save could not be put back: the cartridge may hold a mix; the old save is in the backups folder */
 #define GBA_RESULT_HALF_LOST 98  /* the same, and no backup of the old save could be made either */
+#define GBA_RESULT_STAGE 87      /* the new save could not be safely staged on SD */
 #define GBA_CHUNK       262144   /* a ROM is read in parts of this size, each checked; 64 KiB parts cost a fifth of the speed in the Player */
 #define GBA_BIOS_SIZE   0x4000
 #define GBA_BIOS_NAME   "gba_bios.bin"
@@ -41,6 +43,7 @@ typedef struct {
 	int gb;                      /* a Game Boy cartridge; hdr holds $0100-$014F */
 	u8 hdr[0xC0];
 	u32 romsize, savesize;
+	u32 generation;
 	int save_unclear;            /* an EEPROM save whose data does not show its size: savesize was settled (gba_settle_size) */
 	char name[48];               /* cart_name(): "<title> [<ID><maker>]" */
 	char cache[40];              /* its file name in .gcremote/gba */
@@ -59,6 +62,17 @@ static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_r
 static mutex_t gba_req_lock;
 static atomic_int gba_sav_writer;          /* a client has the .sav open for writing: a second one is refused until the first is done */
 static atomic_int gba_changing;            /* gba_change_save is running: no second one, and no new ROM dump starts meanwhile */
+static sem_t gba_save_wake;
+static int gba_save_worker_ready;
+static void *gba_save_worker(void *arg);
+static void gba_pending_scan(void);
+
+typedef struct {
+	u32 generation, size;
+	int dev;
+	char name[48];
+} gba_retry_t;
+static gba_retry_t gba_retry_offer;         /* protected by gba_state */
 
 /* the cartridge's save, read when it went in (Game Boy and GBA alike); under gba_state */
 #define SAVE_MAX 0x20000
@@ -566,6 +580,7 @@ static void gba_poll(void)
 	LWP_MutexLock(gba_state);
 	int was_cart = gba_cur.cart;
 	int changed = (chn >= 0) != devices[GBA_DEV].mounted || g.cart != gba_cur.cart || memcmp(g.hdr, gba_cur.hdr, sizeof(g.hdr)) || strcmp(want, folder);
+	g.generation = gba_cur.generation + (changed != 0);
 	snprintf(folder, sizeof(folder), "%s", want);
 	snprintf(label, sizeof(label), "%s", want_label);
 	devices[GBA_DEV].folder = folder;
@@ -862,7 +877,13 @@ static void gba_start(void)
 	}
 	gba_state_ready = 1;
 	lwp_t th;
-	start_thread_prio(&th, gba_thread, NULL, 64 * 1024, 20, "the Game Boy Advance cable");
+	if (start_thread_prio(&th, gba_thread, NULL, 64 * 1024, 20, "the Game Boy Advance cable")) return;
+	if (!LWP_SemInit(&gba_save_wake, 0, 1) &&
+	    !start_thread(&th, gba_save_worker, NULL, 64 * 1024, "the cartridge save writer"))
+		gba_save_worker_ready = 1;
+	ST_LOCK();
+	gba_pending_scan();
+	ST_UNLOCK();
 }
 
 /* ---------- the folder ---------- */
@@ -930,6 +951,7 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 		kind = GBA_SAV;                                            /* any name: it is the save for this cartridge */
 	vf->fd = kind;
 	vf->mem = NULL;
+	vf->cart_generation = g.generation;
 	if (!kind) return write ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
 	if (kind == GBA_SAV && !write) {                            /* the save read when the cartridge went in */
 		u8 *buf = cart_save_copy(g.hdr, g.savesize);
@@ -945,6 +967,7 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	}
 	if (kind == GBA_SAV && write) {                             /* collected here, written on close */
 		if (offset) return FLIPPY_RESULT_DENIED;
+		if (gba_changing) return GBA_RESULT_INUSE;
 		if (atomic_exchange(&gba_sav_writer, 1)) return GBA_RESULT_INUSE;   /* released in gba_close */
 		vf->mem = NULL;
 		vf->mlen = 0;
@@ -1176,6 +1199,251 @@ static int gba_change_save_run(const gba_info_t *g, const u8 *data)
 	return r;
 }
 
+static const char gba_pending_dir[] = "/.gcremote/pending-saves";
+static struct {
+	gba_info_t cart;
+	u8 *data;
+	u32 size;
+	u32 checksum;
+	char path[PATH_MAX_LEN];
+} gba_pending;
+
+static void gba_pending_leaf(const gba_info_t *g, char *leaf, size_t n)
+{
+	snprintf(leaf, n, "%s/%s-%08x.sav", gba_pending_dir, g->gb ? "gb" : "gba", (unsigned)cart_fp(g));
+}
+
+static int gba_save_size_ok(const gba_info_t *g, u64 size)
+{
+	return g->savesize && (size == g->savesize || (g->save_unclear && (size == 0x200 || size == 0x2000)));
+}
+
+/* Under st_lock. Never choose between two pending saves for one cartridge. */
+static gba_retry_t gba_retry_lookup(const gba_info_t *g)
+{
+	gba_retry_t retry = {0};
+	if (!g->cart || !g->savesize || (g->gb && !gbpl_gb_writable(g->hdr))) return retry;
+	char leaf[PATH_MAX_LEN], path[PATH_MAX_LEN];
+	gba_pending_leaf(g, leaf, sizeof(leaf));
+	for (int dev = 1; dev <= 3; dev++) {
+		if (!devices[dev].mounted) continue;
+		fat_path(dev, leaf, path, sizeof(path));
+		struct stat st;
+		if (stat(path, &st)) continue;
+		if (retry.dev || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > SAVE_MAX ||
+		    !gba_save_size_ok(g, st.st_size)) return (gba_retry_t){0};
+		retry.dev = dev;
+		retry.generation = g->generation;
+		retry.size = st.st_size;
+		snprintf(retry.name, sizeof(retry.name), "%s", g->name);
+	}
+	return retry;
+}
+
+/* The cartridge reader and video loop must not wait for SD I/O just to offer recovery. */
+static void gba_retry_refresh(void)
+{
+	static u32 checked;
+	gba_info_t g;
+	gba_snapshot(&g);
+	if (!g.cart || g.generation == checked || LWP_MutexTryLock(st_lock) != 0) return;
+	gba_retry_t retry = gba_retry_lookup(&g);
+	ST_UNLOCK();
+	checked = g.generation;
+	LWP_MutexLock(gba_state);
+	gba_retry_offer = retry;
+	LWP_MutexUnlock(gba_state);
+}
+
+static int gba_retry_snapshot(gba_retry_t *retry)
+{
+	*retry = (gba_retry_t){0};
+	if (!gba_save_worker_ready) return 1;
+	if (LWP_MutexTryLock(gba_state) != 0) return 0;
+	if (gba_cur.cart && gba_retry_offer.generation == gba_cur.generation) *retry = gba_retry_offer;
+	LWP_MutexUnlock(gba_state);
+	return 1;
+}
+
+/* Keep the save outside the pending scan, on the same SD card. */
+static int gba_retry_keep(const gba_info_t *g, int dev, const char *leaf)
+{
+	char folder[PATH_MAX_LEN], src[PATH_MAX_LEN], dest[PATH_MAX_LEN], path[PATH_MAX_LEN];
+	snprintf(folder, sizeof(folder), "/%s%s/kept", devices[dev].folder, gba_pending_dir);
+	if (bk_mkdir(folder)) return GBA_RESULT_STAGE;
+	fat_path(dev, leaf, src, sizeof(src));
+	for (int slot = 1; slot <= 1000; slot++) {
+		snprintf(dest, sizeof(dest), "%s/kept/%s-%08x-%d.sav", gba_pending_dir,
+		         g->gb ? "gb" : "gba", (unsigned)cart_fp(g), slot);
+		fat_path(dev, dest, path, sizeof(path));
+		struct stat st;
+		if (!stat(path, &st)) continue;
+		int err = errno;
+		if (err != ENOENT) return 100 + err;
+		if (rename(src, path)) return 100 + errno;
+		log_info(LS_BACKUP, "pending save kept at /%s%s; will not ask again for this file", devices[dev].folder, dest);
+		gba_pending_scan();
+		return 0;
+	}
+	return FLIPPY_RESULT_EXIST;
+}
+
+static int gba_retry_action(const gba_retry_t *offered, int keep)
+{
+	ST_LOCK();
+	gba_info_t g;
+	gba_snapshot(&g);
+	gba_retry_t current = gba_retry_lookup(&g);
+	int kind = g.gb ? TV_SAVE_GB : TV_SAVE_GBA;
+	char leaf[PATH_MAX_LEN];
+	gba_pending_leaf(&g, leaf, sizeof(leaf));
+	int r;
+	if (current.generation != offered->generation || current.dev != offered->dev || current.size != offered->size)
+		r = GBA_RESULT_STAGE;
+	else if (keep)
+		r = gba_changing ? GBA_RESULT_INUSE : gba_retry_keep(&g, current.dev, leaf);
+	else if (gba_sav_writer || atomic_exchange(&gba_changing, 1))
+		r = GBA_RESULT_INUSE;
+	else {
+		r = save_write_begin(kind);
+		if (r) atomic_store(&gba_changing, 0);
+		else {
+			gba_pending.cart = g;
+			gba_pending.size = current.size;
+			gba_pending.data = NULL;                    /* the worker loads the existing SD file */
+			snprintf(gba_pending.path, sizeof(gba_pending.path), "/%s%s", devices[current.dev].folder, leaf);
+			log_info(gba_log_folder(), "retrying the save for %s from SD; leave the cartridge inserted", g.name);
+			LWP_SemPost(gba_save_wake);
+		}
+	}
+	ST_UNLOCK();
+	return r;
+}
+
+static void gba_pending_scan(void)
+{
+	int found = 0;
+	for (int dev = 1; dev <= 3; dev++) {             /* native SD slots, not FlippyDrive or memory-card emulators */
+		if (!devices[dev].mounted) continue;
+		char path[PATH_MAX_LEN];
+		fat_path(dev, gba_pending_dir, path, sizeof(path));
+		DIR *dir = opendir(path);
+		if (!dir) continue;
+		struct dirent *e;
+		while ((e = readdir(dir))) {
+			const char *dot = strrchr(e->d_name, '.');
+			if (!dot || strcasecmp(dot, ".sav")) continue;
+			log_warning(WARN_CART_SAVE, LS_BACKUP, "unverified cart save: /%s%s/%s (manual retry)",
+			            devices[dev].folder, gba_pending_dir, e->d_name);
+			found = 1;
+		}
+		closedir(dir);
+	}
+	if (!found) log_warning_resolved(WARN_CART_SAVE);
+}
+
+static int gba_stage_save(const gba_info_t *g, vfile *vf)
+{
+	if (g->gb && !gbpl_gb_writable(g->hdr)) return GBA_RESULT_TYPE;
+	if (!gba_save_worker_ready) return GBA_RESULT_STAGE;
+	if (atomic_exchange(&gba_changing, 1)) return GBA_RESULT_INUSE;
+	int kind = g->gb ? TV_SAVE_GB : TV_SAVE_GBA;
+	int r = save_write_begin(kind);
+	if (r) { atomic_store(&gba_changing, 0); return r; }
+	char leaf[PATH_MAX_LEN], path[PATH_MAX_LEN], temp[PATH_MAX_LEN + 8], dir[PATH_MAX_LEN];
+	gba_pending_leaf(g, leaf, sizeof(leaf));
+	int preferred = home_dev(), existing = 0;
+	r = GBA_RESULT_STAGE;
+	for (int dev = 1; dev <= 3; dev++) {
+		if (!devices[dev].mounted) continue;
+		fat_path(dev, leaf, path, sizeof(path));
+		if (!access(path, F_OK)) existing = 1;
+	}
+	if (existing) {
+		log_warning(WARN_CART_SAVE, LS_BACKUP, "%s already has an unverified save on SD; move it out of pending-saves first", g->name);
+		r = GBA_RESULT_INUSE;
+	} else for (int i = 0; i <= 3; i++) {
+		int dev = i ? i : preferred;
+		if (dev < 1 || dev > 3 || (i && dev == preferred) || !devices[dev].mounted) continue;
+		snprintf(dir, sizeof(dir), "/%s/.gcremote", devices[dev].folder);
+		if (bk_mkdir(dir)) continue;
+		snprintf(dir, sizeof(dir), "/%s%s", devices[dev].folder, gba_pending_dir);
+		if (bk_mkdir(dir)) continue;
+		fat_path(dev, leaf, path, sizeof(path));
+		snprintf(temp, sizeof(temp), "%s.part", path);
+		int fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+		if (fd < 0) continue;
+		u32 off = 0;
+		while (off < vf->size) {
+			int n = write(fd, vf->mem + off, vf->size - off);
+			if (n <= 0) break;
+			off += n;
+		}
+		int failed = off != vf->size || fsync(fd);
+		if (close(fd)) failed = 1;
+		if (!failed && !rename(temp, path)) {
+			fd = open(path, O_RDWR);
+			failed = fd < 0 || fsync(fd);
+			if (fd >= 0 && close(fd)) failed = 1;
+			if (failed) {
+				log_warning(WARN_CART_SAVE, LS_BACKUP, "could not confirm the SD copy at /%s%s", devices[dev].folder, leaf);
+				break;
+			}
+			gba_pending.cart = *g;
+			gba_pending.data = vf->mem;
+			gba_pending.size = vf->size;
+			gba_pending.checksum = crc32(0, vf->mem, vf->size);
+			snprintf(gba_pending.path, sizeof(gba_pending.path), "/%s%s", devices[dev].folder, leaf);
+			vf->mem = NULL;
+			log_info(gba_log_folder(), "new save for %s kept on SD; leave the cartridge inserted", g->name);
+			LWP_SemPost(gba_save_wake);
+			return 0;
+		}
+		unlink(temp);
+	}
+	if (!existing) log_err(LS_BACKUP, "new save for %s could not be kept on SD; cartridge unchanged", g->name);
+	save_write_end(kind);
+	atomic_store(&gba_changing, 0);
+	return r;
+}
+
+static void *gba_save_worker(void *arg)
+{
+	while (!quitting) {
+		LWP_SemWait(gba_save_wake);
+		if (quitting) break;
+		ST_LOCK();
+		gba_info_t g;
+		gba_snapshot(&g);
+		int r = !g.cart || g.generation != gba_pending.cart.generation ? FLIPPY_RESULT_NO_FILE : 0;
+		if (!r && !gba_pending.data) {
+			gba_pending.data = memalign(32, gba_pending.size);
+			if (!gba_pending.data) r = FLIPPY_RESULT_NOT_ENOUGH_CORE;
+			else if (gba_load_file(gba_pending.path, gba_pending.data, gba_pending.size)) r = GBA_RESULT_STAGE;
+		} else if (!r && (gba_load_file(gba_pending.path, gba_pending.data, gba_pending.size) ||
+		                  crc32(0, gba_pending.data, gba_pending.size) != gba_pending.checksum)) r = GBA_RESULT_STAGE;
+		if (!r && g.savesize != gba_pending.size && g.save_unclear) {
+			ST_UNLOCK();
+			r = gba_change_request(GREQ_SAVE_SIZE, NULL, gba_pending.size);
+			ST_LOCK();
+			gba_snapshot(&g);
+		}
+		if (!r && (g.generation != gba_pending.cart.generation || g.savesize != gba_pending.size)) r = GBA_RESULT_SIZE;
+		if (!r) r = gba_change_save_run(&g, gba_pending.data);
+		if (r)
+			log_warning(WARN_CART_SAVE, LS_BACKUP, "cart save not verified (%s); kept at %s", reason_text(r), gba_pending.path);
+		else if (x_delete(gba_pending.path))
+			log_warning(WARN_CART_SAVE, LS_BACKUP, "cart save verified but could not remove %s", gba_pending.path);
+		else gba_pending_scan();
+		free(gba_pending.data);
+		gba_pending.data = NULL;
+		save_write_end(gba_pending.cart.gb ? TV_SAVE_GB : TV_SAVE_GBA);
+		atomic_store(&gba_changing, 0);
+		ST_UNLOCK();
+	}
+	return NULL;
+}
+
 static int gba_close(vfile *vf)
 {
 	int r = 0;
@@ -1196,18 +1464,26 @@ static int gba_close(vfile *vf)
 		if (vf->mem) {
 			gba_info_t g;
 			gba_snapshot(&g);
-			if (!g.cart || !g.savesize) r = FLIPPY_RESULT_NO_FILE;
-			else if (g.gb && (g.hdr[0x47] == 0x0F || g.hdr[0x47] == 0x10) && vf->size > g.savesize && (vf->size - g.savesize == 44 || vf->size - g.savesize == 48)) {
-				vf->size = g.savesize;                              /* an emulator's save with the clock behind it: only MBC3+TIMER cartridges (0F, 10) have a clock */
-				r = gba_change_save(&g, vf->mem);
-			} else if (vf->size != g.savesize && g.save_unclear && (vf->size == 0x200 || vf->size == 0x2000)) {
-				ST_UNLOCK();                                        /* an EEPROM of unclear size: the save written to it says how big it is */
-				r = gba_request(GREQ_SAVE_SIZE, NULL, vf->size);
-				ST_LOCK();
-				gba_snapshot(&g);
-				if (!r) r = g.savesize == vf->size ? gba_change_save(&g, vf->mem) : GBA_RESULT_SIZE;
-			} else if (vf->size != g.savesize) r = GBA_RESULT_SIZE;
-			else r = gba_change_save(&g, vf->mem);
+			if (vf->virtual_failed) r = FLIPPY_RESULT_DISK_ERR;
+			else if (!g.cart || !g.savesize || g.generation != vf->cart_generation) r = FLIPPY_RESULT_NO_FILE;
+			else {
+				if (g.gb && (g.hdr[0x47] == 0x0F || g.hdr[0x47] == 0x10) && vf->size > g.savesize &&
+				    (vf->size - g.savesize == 44 || vf->size - g.savesize == 48)) vf->size = g.savesize;
+				int resize = vf->size != g.savesize;
+				if (!gba_save_size_ok(&g, vf->size)) r = GBA_RESULT_SIZE;
+				else if (vf->stage_cart_save) r = gba_stage_save(&g, vf);
+				else {
+					if (resize) {
+						ST_UNLOCK();
+						r = gba_request(GREQ_SAVE_SIZE, NULL, vf->size);
+						ST_LOCK();
+						gba_snapshot(&g);
+						if (!r && g.generation != vf->cart_generation) r = FLIPPY_RESULT_NO_FILE;
+						if (!r && g.savesize != vf->size) r = GBA_RESULT_SIZE;
+					}
+					if (!r) r = gba_change_save(&g, vf->mem);
+				}
+			}
 		}
 		atomic_store(&gba_sav_writer, 0);
 	}

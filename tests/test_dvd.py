@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Disc drive tests (fake drive: "dvddrive" and "disc.iso" in the run dir). usage: test_dvd.py <host binary> <parent dir>"""
 import devnames as D
-import ftplib, io, os, random, socket, subprocess, sys, tempfile, time
+import ftplib, io, os, random, subprocess, sys, tempfile, time
+from smb_copy import signed_copy
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 passes, fails = 0, []
@@ -17,9 +18,10 @@ def disc(game=b"GIKP70", title=b"Ikaruga", number=0, size=3 << 20):
     return bytes(d)
 
 class Server:
-    def __init__(self, drive=True, data=None, tree=False, wide=False, shared_bus=False):
+    def __init__(self, drive=True, data=None, tree=False, wide=False, shared_bus=False, sd2=False):
         self.run = tempfile.mkdtemp(prefix="dvd.", dir=PARENT)
         os.makedirs(os.path.join(self.run, "flippyroot")); os.mkdir(os.path.join(self.run, "sda:"))
+        if sd2: os.mkdir(os.path.join(self.run, "sd2:"))
         if drive: open(os.path.join(self.run, "dvddrive"), "w").close()
         if data: open(os.path.join(self.run, "disc.iso"), "wb").write(data)
         if tree:
@@ -77,6 +79,41 @@ check("idle drive detects lid closure", s.logged("disc: lid closed", timeout=3))
 check("automatic probe waits after closure", not s.logged("disc: checking the disc", timeout=0.4))
 check("inserted disc is checked after settling", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
 f.quit(); s.stop()
+
+# One full Windows-sized CopyChunk batch followed by an unaligned tail.
+d = disc(size=(16 << 20) + 3)
+s = Server(data=d, shared_bus=True, sd2=True)
+try:
+    check("disc to SD SMB copy: disc is ready", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+    disc_path = D.DISC + r"\Ikaruga [GIKP70].iso"
+    for label, source, device, local, name in (
+        ("disc to SD", disc_path, D.SDCARD_SP2, "sd2:", "copy.iso"),
+        ("SD to FlippyDrive", D.SDCARD_SP2 + r"\copy.iso", D.FLIPPY, "flippyroot", "copy.iso"),
+        ("within FlippyDrive", D.FLIPPY + r"\copy.iso", D.FLIPPY, "flippyroot", "duplicate.iso"),
+        ("FlippyDrive to SD", D.FLIPPY + r"\copy.iso", D.SDCARD_SP2, "sd2:", "from-flippy.iso"),
+        ("within SD", D.SDCARD_SP2 + r"\copy.iso", D.SDCARD_SP2, "sd2:", "duplicate.iso"),
+    ):
+        p, transferred = signed_copy(PORT + 3, source, device + "\\" + name)
+        copied = os.path.join(s.run, local, name)
+        check(f"{label}: signed SMB copy with byte equality", p.returncode == 0 and os.path.exists(copied)
+              and open(copied, "rb").read() == d, p.stdout + p.stderr)
+        print(f"SMB {label}: {transferred[0]} bytes client to server, {transferred[1]} bytes server to client")
+        check(f"{label}: signed SMB copy does not relay the ISO", all(0 < n < 64 * 1024 for n in transferred), transferred)
+        if label == "disc to SD":
+            check("disc to SD accepts the initial full batch", not s.logged("CopyChunk limits:"))
+    # The client opens its FlippyDrive destination before asking for offload,
+    # which would put the disc in its cooldown period for the SD test.
+    p, transferred = signed_copy(PORT + 3, disc_path, D.FLIPPY + r"\refused.iso")
+    refused = os.path.join(s.run, "flippyroot", "refused.iso")
+    check("disc to FlippyDrive fails without copying any data",
+          b"NT_STATUS_IO_DEVICE_ERROR" in p.stdout + p.stderr
+          and (not os.path.exists(refused) or os.path.getsize(refused) == 0)
+          and all(0 < n < 64 * 1024 for n in transferred), (p.stdout, p.stderr, transferred))
+    check("disc to FlippyDrive logs the workaround", s.logged("share a bus; copy to an SD card first"))
+    check("SMB logs when the client asks for offload", s.logged("requested resume key for a server-side copy")
+          and s.logged("requested CopyChunk"))
+finally:
+    s.stop()
 
 # [disc] enabled = off: the drive is not looked for
 off = Server()

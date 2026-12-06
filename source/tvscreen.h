@@ -106,6 +106,7 @@ typedef struct {
 	int keyboard_open, keyboard_layout, keyboard_row, keyboard_col, keyboard_secret, keyboard_show;
 	const char *keyboard_title, *keyboard_text, *keyboard_msg;
 	const tv_zone *zone;
+	const char *retry_cart;
 	/* leave overlay */
 	int xfers_active, hold_ms, leave_open, leave_cancelled;
 	int xfer_percent;                          /* -1 if no overall progress is known */

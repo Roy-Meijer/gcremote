@@ -52,7 +52,7 @@ static void di_take_back(void);
 #include "logfmt.h"
 
 #define BUILD         "2026-12-06"
-#define VERSION       "0.2"              /* release tags are v<VERSION>; update compares them */
+#define VERSION       "0.3"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* GIT_HASH and BUILD_MARK, written by the Makefile */
@@ -98,6 +98,7 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	char address[16], netmask[16], gateway[16], dns[16];
 	int ftp, ssh, smb, smb_guest, netbios, clock_sync;
 	int save_backup;
+	int dolphin_gci;
 	int sd_sectors;
 	int disc;
 	int rom_cache;
@@ -164,7 +165,8 @@ static inline void net_count_rx(unsigned n) { atomic_fetch_add_explicit(&net_rx_
 static atomic_uint log_err_count, log_warn_count;     /* errors and warnings said since start (the status page and the blinking box, PLAN-crt-video.md 5.7 and 5.8) */
 enum {
 	WARN_HISTORY = 0, WARN_GENERAL = 1u << 0, WARN_PLAYER_READ = 1u << 1,
-	WARN_PLAYER_SETUP = 1u << 2, WARN_NETWORK = 1u << 3, WARN_CLOCK = 1u << 4, WARN_TIMEZONE = 1u << 5
+	WARN_PLAYER_SETUP = 1u << 2, WARN_NETWORK = 1u << 3, WARN_CLOCK = 1u << 4, WARN_TIMEZONE = 1u << 5,
+	WARN_CART_SAVE = 1u << 6
 };
 static unsigned log_pending_warn;                  /* unseen issues only, under log_lock */
 static char log_last_err[96], log_last_warn[96];      /* the text of the last error and warning, and the uptime (seconds) when it was said; under log_lock; Z on the status page clears all four */
@@ -716,8 +718,17 @@ typedef struct {
 	char mext[8];            /* memory card upload: the file's extension (.gci .gcs .sav) */
 	struct vmc_save *virtual_save;
 	char *virtual_upload;
+	int dolphin_upload;
+	char *dolphin_replace;
 	int virtual_failed;
+	u32 cart_generation;
+	int stage_cart_save;
 } vfile;
+
+static int buffered_card_upload(const vfile *vf)
+{
+	return vf->virtual_upload || vf->dolphin_upload;
+}
 
 static void ram_release(void);           /* gba_impl.h: drops ROM copies kept in RAM */
 
@@ -753,12 +764,14 @@ static int gba_delete(const char *name);
 static int mc_open_read(int dev, const char *name, vfile *vf);
 static int mc_open_write(int dev, const char *name, vfile *vf);
 static int mc_close_write(int dev, vfile *vf);
+static int mc_check_dolphin_upload(const vfile *vf);
 static int mc_delete(int dev, const char *name);
 static int vmc_prepare(vfile *vf, const char *name);
 static s64 vmc_filesize(int dev, const char *raw, const char *name);
 static int vmc_read(vfile *vf, void *buf, u32 len, u32 off);
 static int vmc_open_write(int dev, const char *raw, const char *name, vfile *vf, u32 offset);
 static int vmc_update(int dev, const char *raw, vfile *upload, const char *remove);
+#define MC_RESULT_NO_BACKUP 90         /* refused: the backup copy could not be made */
 /* save writes in progress (memory cards, GBA and Game Boy cartridges): a stop, restart or update waits for them to end */
 #define SAVE_RESULT_STOPPING 99          /* refused: gcremote is stopping or restarting */
 static int save_write_begin(int kind);
@@ -850,13 +863,32 @@ static const char *vmc_resolve(int dev, const char *rest, char *raw)
 	return NULL;
 }
 
+static const char *const dolphin_regions[] = { "USA", "EUR", "JAP", "DEV" };
+
+/* A region is an entry point to the same card, not a separate memory card. */
+static const char *dolphin_leaf(int dev, const char *rest, const char *image_leaf)
+{
+	const char *leaf = devices[dev].kind == DEV_MEMCARD ? rest + 1 : image_leaf;
+	if (!cfg.dolphin_gci || !leaf) return NULL;
+	for (unsigned i = 0; i < sizeof(dolphin_regions) / sizeof(*dolphin_regions); i++)
+		if (!strncasecmp(leaf, dolphin_regions[i], 3) && (!leaf[3] || leaf[3] == '/'))
+			return leaf + (leaf[3] ? 4 : 3);
+	return NULL;
+}
+
+static int dolphin_gci_leaf(const char *leaf)
+{
+	size_t len = strlen(leaf);
+	return len > 4 && !strchr(leaf, '/') && !strcasecmp(leaf + len - 4, ".gci");
+}
 
 static int v_is_virtual(const char *path)
 {
 	char rest[PATH_MAX_LEN], raw[PATH_MAX_LEN];
 	ST_LOCK();
 	int dev = split_path(path, rest);
-	int virtual = dev >= 0 && vmc_resolve(dev, rest, raw);
+	int virtual = dev >= 0 && (devices[dev].kind == DEV_MEMCARD
+		? dolphin_leaf(dev, rest, NULL) != NULL : vmc_resolve(dev, rest, raw) != NULL);
 	ST_UNLOCK();
 	return virtual;
 }
@@ -867,7 +899,9 @@ static int x_isdir(const char *path)
 	int dev = split_path(path, rest);
 	if (dev < 0) return dev == -1;
 	const char *leaf = vmc_resolve(dev, rest, raw);
-	return leaf ? !*leaf : x_storage_isdir(dev, rest);
+	if (leaf && !*leaf) return 1;
+	const char *region = dolphin_leaf(dev, rest, leaf);
+	return region ? !*region : (!leaf && x_storage_isdir(dev, rest));
 }
 
 /* Size of a regular file, or -1 if there is none at that path. */
@@ -876,11 +910,17 @@ static s64 x_filesize(const char *path)
 	char rest[PATH_MAX_LEN], raw[PATH_MAX_LEN];
 	int dev = split_path(path, rest);
 	if (dev < 0 || !strcmp(rest, "/")) return -1;
-	if (devices[dev].kind == DEV_MEMCARD) return strchr(rest + 1, '/') ? -1 : mc_filesize(dev, rest + 1);
+	if (devices[dev].kind == DEV_MEMCARD) {
+		const char *gci = dolphin_leaf(dev, rest, NULL);
+		return gci ? (dolphin_gci_leaf(gci) ? mc_filesize(dev, gci) : -1)
+		           : (strchr(rest + 1, '/') ? -1 : mc_filesize(dev, rest + 1));
+	}
 	if (devices[dev].kind == DEV_DVD) return !strchr(rest + 1, '/') && dvd_is_image(rest + 1) ? (s64)dvd_size : -1;
 	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? -1 : gba_filesize(rest + 1);
 	const char *leaf = vmc_resolve(dev, rest, raw);
 	if (!leaf) return x_storage_filesize(dev, rest);
+	const char *gci = dolphin_leaf(dev, rest, leaf);
+	if (gci) return dolphin_gci_leaf(gci) ? vmc_filesize(dev, raw, gci) : -1;
 	return *leaf && !strchr(leaf, '/') ? vmc_filesize(dev, raw, leaf) : -1;
 }
 
@@ -903,6 +943,8 @@ static int x_open_file(int dev, const char *rest, vfile *vf, flippyfileinfo *fi,
 	vf->mwrite = write;
 	vf->virtual_save = NULL;
 	vf->virtual_upload = NULL;
+	vf->dolphin_upload = 0;
+	vf->dolphin_replace = NULL;
 	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? FLIPPY_RESULT_NO_PATH : gba_open(rest + 1, vf, write, offset);
 	if (devices[dev].kind == DEV_MEMCARD) {
 		if (strchr(rest + 1, '/')) return FLIPPY_RESULT_NO_PATH;
@@ -955,6 +997,17 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 	int dev = split_path(path, rest);
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_NO_FILE;
 	const char *leaf = vmc_resolve(dev, rest, raw);
+	const char *gci = dolphin_leaf(dev, rest, leaf);
+	char *replace = NULL;
+	if (gci) {
+		if (!dolphin_gci_leaf(gci)) return write ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_NO_FILE;
+		if (write && (leaf ? vmc_filesize(dev, raw, gci) : mc_filesize(dev, gci)) >= 0) {
+			replace = strdup(gci);
+			if (!replace) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
+		}
+		if (leaf) leaf = gci;
+		else memmove(rest + 1, gci, strlen(gci) + 1);
+	}
 	if (leaf && (!*leaf || strchr(leaf, '/'))) return FLIPPY_RESULT_NO_FILE;
 	int result;
 	if (leaf && write) result = vmc_open_write(dev, raw, leaf, vf, offset);
@@ -962,7 +1015,13 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 		result = x_open_file(dev, leaf ? raw : rest, vf, fi, write, offset);
 		if (!result && leaf && (result = vmc_prepare(vf, leaf))) x_close_file(vf);
 	}
-	if (!result) atomic_fetch_add(&dev_handles[vf->dev], 1);
+	if (!result) {
+		vf->dolphin_upload = gci && write;
+		vf->dolphin_replace = replace;
+		vf->virtual_failed = 0;
+		vf->stage_cart_save = 0;
+		atomic_fetch_add(&dev_handles[vf->dev], 1);
+	} else free(replace);
 	return result;
 }
 
@@ -998,13 +1057,13 @@ static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 {
 	if (!vf->mwrite) return -1;
-	if (vf->virtual_upload && (off > vf->size || (u64)off + len > vf->mcap)) {
+	if (buffered_card_upload(vf) && (off > vf->size || (u64)off + len > vf->mcap)) {
 		vf->virtual_failed = 1;
 		return -1;
 	}
 	if (vf->virtual_upload || devices[vf->dev].kind == DEV_MEMCARD || devices[vf->dev].kind == DEV_GBA) {
 		if (mem_grow(vf, (u64)off + len)) {
-			if (vf->virtual_upload) vf->virtual_failed = 1;
+			if (buffered_card_upload(vf)) vf->virtual_failed = 1;
 			return -1;
 		}
 		memcpy(vf->mem + off, buf, len);
@@ -1027,8 +1086,14 @@ static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 
 static int x_close_file(vfile *vf)
 {
+	int checked = 0;
+	if (vf->dolphin_upload) {
+		checked = vf->virtual_failed ? FLIPPY_RESULT_DISK_ERR : mc_check_dolphin_upload(vf);
+		free(vf->dolphin_replace);
+		vf->dolphin_replace = NULL;
+	}
 	if (vf->virtual_upload) {
-		int r = vf->virtual_failed ? FLIPPY_RESULT_DISK_ERR : vmc_update(vf->dev, vf->virtual_upload, vf, NULL);
+		int r = checked ? checked : vf->virtual_failed ? FLIPPY_RESULT_DISK_ERR : vmc_update(vf->dev, vf->virtual_upload, vf, NULL);
 		free(vf->virtual_upload);
 		free(vf->mem);
 		vf->virtual_upload = NULL;
@@ -1039,8 +1104,8 @@ static int x_close_file(vfile *vf)
 	vf->virtual_save = NULL;
 	if (devices[vf->dev].kind == DEV_GBA) return gba_close(vf);
 	if (devices[vf->dev].kind == DEV_MEMCARD) {
-		int r = 0;
-		if (vf->mwrite && vf->mem) {
+		int r = vf->virtual_failed ? FLIPPY_RESULT_DISK_ERR : checked;
+		if (!r && vf->mwrite && vf->mem) {
 			int kind = vf->dev == 4 ? TV_SAVE_MCA : TV_SAVE_MCB;
 			if (!(r = save_write_begin(kind))) { r = mc_close_write(vf->dev, vf); save_write_end(kind); }
 		}
@@ -1088,8 +1153,16 @@ static int x_delete(const char *path)
 	if (dev < 0 || !strcmp(rest, "/")) return FLIPPY_RESULT_DENIED;
 	char raw[PATH_MAX_LEN];
 	const char *leaf = vmc_resolve(dev, rest, raw);
+	const char *gci = dolphin_leaf(dev, rest, leaf);
+	if (gci) {
+		if (!dolphin_gci_leaf(gci)) return FLIPPY_RESULT_WRITE_PROTECTED;
+		if (!cfg.save_backup) return MC_RESULT_NO_BACKUP;
+		if (leaf) leaf = gci;
+		else memmove(rest + 1, gci, strlen(gci) + 1);
+	}
 	if (leaf) return !*leaf || strchr(leaf, '/') ? FLIPPY_RESULT_WRITE_PROTECTED : vmc_update(dev, raw, NULL, leaf);
 	if (devices[dev].kind == DEV_MEMCARD) {
+		if (strchr(rest + 1, '/')) return FLIPPY_RESULT_NO_PATH;
 		int kind = dev == 4 ? TV_SAVE_MCA : TV_SAVE_MCB;
 		int r = save_write_begin(kind);
 		if (r) return r;
@@ -1197,13 +1270,28 @@ static int x_listdir(const char *path, dirlist *dl)
 		return 0;
 	}
 	if (dev < 0) return FLIPPY_RESULT_NO_PATH;
-	if (devices[dev].kind == DEV_MEMCARD) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : mc_listdir(dev, dl);
+	char raw[PATH_MAX_LEN];
+	const char *leaf = vmc_resolve(dev, rest, raw);
+	const char *card = devices[dev].kind == DEV_MEMCARD ? rest + 1 : leaf;
+	if (card) {
+		const char *region = dolphin_leaf(dev, rest, leaf);
+		if (*card && (!region || *region)) return FLIPPY_RESULT_NO_PATH;
+		int r = devices[dev].kind == DEV_MEMCARD ? mc_listdir(dev, dl) : vmc_listdir(dev, raw, dl);
+		if (r || !cfg.dolphin_gci) return r;
+		if (region) {
+			int j = 0;
+			for (int i = 0; i < dl->n; i++)
+				if (dolphin_gci_leaf(dl->e[i].name)) dl->e[j++] = dl->e[i];
+			dl->n = j;
+		} else {
+			for (unsigned i = 0; i < sizeof(dolphin_regions) / sizeof(*dolphin_regions); i++)
+				if (dirlist_add(dl, dolphin_regions[i], 1, 0, 2026, 1, 1) < 0) return -1;
+		}
+		return 0;
+	}
 	if (devices[dev].kind == DEV_DVD) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : dvd_listdir(dl);
 	if (devices[dev].kind == DEV_GBA) return strcmp(rest, "/") ? FLIPPY_RESULT_NO_PATH : gba_listdir(dl);
 
-	char raw[PATH_MAX_LEN];
-	const char *leaf = vmc_resolve(dev, rest, raw);
-	if (leaf) return *leaf ? FLIPPY_RESULT_NO_PATH : vmc_listdir(dev, raw, dl);
 	if (devices[dev].kind == DEV_FLIPPY) {
 		int r = flippy_list_cached(rest, dl);
 		return r ? r : vmc_add_folders(path, dl);
@@ -1241,6 +1329,16 @@ static int v_exists(const char *path) { ST_LOCK(); int r = x_exists(path); ST_UN
 static s64 v_filesize(const char *path) { ST_LOCK(); s64 r = x_filesize(path); ST_UNLOCK(); return r; }
 static int v_mkdir(const char *path) { ST_LOCK(); int r = x_mkdir(path); ST_UNLOCK(); return r; }
 static int v_delete(const char *path) { ST_LOCK(); int r = x_delete(path); ST_UNLOCK(); free_dirty(); return r; }
+static int v_dolphin_save(const char *path)
+{
+	char rest[PATH_MAX_LEN], raw[PATH_MAX_LEN];
+	ST_LOCK();
+	int dev = split_path(path, rest);
+	const char *leaf = dev < 0 ? NULL : dolphin_leaf(dev, rest, vmc_resolve(dev, rest, raw));
+	int save = leaf && dolphin_gci_leaf(leaf);
+	ST_UNLOCK();
+	return save;
+}
 static int v_listdir(const char *path, dirlist *dl) { ST_LOCK(); int r = x_listdir(path, dl); ST_UNLOCK(); return r; }
 static atomic_int dvd_dead;                  /* the disc drive stopped answering (dvd_impl.h) */
 static void v_rescan(void) { ST_LOCK(); flippy_index_clear(); dvd_dead = 0; x_rescan(1); dvd_request_probe(); ST_UNLOCK(); }
@@ -1566,7 +1664,7 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 		}
 	}
 	v_close(&in);
-	int virtual_upload = out.virtual_upload != NULL;
+	int virtual_upload = buffered_card_upload(&out);
 	if (r && virtual_upload) out.virtual_failed = 1;
 	int cr = v_close(&out);
 	if (cr && !r) r = cr > 0 ? cr : FLIPPY_RESULT_DISK_ERR;
@@ -1906,6 +2004,7 @@ static const char *reason_text(int r)
 	case GBA_RESULT_INUSE: return "another transfer is changing this save, try again when it is done";
 	case GBA_RESULT_BUSY: return "the cartridge is being read, try again when that is done";
 	case GBA_RESULT_SIZE: return "wrong size: a save must be exactly as big as the cartridge's save";
+	case GBA_RESULT_STAGE: return "could not keep the new save on an SD card";
 	case GBA_RESULT_LINK: return gba_gbp ? "the " LW_GBP " did not answer" : "the " LW_LINK " did not answer";
 	case GBA_RESULT_TYPE: return "this " LW_GB_CART " type can only be read: its save sits behind special chip registers";
 	case GBA_RESULT_VERIFY: return "the save did not read back right, so the old one was put back";
@@ -1972,6 +2071,7 @@ static void cmd_retr(session *s, const char *arg)
 	u64 start = off, t0 = gettime();
 	if (xf >= 0 && off < vf.size) atomic_store(&xfer_progress[xf], 1);
 	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
+	int read_ahead = devices[vf.dev].kind != DEV_FLIPPY;
 	u8 *b[2] = { s->buf, s->buf2 };
 	aio_req rq;
 	if (off < vf.size) {
@@ -1989,10 +2089,16 @@ static void cmd_retr(session *s, const char *arg)
 		u64 next = off + got;
 		if (next < vf.size) {                       /* the next block comes while this one is sent */
 			n = (vf.size - next) > IO_SIZE ? IO_SIZE : (u32)(vf.size - next);
+			if (read_ahead) {
+				aio_start(&rq, &vf, b[cur ^ 1], n, (u32)next, 0);
+				pending = 1;
+			}
+		}
+		if (send_all(d, b[cur], got) < 0) { fail = 1; break; }
+		if (!read_ahead && next < vf.size) {
 			aio_start(&rq, &vf, b[cur ^ 1], n, (u32)next, 0);
 			pending = 1;
 		}
-		if (send_all(d, b[cur], got) < 0) { fail = 1; break; }
 		xfer_touch(xf);
 		off = next;
 		if (xf >= 0 && vf.size > start) atomic_store(&xfer_progress[xf], 1 + (int)((off - start) * 100 / (vf.size - start)));
@@ -2066,7 +2172,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 		card_ms += diff_msec(c0, gettime());
 	}
 	c0 = gettime();
-	if (fail && vf.virtual_upload) vf.virtual_failed = 1;
+	if (fail && buffered_card_upload(&vf)) vf.virtual_failed = 1;
 	int cr = v_close(&vf);
 	card_ms += diff_msec(c0, gettime());
 	net_close(d);
@@ -2728,6 +2834,7 @@ static const menu_item menu_items[] = {
 	{ "SSH", "ssh", "enabled", "Remote terminal, SFTP and SCP file transfer.", "On: allow SSH. Off: deny SSH.", NULL, MENU_BOOL, 0, &cfg.ssh },
 	{ "SMB", "smb", "enabled", "Windows file sharing, also works on Mac and Linux.", "On: share files. Off: stop sharing.", NULL, MENU_BOOL, 0, &cfg.smb },
 	{ "SMB guests", "smb", "guest", "Guest access while no password is set.", "On: allow guests. Off: require a login.", NULL, MENU_BOOL, 0, &cfg.smb_guest },
+	{ "Dolphin GCI", "memcard", "dolphin_gci", "Show memory cards as Dolphin GCI folders over SMB.", NULL, NULL, MENU_BOOL, 0, &cfg.dolphin_gci },
 	{ "NetBIOS", "netbios", "enabled", "Answers to your configured host name on the local network.", "On: answer. Off: use the IP address.", NULL, MENU_BOOL, 0, &cfg.netbios },
 	{ "Time sync", "clock", "sync", "Set the clock from the internet.", "On: set it automatically. Off: keep the console clock.", NULL, MENU_BOOL, 0, &cfg.clock_sync },
 	{ "Time zone", "clock", "timezone", "Automatic time zone or a manual offset from UTC.", NULL, NULL, MENU_ZONE, 0 },
@@ -2738,7 +2845,7 @@ static const menu_item menu_items[] = {
 	{ "Gateway", "network", "gateway", "Router address when DHCP is off.", NULL, NULL, MENU_IP, 15 },
 	{ "DNS", "network", "dns", "Name server address. Empty uses the gateway.", NULL, NULL, MENU_IP, 15 },
 	{ "Password", "security", "password", "Login password for all services. Use a strong password.", NULL, NULL, MENU_SECRET, 63 },
-	{ "Auto backup saves", "backup", "autobackup_saves", "Copy saves to .gcremote/backups before replacement or deletion.", "On: keep a copy. Off: no backup.", RECOMMENDED, MENU_BOOL, 0, &cfg.save_backup },
+	{ "Auto backup saves", "backup", "autobackup_saves", "Back up old saves. Keep new SMB", "cartridge saves on SD until verified.", RECOMMENDED, MENU_BOOL, 0, &cfg.save_backup },
 	{ "Backups kept", "backup", "save_backups_kept", "Copies kept of each save, or All.", NULL, NULL, MENU_NUMBER, 9999, &cfg.save_keep },
 	{ "Backup share", "backup", "target", "Also copy backups to \\\\server\\share. Empty disables it.", NULL, NULL, MENU_TEXT, 232 },
 	{ "Backup user", "backup", "user", "Login name for the backup share.", NULL, NULL, MENU_TEXT, 63 },
@@ -3108,6 +3215,39 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 }
 #endif
 
+static gba_retry_t cart_retry;
+
+static int cart_retry_input(int available, u32 down)
+{
+	static u32 dismissed;
+	if (!available) return 0;
+	gba_retry_t offer;
+	if (!gba_retry_snapshot(&offer)) return cart_retry.dev != 0;
+	if (cart_retry.dev && (offer.generation != cart_retry.generation || offer.dev != cart_retry.dev)) {
+		cart_retry.dev = 0;
+		draw_screen();
+	}
+	if (!cart_retry.dev) {
+		if (!offer.dev || offer.generation == dismissed) return 0;
+		cart_retry = offer;
+		log_info(LS_BACKUP, "pending save for %s: choose Retry, Later or Keep on the TV", offer.name);
+		draw_screen();
+		return 1;                   /* a key pressed before the prompt was drawn is not confirmation */
+	}
+	if (down & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_X)) {
+		if (!(down & PAD_BUTTON_B)) {
+			int keep = !!(down & PAD_BUTTON_X);
+			int r = gba_retry_action(&cart_retry, keep);
+			if (r) log_warning(WARN_CART_SAVE, LS_BACKUP, "could not %s the pending save: %s; reinsert the cartridge to try again",
+			                   keep ? "keep" : "retry", reason_text(r));
+		}
+		dismissed = cart_retry.generation;
+		cart_retry.dev = 0;
+		draw_screen();
+	}
+	return 1;
+}
+
 #ifndef GCREMOTE_HOST
 static tv_state tv_st;
 static tv_screen tv_cur, tv_old;
@@ -3377,6 +3517,7 @@ static void draw_screen(void)
 	char data_path[48];
 	if (home_dev() >= 0) { snprintf(data_path, sizeof(data_path), "%s:/%s", conf_card, conf_dir); st->data_path = data_path; }
 	st->update_tag = update_offer[0] ? update_offer : NULL; st->update_hidden = update_tv_later; st->update_ask = tv_update_ask; st->page = tv_page;
+	st->retry_cart = cart_retry.dev ? cart_retry.name : NULL;
 	st->log = copy;
 	{                                                                /* the speeds: the average of the last second, worked out once a second (5.3) */
 		static u32 net_t0, net_tx0, net_rx0;
@@ -3754,6 +3895,7 @@ static void *background_thread(void *arg)
 	flippy_index_warm();
 	u32 next_clock = 0, next_pcb = now_ms() + 600000;
 	while (!quitting) {
+		gba_retry_refresh();
 		dvd_probe_idle();
 		if (cfg.clock_sync && (s32)(now_ms() - next_clock) >= 0)
 			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
@@ -3786,6 +3928,8 @@ int main(int argc, char **argv)
 	init_video();
 	log_info(LS_GCREMOTE, "v%s%s (%s) started", VERSION, BUILD_MARK, GIT_HASH);
 	boot_time = gettime();
+	status_text = "Checking storage devices";
+	draw_screen();
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
 		/* gcremote's own folder and short names ("sdcard-a:/..."), then Swiss' (sdc: = SD2SP2, fldrv:,
@@ -3832,6 +3976,8 @@ int main(int argc, char **argv)
 		log_info(LS_SETTINGS, "SD cards are read %d sectors at a time", sd_page_sectors);
 	}
 
+	status_text = "Starting cartridge reader";
+	draw_screen();
 	gba_start();
 	status_text = cfg.dhcp ? "Starting network adapter (DHCP)" : "Starting network adapter (fixed address)";
 	draw_screen();
@@ -3885,7 +4031,8 @@ int main(int argc, char **argv)
 		u32 down = PAD_ButtonsDown(0) | vdown, held = PAD_ButtonsHeld(0) | vheld;
 		(void)held;
 #ifndef GCREMOTE_HOST
-		int owner = tv_key_owner(lk.open, menu_open, tv_page == TV_PAGE_MAIN && (down & PAD_BUTTON_Y));
+		int retry = cart_retry_input(!lk.open && !menu_open && !tv_update_ask, down);
+		int owner = retry ? -1 : tv_key_owner(lk.open, menu_open, tv_page == TV_PAGE_MAIN && (down & PAD_BUTTON_Y));
 		int sy = PAD_StickY(0), sx = PAD_StickX(0);
 		u32 stick = (sy > 40 ? PAD_BUTTON_UP : sy < -40 ? PAD_BUTTON_DOWN : 0) |
 		            (sx > 40 ? PAD_BUTTON_RIGHT : sx < -40 ? PAD_BUTTON_LEFT : 0);
@@ -3898,9 +4045,9 @@ int main(int argc, char **argv)
 				if (down) draw_screen();
 			}
 		}
-		else { menu_navigation(0); leave_key(down, held); }
+		else if (!retry) { menu_navigation(0); leave_key(down, held); }
 #else
-		if (down & PAD_BUTTON_START) request_action(ACT_EXIT, NULL, 0, NULL);
+		if (!cart_retry_input(1, down) && (down & PAD_BUTTON_START)) request_action(ACT_EXIT, NULL, 0, NULL);
 #endif
 #ifndef GCREMOTE_HOST
 		if (owner == TV_OWN_PAGE) {                                           /* B hides the update notice on the home page; X and B change the page (5.5, 5.7) */
@@ -3955,7 +4102,7 @@ int main(int argc, char **argv)
 			                .stick_y = stick_active ? sy : PAD_SubStickY(0), .stick_x = stick_active ? sx : PAD_SubStickX(0) };
 			if (tv_scroll_keys(&tv_sc, &in, now_ms(), tv_cur.log_rows > 1 ? tv_cur.log_rows - 1 : 1)) draw_screen();
 		}
-		if (tv_status_visible(tv_page, menu_open, lk.open, tv_g.cols, tv_g.rows)) atomic_store(&status_seen_ms, now_ms() ? now_ms() : 1);   /* the background thread reads free space while this is fresh */
+		if (!retry && tv_status_visible(tv_page, menu_open, lk.open, tv_g.cols, tv_g.rows)) atomic_store(&status_seen_ms, now_ms() ? now_ms() : 1);   /* the background thread reads free space while this is fresh */
 #endif
 #ifndef GCREMOTE_HOST
 		if (lk.open) {

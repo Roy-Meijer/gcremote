@@ -14,7 +14,7 @@ WOLFSSH  := lib/wolfssh
 
 DEFS     := -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS
 CFLAGS    = -g -O2 -Wall -Wno-format-truncation -fno-strict-aliasing $(MACHDEP) $(INCLUDE) $(DEFS)
-LDFLAGS   = -g $(MACHDEP) -Wl,-Map,$(notdir $@).map
+LDFLAGS   = -g $(MACHDEP) -Wl,-Map,$(notdir $@).map,--wrap=smb2_process_ioctl_request_variable,--wrap=smb2_accept_connection_async
 LIBS     := -L$(TOPDIR)/$(BUILD) -lgcssh -lsmb2 -lz -ldb -lbba -lfat -logc -lm
 
 ifneq ($(BUILD),$(notdir $(CURDIR)))

@@ -4,6 +4,8 @@ Saves: read, written under any name, backed up first, read back and compared, cl
 usage: test_gb.py <host binary> <parent dir>"""
 import devnames as D
 import ftplib, io, os, subprocess, sys, tempfile, time
+from pathlib import Path
+from smb_copy import signed_copy
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 passes, fails = 0, []
@@ -22,18 +24,29 @@ def header(title, ctype, code=None, entry=b""):
     h[0x147] = ctype
     return bytes(h)
 
-def start(ctype, save, title=b"TESTGB", extra_ini="", code=None, entry=b"", env=None):
+def start(ctype, save, title=b"TESTGB", extra_ini="", code=None, entry=b"", env=None, sd=True, pending_saves=None):
     run = tempfile.mkdtemp(prefix="gb.", dir=PARENT)
-    os.makedirs(os.path.join(run, "flippyroot", ".gcremote")); os.mkdir(os.path.join(run, "sda:"))
+    os.makedirs(os.path.join(run, "flippyroot", ".gcremote"))
+    if sd:
+        os.mkdir(os.path.join(run, "sda:"))
+    if pending_saves:
+        pending = Path(run, "sda:", ".gcremote", "pending-saves")
+        pending.mkdir(parents=True)
+        for name, data in pending_saves.items():
+            (pending / name).write_bytes(data)
     open(os.path.join(run, "flippyroot", ".gcremote", "config.ini"), "w").write("[gba]\nenabled = off\n" + extra_ini)
     open(os.path.join(run, "gb.rom"), "wb").write(header(title, ctype, code, entry) + bytes(0x8000 - 0x150))
     open(os.path.join(run, "gb.sav"), "wb").write(save)
+    p, f = launch(run, env)
+    return run, p, f
+
+def launch(run, env=None):
     log = open(os.path.join(run, "server.log"), "wb")
     p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
                          env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"), **(env or {})))
     time.sleep(5)
     f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=60); f.login("a", "b")
-    return run, p, f
+    return p, f
 
 def stop(p, f, run):
     f.quit()
@@ -57,18 +70,43 @@ save = bytes((i * 5 + 1) & 0xFF for i in range(0x8000))
 new = bytes((i * 3 + 7) & 0xFF for i in range(0x8000))
 
 # ---- an MBC1 cartridge with a 32 KB save ----
-run, p, f = start(0x03, save)
+run, p, f = start(0x03, save, env={"GCREMOTE_TEST_WRITE_MS": "650"})
 names = sorted(f.nlst(("/" + D.GBPLAYER)))
 check("the cartridge shows as .gb and .sav", names == ["TESTGB.gb", "TESTGB.sav"], names)
 check("the save reads as it is on the cartridge", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == save)
 
-f.storbinary(("STOR /" + D.GBPLAYER + "/Pokemon - Red Version (USA).sav"), io.BytesIO(new))
-check("a .sav under any name is written to the cartridge", sav(run) == new)
+sd = Path(run, "sda:")
+for name, expected in (("TESTGB.gb", Path(run, "gb.rom").read_bytes()), ("TESTGB.sav", save)):
+    result, traffic = signed_copy(PORT + 3, D.GBPLAYER + "\\" + name, D.SDCARD_A + "\\" + name)
+    copied = sd / name
+    print(f"SMB Game Boy Player to SD ({name}): {traffic[0]} bytes in, {traffic[1]} bytes out")
+    check(f"{name}: signed SMB offload to SD, byte for byte", result.returncode == 0 and
+          all(0 < n < 8192 for n in traffic) and copied.is_file() and copied.read_bytes() == expected,
+          (result.stdout, result.stderr, traffic))
+(sd / "new.sav").write_bytes(new)
+result, traffic = signed_copy(PORT + 3, D.SDCARD_A + r"\new.sav", D.GBPLAYER + r"\Pokemon - Red Version (USA).sav")
+pending = sd / ".gcremote" / "pending-saves"
+files = list(pending.glob("*.sav"))
+check("SMB close returns with the new save staged on SD and before the cartridge write",
+      len(files) == 1 and files[0].read_bytes() == new and sav(run) == save,
+      (result.stdout, result.stderr, files))
+deadline = time.monotonic() + 5
+while list(pending.glob("*.sav")) and time.monotonic() < deadline:
+    time.sleep(0.02)
+check("SD to Game Boy Player: a .sav under any name is imported locally",
+      result.returncode == 0 and all(0 < n < 8192 for n in traffic) and sav(run) == new
+      and not list(pending.glob("*.sav")),
+      (result.stdout, result.stderr, traffic))
 import re
 check("a backup is named with a fingerprint of the cartridge", len(backups(run)) == 1 and re.search(r"-TESTGB \[[0-9a-f]{8}\]\.sav$", backups(run)[0]), backups(run))
 fp1 = backups(run)[0][-17:]
 check("the old save was backed up first", len(backups(run)) == 1 and
       open(os.path.join(run, "flippyroot", ".gcremote", "backups", "gb", backups(run)[0]), "rb").read() == save, backups(run))
+(sd / "wrong.sav").write_bytes(b"wrong size")
+result, _ = signed_copy(PORT + 3, D.SDCARD_A + r"\wrong.sav", D.GBPLAYER + r"\wrong.sav")
+check("wrong-size SMB copy reports a failed import and leaves the save alone",
+      b"NT_STATUS_INVALID_PARAMETER" in result.stdout + result.stderr and sav(run) == new,
+      (result.stdout, result.stderr))
 check("it was read back after the write", "gb save verify" in cable(run), cable(run))
 check("the folder shows the cartridge's own names again", sorted(f.nlst(("/" + D.GBPLAYER))) == ["TESTGB.gb", "TESTGB.sav"], f.nlst(("/" + D.GBPLAYER)))
 check("reading it now gives the new save", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == new)
@@ -125,6 +163,81 @@ f.delete(("/" + D.GBPLAYER + "/TESTGB.sav"))
 check("delete clears the save after a backup", sav(run) == bytes(0x8000) and len(backups(run)) == n + 1 and
       any(open(os.path.join(bk_dir, b), "rb").read() == new for b in backups(run)), (n, backups(run)))
 check("a cleared save reads as zeros", get(f, ("/" + D.GBPLAYER + "/TESTGB.sav")) == bytes(0x8000))
+Path(run, "gb.failwrite").write_text("1\n")
+result, _ = signed_copy(PORT + 3, D.SDCARD_A + r"\TESTGB.sav", D.GBPLAYER + r"\pending.sav")
+deadline = time.monotonic() + 6
+while "cart save not verified" not in Path(run, "server.log").read_text() and time.monotonic() < deadline:
+    time.sleep(0.02)
+files = list(pending.glob("*.sav"))
+check("a failed cartridge write leaves the new save on SD for manual recovery",
+      result.returncode == 0 and len(files) == 1 and files[0].read_bytes() == save
+      and sav(run) == bytes(0x8000) and "cart save not verified" in Path(run, "server.log").read_text(),
+      (result.stdout, result.stderr, files))
+retry_name = files[0].name if len(files) == 1 else "missing.sav"
+stop(p, f, run)
+
+# ---- a pending save found after reboot: offer it, but never write without confirmation ----
+run, p, f = start(0x03, bytes(0x8000), extra_ini="[security]\nremote_pad = on\n",
+                  pending_saves={retry_name: save, "gb-00000000.sav": new})
+pending = Path(run, "sda:", ".gcremote", "pending-saves")
+log_path = Path(run, "server.log")
+prompt = "pending save for TESTGB: choose Retry, Later or Keep on the TV"
+
+def wait_for(predicate, seconds=8):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+check("detecting a cartridge with a pending save offers recovery but does not write",
+      wait_for(lambda: prompt in log_path.read_text()) and "gb save write" not in cable(run))
+f.sendcmd("SITE PAD B:100")
+f.sendcmd("SITE PAD A:100")
+check("Later leaves the pending file alone and dismisses the prompt for this insertion",
+      (pending / retry_name).is_file() and "gb save write" not in cable(run))
+
+rom = Path(run, "gb.rom")
+hidden = rom.with_suffix(".removed")
+removed = "gbplayer: not found"
+rom.rename(hidden)
+check("the reader detects the cartridge was removed", wait_for(lambda: removed in log_path.read_text()))
+hidden.rename(rom)
+check("reinserting the same game offers recovery again",
+      wait_for(lambda: log_path.read_text().count(prompt) == 2))
+f.sendcmd("SITE PAD A:100")
+check("Retry writes and verifies only the matching save, then removes its pending file",
+      wait_for(lambda: not (pending / retry_name).exists()) and sav(run) == save
+      and "gb save verify" in cable(run) and (pending / "gb-00000000.sav").read_bytes() == new)
+stop(p, f, run)
+
+# ---- Keep is per pending file, does not write the cartridge, and survives restart ----
+run, p, f = start(0x03, bytes(0x8000), extra_ini="[security]\nremote_pad = on\n",
+                  pending_saves={retry_name: save})
+sd = Path(run, "sda:")
+pending = sd / ".gcremote" / "pending-saves"
+kept = pending / "kept"
+kept.mkdir()
+first = kept / f"{Path(retry_name).stem}-1.sav"
+second = kept / f"{Path(retry_name).stem}-2.sav"
+first.write_bytes(new)
+log_path = Path(run, "server.log")
+check("a pending save is offered before Keep", wait_for(lambda: prompt in log_path.read_text()))
+f.sendcmd("SITE PAD X:100")
+check("Keep does not write the cartridge or replace an earlier archived save",
+      wait_for(lambda: not (pending / retry_name).exists()) and second.is_file()
+      and second.read_bytes() == save and first.read_bytes() == new and "gb save write" not in cable(run))
+stop(p, f, run)
+p, f = launch(run)
+cartridge = "/" + D.GBPLAYER + "/TESTGB.sav"
+check("the kept save is no longer offered after restart", get(f, cartridge) == bytes(0x8000)
+      and prompt not in log_path.read_text() and "unverified cart save:" not in log_path.read_text())
+(sd / "later.sav").write_bytes(new)
+result, _ = signed_copy(PORT + 3, D.SDCARD_A + r"\later.sav", D.GBPLAYER + r"\later.sav")
+check("the kept save does not block future SMB saves to the same cartridge",
+      result.returncode == 0 and wait_for(lambda: "save of TESTGB written" in log_path.read_text())
+      and sav(run) == new and second.read_bytes() == save, (result.stdout, result.stderr))
 stop(p, f, run)
 
 # ---- a hack with the same title: its backups do not mix with the original's ----
@@ -140,9 +253,17 @@ check("a colour game shows its game code", sorted(f.nlst(("/" + D.GBPLAYER))) ==
 stop(p, f, run)
 
 # ---- autobackup_saves = off: nothing kept, the save is still replaced ----
-run, p, f = start(0x03, save, extra_ini="[backup]\nautobackup_saves = off\n")
-f.storbinary(("STOR /" + D.GBPLAYER + "/TESTGB.sav"), io.BytesIO(new))
-check("autobackup_saves = off: written, no backup", sav(run) == new and not backups(run), backups(run))
+run, p, f = start(0x03, save, extra_ini="[backup]\nautobackup_saves = off\n",
+                  env={"GCREMOTE_TEST_WRITE_MS": "650"}, sd=False)
+Path(run, "new.sav").write_bytes(new)
+r = subprocess.run(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gamecube",
+                    "-U", "gc%gamecube", "-m", "SMB3", "--client-protection=sign",
+                    "-c", f"put new.sav {D.GBPLAYER}\\TESTGB.sav"],
+                   cwd=run, capture_output=True, timeout=20)
+check("autobackup_saves = off: SMB waits for verification, even without SD",
+      r.returncode == 0 and sav(run) == new and "gb save verify" in cable(run)
+      and not backups(run) and not list(Path(run).glob("*/.gcremote/pending-saves")),
+      (r.stdout, r.stderr, cable(run), backups(run)))
 stop(p, f, run)
 
 # ---- an MBC3 cartridge (with a clock): an emulator's save with the clock trailer is taken without it ----

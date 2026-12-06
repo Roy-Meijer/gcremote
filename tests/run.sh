@@ -17,7 +17,8 @@ gcc -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -
     -I "$HERE/shim" -I "$HERE/../source" "$HERE/../source/main.c" "$HERE/../source/dolcheck.c" "$HERE/../source/format.c" \
     "$HERE/../source/ssh_port.c" "$HERE/../source/tvscreen.c" "$HERE/../source/logfmt.c" -DGCREMOTE_HOST_BUILD -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS \
     -I"$HERE/../lib/wolfssl" -I"$HERE/../lib/wolfssh" -I"$HERE/../lib/libsmb2/include" \
-    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_dolrun.c" "$HERE/fakegba.c" "$HERE/config_example_host.c" "$SSHLIB" "$HERE/libsmb2_host.a" -lz -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
+    "$HERE/fakeflippy.c" "$HERE/fakecard.c" "$HERE/fake_dolrun.c" "$HERE/fakegba.c" "$HERE/config_example_host.c" "$SSHLIB" "$HERE/libsmb2_host.a" \
+    -Wl,--wrap=smb2_process_ioctl_request_variable -lz -lpthread -o "$HERE/gcremote_host" || { echo "HOST BUILD FAILED"; exit 2; }
 RUN=$(mktemp -d "$PARENT/ftprun.XXXXXX") || exit 2
 mkdir "$RUN/flippyroot" "$RUN/sda:" "$RUN/sd2:"
 python3 -c "import calendar; print(calendar.timegm((2026, 7, 1, 12, 0, 0)))" > "$RUN/ntp_time"
@@ -49,6 +50,7 @@ FTP_PORT=$PORT python3 "$HERE/test_savechange.py" "$HERE/gcremote_host" "$PARENT
 FTP_PORT=$PORT python3 "$HERE/test_gb.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_logstyle.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_dvd.py" "$HERE/gcremote_host" "$PARENT" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_dolphin.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_exit_force.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_config.py" "$HERE/gcremote_host" "$PARENT" "$HERE/../gcremote.dol" || RC=1
 echo "--- server log: problems"

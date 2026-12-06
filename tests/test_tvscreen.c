@@ -1483,6 +1483,16 @@ int main(int argc, char **argv)
 		CHECK(any_row_has(o, "Game Boy save may be damaged") && any_row_has(o, "42% copied"), "leave notifies what is at risk and shows known progress");
 	}
 
+	for (int w = 32; w <= 64; w += 32) {
+		st = idle(w, 16);
+		st.retry_cart = "TESTGB [ABCD]";
+		const tv_screen *o = lay(&st);
+		CHECK(row_has(o, 1, "A:retry") && row_has(o, 1, "B:later") && row_has(o, 1, "X:keep") &&
+		      any_row_has(o, "stops asking") && any_row_has(o, "TESTGB [ABCD]") &&
+		      any_row_has(o, "Retry replaces"),
+		      "save recovery shows all choices, the game and the overwrite warning at %d columns", w);
+	}
+
 	/* The text editor must not leak passwords until explicitly revealed. */
 	for (int w = 32; w <= 36; w += 4) {
 		st = base(w, 16);

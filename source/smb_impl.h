@@ -8,6 +8,7 @@
 #include <smb2/libsmb2.h>
 #include <smb2/libsmb2-raw.h>
 #include <smb2/smb2-errors.h>
+#include <smb2/smb2-ioctl.h>
 
 #ifdef GCREMOTE_HOST
 #define SMB_PORT       (HOST_CTRL_PORT + 3)
@@ -19,6 +20,12 @@
 #define SMB_QUIET_MS   60000     /* a full house gives up a client this long silent */
 #endif
 #define SMB_IO_MAX     (256 * 1024)
+/* Accept Windows' standard CopyChunk limits. */
+#define SMB_COPY_CHUNKS 256u
+#define SMB_COPY_CHUNK  (1u << 20)
+#define SMB_COPY_BYTES  (16u << 20)
+#define SMB_DATA_READ   (SMB2_FILE_READ_DATA | SMB2_GENERIC_READ | SMB2_GENERIC_ALL | SMB2_MAXIMUM_ALLOWED)
+#define SMB_DATA_WRITE  (SMB2_FILE_WRITE_DATA | SMB2_GENERIC_WRITE | SMB2_GENERIC_ALL | SMB2_MAXIMUM_ALLOWED)
 enum { SMB_SUPERSEDED, SMB_OPENED, SMB_CREATED, SMB_OVERWRITTEN };   /* create actions */
 
 typedef struct {
@@ -28,6 +35,13 @@ typedef struct {
 	char path[PATH_MAX_LEN];
 	int isdir;
 	int want_write;           /* opened with write access */
+	u32 access;
+	u64 session_id, copy_key;
+	u32 copy_media;
+	int copy_dev;
+	int copy_logged;
+	u64 copy_save_key;       /* buffered save imports must receive the whole file, in order */
+	u32 copy_save_size;
 	int mode;                 /* 0 closed, 1 reading, 2 writing */
 	int xfer;                 /* its slot in the transfer table while mode is not 0 */
 	vfile vf;
@@ -49,13 +63,30 @@ typedef struct {
 
 static struct smb2_server smb_srv;
 static smb_open smb_files[SMB_MAX_OPEN];
-static session smb_sess;                 /* buffers for moves across cards */
+static session smb_sess;                 /* buffers for moves and copies across cards */
 static void *smb_scratch;                /* last reply buffer: libsmb2 does not free it */
 static atomic_int smb_running;
 #define SMB_MAX_CLIENTS 4
 static struct smb2_context *smb_ctx[SMB_MAX_CLIENTS];  /* accepted clients, until destroyed */
 static u32 smb_seen[SMB_MAX_CLIENTS];                  /* when each last sent something */
 static int smb_logged_in[SMB_MAX_CLIENTS];
+static u8 smb_copy_seen[SMB_MAX_CLIENTS];
+static u8 smb_copy_failed[SMB_MAX_CLIENTS];
+static u8 smb_copy_limits_seen[SMB_MAX_CLIENTS];
+static u64 smb_copy_serial;
+
+/* libsmb2 only exposes raw CopyChunk requests in passthrough mode. Scope that mode to decoding IOCTLs:
+ * the rest of the server needs libsmb2's normal decoding (e.g. for rename and directory queries). */
+int __real_smb2_process_ioctl_request_variable(struct smb2_context *ctx, struct smb2_pdu *pdu);
+int __wrap_smb2_process_ioctl_request_variable(struct smb2_context *ctx, struct smb2_pdu *pdu)
+{
+	int old;
+	smb2_get_passthrough(ctx, &old);
+	smb2_set_passthrough(ctx, 1);
+	int r = __real_smb2_process_ioctl_request_variable(ctx, pdu);
+	smb2_set_passthrough(ctx, old);
+	return r;
+}
 
 static int smb_client_slot(const struct smb2_context *ctx)
 {
@@ -75,6 +106,37 @@ static void log_smb(const struct smb2_context *ctx, const char *fmt, ...)
 }
 
 #ifndef GCREMOTE_HOST
+/* libogc2's TCP_NODELAY dereferences the PCB even if an accepted client
+ * disconnected while queued. Leave accepted sockets at their default TCP settings. */
+int __wrap_smb2_accept_connection_async(int fd, int timeout_ms, smb2_accepted_cb cb, void *arg)
+{
+	if (fd < 0 || fd >= FD_SETSIZE) return -EINVAL;
+	fd_set rx;
+	FD_ZERO(&rx);
+	FD_SET(fd, &rx);
+	struct timeval timeout = { timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
+	int r = net_select(fd + 1, &rx, NULL, NULL, timeout_ms < 0 ? NULL : &timeout);
+	if (r <= 0) return r == -EINTR ? 0 : r;
+	struct sockaddr_in peer;
+	socklen_t len = sizeof(peer);
+	int client = net_accept(fd, (struct sockaddr *)&peer, &len);
+	if (client < 0) {
+		if (client == -EMFILE || client == -ENFILE || client == -ENOBUFS || client == -ENOMEM ||
+		    client == -ECONNABORTED || client == -EINTR || client == -EAGAIN || client == -EWOULDBLOCK)
+			return 0;
+		return client;
+	}
+	r = client >= FD_SETSIZE ? -EMFILE : net_fcntl(client, F_SETFL, O_NONBLOCK);
+	if (r < 0) {
+		log_err(LS_SMB, "could not set up incoming connection: %s", strerror(-r));
+		net_close(client);
+		return 0;
+	}
+	r = cb(client, arg);
+	if (r) net_close(client);
+	return r;
+}
+
 int gethostname(char *name, size_t len)           /* libsmb2 links to it; libogc has none */
 {
 	snprintf(name, len, "%s", host_name);
@@ -102,6 +164,7 @@ static uint32_t smb_status(int r)
 	case FLIPPY_RESULT_NO_PATH: return SMB2_STATUS_OBJECT_PATH_NOT_FOUND;
 	case FLIPPY_RESULT_EXIST: return SMB2_STATUS_OBJECT_NAME_COLLISION;
 	case FLIPPY_RESULT_INVALID_NAME: return SMB2_STATUS_OBJECT_NAME_INVALID;
+	case FLIPPY_RESULT_INVALID_PARAMETER: return SMB2_STATUS_INVALID_PARAMETER;
 	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return SMB2_STATUS_INSUFFICIENT_RESOURCES;
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return SMB2_STATUS_TOO_MANY_OPENED_FILES;
 	case FLIPPY_RESULT_LOCKED: return SMB2_STATUS_SHARING_VIOLATION;
@@ -109,7 +172,9 @@ static uint32_t smb_status(int r)
 	case FLIPPY_RESULT_DENIED: case MC_RESULT_NO_BACKUP: return SMB2_STATUS_ACCESS_DENIED;
 	case GBA_RESULT_BUSY: case GBA_RESULT_INUSE: return SMB2_STATUS_SHARING_VIOLATION;
 	case GBA_RESULT_SIZE: return SMB2_STATUS_INVALID_PARAMETER;
-	case GBA_RESULT_LINK: case GBA_RESULT_VERIFY: case GBA_RESULT_WRITE: case GBA_RESULT_HALF: case GBA_RESULT_HALF_LOST: return SMB2_STATUS_IO_DEVICE_ERROR;
+	case GBA_RESULT_TYPE: return SMB2_STATUS_MEDIA_WRITE_PROTECTED;
+	case GBA_RESULT_LINK: case GBA_RESULT_VERIFY: case GBA_RESULT_WRITE: case GBA_RESULT_HALF: case GBA_RESULT_HALF_LOST:
+	case GBA_RESULT_STAGE: return SMB2_STATUS_IO_DEVICE_ERROR;
 	case SAVE_RESULT_STOPPING: return SMB2_STATUS_SHARING_VIOLATION;
 	}
 	if (r >= 100) {
@@ -143,6 +208,7 @@ static int smb_path(const char *name, char *out)
 }
 
 static void smb_dc_forget(void);
+static int smb_copy_dev(const smb_open *h, int *save);
 static smb_open *smb_last;               /* the file id 0xFF.. in a compound request means this one */
 
 static smb_open *smb_handle(struct smb2_context *smb2, const smb2_file_id id)
@@ -156,7 +222,7 @@ static smb_open *smb_handle(struct smb2_context *smb2, const smb2_file_id id)
 	return &smb_files[slot];
 }
 
-static void smb_file_id(smb_open *h, smb2_file_id id)
+static void smb_file_id(const smb_open *h, smb2_file_id id)
 {
 	u32 slot = h - smb_files, gen = h->gen;
 	memset(id, 0, SMB2_FD_SIZE);
@@ -173,23 +239,39 @@ static void smb_ra_drop(smb_open *h)
 	h->ra_buf = NULL;
 }
 
-static int smb_io_close(smb_open *h)
+static int smb_save_buffer(const vfile *vf)
+{
+	int kind = devices[vf->dev].kind;
+	return buffered_card_upload(vf) || kind == DEV_MEMCARD || kind == DEV_GBA;
+}
+
+static int smb_io_close(smb_open *h, int commit_cart)
 {
 	int r = 0;
 	smb_ra_drop(h);
+	if (h->copy_save_key && h->vf.size != h->copy_save_size) h->vf.virtual_failed = 1;
+	if (h->mode == 2 && devices[h->vf.dev].kind == DEV_GBA) {
+		if (!commit_cart) h->vf.virtual_failed = 1;
+		h->vf.stage_cart_save = commit_cart && cfg.save_backup;
+	}
 	if (h->mode) { r = v_close(&h->vf); xfer_end(h->xfer); }
 	if (h->mode == 2) atomic_fetch_sub(&smb_write_open, 1);
 	h->mode = 0;
+	h->copy_key = 0;
+	h->copy_save_key = 0;
 	return r;
 }
 
 static int smb_io_open(smb_open *h, int write, int truncate)
 {
 	if (h->mode == (write ? 2 : 1)) return 0;
-	if (h->mode) smb_io_close(h);
+	if (h->mode) smb_io_close(h, 0);
 	if (!h->fi && !(h->fi = memalign(32, sizeof(flippyfileinfo)))) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
-	int r = v_open(h->path, &h->vf, h->fi, write, write && !truncate);
+	int append = write && !truncate;
+	if (append && smb_copy_dev(h, NULL) == GBA_DEV) append = 0;     /* cartridge writes stage a complete save */
+	int r = v_open(h->path, &h->vf, h->fi, write, append);
 	if (r) return r;
+	if (write) h->copy_key = 0;
 	h->mode = write ? 2 : 1;
 	h->xfer = xfer_begin();                                   /* a file open for reading or writing; the srvsvc pipe and folders never get here */
 	if (write) atomic_fetch_add(&smb_write_open, 1);
@@ -199,15 +281,21 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 
 static int smb_release(smb_open *h, int abort)
 {
-	int virtual = h->mode == 2 && h->vf.virtual_upload;
+	int cart = h->mode == 2 && devices[h->vf.dev].kind == DEV_GBA;
+	int virtual = h->mode == 2 && (buffered_card_upload(&h->vf) || h->copy_save_key || cart);
+	int dolphin_delete = h->delete_on_close && v_dolphin_save(h->path);
+	if (cart && h->size != h->vf.size) h->vf.virtual_failed = 1;
 	if (virtual && abort) h->vf.virtual_failed = 1;
-	int r = smb_io_close(h);
+	if (h->mode == 2 && h->vf.dolphin_upload && h->size != h->vf.size) h->vf.virtual_failed = 1;
+	int r = smb_io_close(h, !abort);
+	if (virtual) smb_dc_forget();
 	if (r > 0 && (virtual || devices[h->vf.dev].kind == DEV_MEMCARD)) log_info(LS_SMB, "%s not imported: %s", h->path, upload_reason(r));
-	if (h->delete_on_close) {
+	if (h->delete_on_close && (!dolphin_delete || (!abort && !r))) {
 		smb_dc_forget();
 		int d = v_delete(h->path);
 		if (d) log_info(LS_SMB, LV_DELETE " %s failed: %s", h->path, reason_text(d));
 		else log_info(LS_SMB, LV_DELETE " %s", h->path);
+		if (dolphin_delete) { r = d; virtual = 1; }
 	}
 	free(h->fi);
 	free(h->dl.e);
@@ -296,6 +384,7 @@ static void smb_drop_client(int i)
 	if (!smb_ctx[i]) return;
 	if (smb_logged_in[i]) log_smb(smb_ctx[i], "client %d disconnected", i + 1);
 	smb_logged_in[i] = 0;
+	smb_copy_seen[i] = smb_copy_failed[i] = smb_copy_limits_seen[i] = 0;
 	smb_ctx[i] = NULL;
 	smb_conns--;
 }
@@ -487,6 +576,9 @@ static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, st
 	int want_write = (req->desired_access & 0x52000116) != 0;   /* write/append data, attributes, EA; generic write/all; maximum */
 	u32 action = SMB_OPENED;
 
+	if ((opts & SMB2_FILE_DELETE_ON_CLOSE) &&
+	    !(req->desired_access & (SMB2_DELETE | SMB2_GENERIC_ALL | SMB2_MAXIMUM_ALLOWED)) && v_dolphin_save(path))
+		return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_ACCESS_DENIED);
 	if (exists && disp == SMB2_FILE_CREATE) return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_OBJECT_NAME_COLLISION);
 	if (!exists && (disp == SMB2_FILE_OPEN || disp == SMB2_FILE_OVERWRITE)) {
 		char parent[PATH_MAX_LEN];
@@ -510,6 +602,8 @@ static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, st
 	h->isdir = isdir;
 	h->size = size > 0 ? (u64)size : 0;
 	h->want_write = want_write;
+	h->access = req->desired_access;
+	smb2_get_session_id(smb2, &h->session_id);
 
 	if (!exists) {
 		int r;
@@ -524,6 +618,11 @@ static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, st
 		int r = smb_io_open(h, 1, 1);
 		if (r) { h->used = 0; return smb_fail(smb2, SMB2_CREATE, smb_status(r)); }
 		action = disp == SMB2_FILE_SUPERSEDE ? SMB_SUPERSEDED : SMB_OVERWRITTEN;
+	}
+	/* An SMB open need not hold the shared drive bus between CREATE and the first write. */
+	if (h->mode == 2 && devices[h->vf.dev].kind == DEV_FLIPPY && !h->vf.virtual_upload && smb_io_close(h, 0)) {
+		smb_release(h, 1);
+		return smb_fail(smb2, SMB2_CREATE, SMB2_STATUS_IO_DEVICE_ERROR);
 	}
 	if (opts & SMB2_FILE_DELETE_ON_CLOSE) h->delete_on_close = 1;
 	if (action != SMB_OPENED) smb_dc_forget();
@@ -591,7 +690,8 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 		if (v_read(&h->vf, buf, len, (u32)req->offset)) { free(buf); return smb_fail(smb2, SMB2_READ, SMB2_STATUS_UNEXPECTED_IO_ERROR); }
 	}
 	u64 next = req->offset + len;
-	if (h->mode == 1 && next < h->size && (h->ra_buf = memalign(32, (len + 31) & ~31))) {
+	if (h->mode == 1 && devices[h->vf.dev].kind != DEV_FLIPPY &&
+	    next < h->size && (h->ra_buf = memalign(32, (len + 31) & ~31))) {
 		h->ra_off = (u32)next;
 		h->ra_len = next + len > h->size ? (u32)(h->size - next) : len;
 		aio_start(&h->ra, &h->vf, h->ra_buf, h->ra_len, h->ra_off, 0);
@@ -613,16 +713,23 @@ static int smb_write_run(struct smb2_server *srv, struct smb2_context *smb2, str
 		rep->count = req->length;
 		return 0;
 	}
-	if (h->isdir || !h->want_write) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_ACCESS_DENIED);
+	if (h->isdir || !h->want_write || h->copy_save_key) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_ACCESS_DENIED);
 	int r = smb_io_open(h, 1, 0);
 	if (r) return smb_fail(smb2, SMB2_WRITE, smb_status(r));
 	if ((u64)req->offset > 0xFFFFFFFFULL || (u64)req->length > 0xFFFFFFFFULL - (u64)req->offset) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
+	if (devices[h->vf.dev].kind == DEV_GBA && req->offset > h->vf.size) {
+		h->vf.virtual_failed = 1;
+		return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_INVALID_PARAMETER);
+	}
 	u8 *buf = memalign(32, (req->length + 31) & ~31);       /* the FlippyDrive wants aligned buffers */
 	if (!buf) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_INSUFFICIENT_RESOURCES);
 	memcpy(buf, req->buf, req->length);
 	r = req->length ? v_write(&h->vf, buf, req->length, (u32)req->offset) : 0;
 	free(buf);
-	if (r) return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
+	if (r) {
+		if (devices[h->vf.dev].kind == DEV_GBA) h->vf.virtual_failed = 1;
+		return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
+	}
 	if (req->offset + req->length > h->size) h->size = req->offset + req->length;
 	h->mtime = time(NULL);
 	smb_dc_forget();
@@ -873,6 +980,10 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		return 0;                                                  /* times are not kept */
 	case SMB2_FILE_DISPOSITION_INFORMATION:
 		if (n < 1) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_INVALID_PARAMETER);
+		if (in[0] && (h->copy_save_key || (h->mode == 2 && devices[h->vf.dev].kind == DEV_GBA)))
+			return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_ACCESS_DENIED);
+		if (in[0] && !(h->access & (SMB2_DELETE | SMB2_GENERIC_ALL | SMB2_MAXIMUM_ALLOWED)) && v_dolphin_save(h->path))
+			return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_ACCESS_DENIED);
 		if (in[0] && h->isdir) {
 			dirlist dl = { 0 };
 			int r = v_listdir(h->path, &dl);
@@ -884,11 +995,14 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		return 0;
 	case SMB2_FILE_END_OF_FILE_INFORMATION: {
 		if (n < 8 || h->isdir) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_INVALID_PARAMETER);
+		if (!h->want_write) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_ACCESS_DENIED);
 		u64 eof = smb_le32(in) | (u64)smb_le32(in + 4) << 32;
+		if (h->copy_save_key && eof != h->copy_save_size)
+			return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_INVALID_PARAMETER);
 		if (eof == h->size) return 0;
 		int r = smb_io_open(h, 1, eof == 0);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
-		if (h->vf.virtual_upload) {
+		if (smb_save_buffer(&h->vf)) {
 			if (eof > h->vf.mcap) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_DISK_FULL);
 			if (eof < h->vf.size) h->vf.size = eof;
 			h->size = eof;
@@ -898,10 +1012,6 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		int kind = devices[h->vf.dev].kind;
 		if (kind == DEV_FAT) {
 			if (ftruncate(h->vf.fd, eof)) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_DISK_FULL);
-		} else if (kind == DEV_MEMCARD) {
-			if (eof > h->vf.mcap) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_DISK_FULL);
-			if (eof > h->vf.size) memset(h->vf.mem + h->vf.size, 0, eof - h->vf.size);
-			h->vf.size = eof;
 		} else if (eof < h->size) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_NOT_SUPPORTED);
 		h->size = eof;                                              /* FlippyDrive: grows as the data arrives */
 		return 0;
@@ -916,9 +1026,29 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		free((void *)u8n);
 		if (bad) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_OBJECT_NAME_INVALID);
 		if (!strcasecmp(to, h->path) && !strcmp(to, h->path)) return 0;
-		if (v_is_virtual(h->path) || v_is_virtual(to))
+		size_t len = strlen(h->path);
+		/* Dolphin deletes by renaming to the same name plus .deleted. The copy goes
+		 * to gcremote's backup storage instead of remaining beside the live saves. */
+		if (!h->isdir && strlen(to) == len + sizeof(".deleted") - 1 &&
+		    !strncasecmp(to, h->path, len) && !strcasecmp(to + len, ".deleted") &&
+		    v_dolphin_save(h->path)) {
+			if (!(h->access & (SMB2_DELETE | SMB2_GENERIC_ALL | SMB2_MAXIMUM_ALLOWED)) || h->mode == 2)
+				return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_ACCESS_DENIED);
+			smb_io_close(h, 0);
+			smb_dc_forget();
+			int r = v_delete(h->path);
+			if (r) {
+				log_info(LS_SMB, LV_DELETE " %s failed: %s", h->path, reason_text(r));
+				return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
+			}
+			log_info(LS_SMB, LV_DELETE " %s", h->path);
+			h->delete_on_close = 0;
+			snprintf(h->path, sizeof(h->path), "%s", to);
+			return 0;
+		}
+		if (h->copy_save_key || v_is_virtual(h->path) || v_is_virtual(to))
 			return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_ACCESS_DENIED);
-		smb_io_close(h);
+		smb_io_close(h, 0);
 		if (strcasecmp(to, h->path) && v_exists(to)) {
 			if (!in[0] || v_isdir(to)) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_OBJECT_NAME_COLLISION);
 			int d = v_delete(to);
@@ -936,8 +1066,273 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 	return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_NOT_SUPPORTED);
 }
 
-static int smb_ioctl(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_ioctl_request *req, struct smb2_ioctl_reply *rep)
+/* ---------- server-side copies ---------- */
+
+static void smb_copy_trace(struct smb2_context *ctx, u32 code, u32 status)
 {
+	static const struct { u32 code; const char *name; } calls[] = {
+		{ SMB2_FSCTL_SRV_REQUEST_RESUME_KEY, "resume key" },
+		{ SMB2_FSCTL_SRV_COPYCHUNK, "CopyChunk" },
+		{ SMB2_FSCTL_SRV_COPYCHUNK_WRITE, "CopyChunk write" },
+		{ FSCTL_OFFLOAD_READ, "ODX read" },
+		{ FSCTL_OFFLOAD_WRITE, "ODX write" },
+	};
+	int client = smb_client_slot(ctx);
+	if (client < 0) return;
+	u8 *seen = (status ? smb_copy_failed : smb_copy_seen) + client;
+	for (unsigned i = 0; i < sizeof(calls) / sizeof(*calls); i++) {
+		if (calls[i].code != code || (*seen & (1u << i))) continue;
+		*seen |= 1u << i;
+		if (status) log_smb(ctx, "client %d %s: %s", client + 1, calls[i].name, nterror_to_str(status));
+		else log_smb(ctx, "client %d requested %s for a server-side copy", client + 1, calls[i].name);
+		return;
+	}
+}
+
+static int smb_copy_fail(struct smb2_context *ctx, const struct smb2_ioctl_request *req, u32 status)
+{
+	smb_copy_trace(ctx, req->ctl_code, status);
+	return smb_fail(ctx, SMB2_IOCTL, status);
+}
+
+static int smb_copy_reply(struct smb2_context *ctx, const struct smb2_ioctl_request *req,
+                          const smb_open *h, u32 status, u8 *data, u32 len)
+{
+	struct smb2_ioctl_reply rep = { .ctl_code = req->ctl_code, .output_count = len, .output = data };
+	smb_file_id(h, rep.file_id);
+	int old;
+	smb2_get_passthrough(ctx, &old);
+	smb2_set_passthrough(ctx, 1);
+	struct smb2_pdu *pdu = smb2_cmd_ioctl_reply_async(ctx, &rep, NULL, NULL);
+	smb2_set_passthrough(ctx, old);
+	if (!pdu) return smb_copy_fail(ctx, req, SMB2_STATUS_INSUFFICIENT_RESOURCES);
+	if (status && status != SMB2_STATUS_INVALID_PARAMETER) smb_copy_trace(ctx, req->ctl_code, status);
+	smb2_set_pdu_status(ctx, pdu, status);
+	smb2_set_pdu_message_id(ctx, pdu, smb2_get_last_request_message_id(ctx));
+	smb2_queue_pdu(ctx, pdu);
+	return 1;
+}
+
+static int smb_copy_dev(const smb_open *h, int *save)
+{
+	if (h->isdir || h->pipe) return -1;
+	char rest[PATH_MAX_LEN], raw[PATH_MAX_LEN];
+	ST_LOCK();
+	int dev = split_path(h->path, rest);
+	if (save && dev >= 0)
+		*save = devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_GBA ||
+		        vmc_resolve(dev, rest, raw) != NULL;
+	ST_UNLOCK();
+	return dev;
+}
+
+static int smb_copy_key(struct smb2_context *ctx, const struct smb2_ioctl_request *req)
+{
+	u8 out[32] = {0};
+	if (req->input_count || req->max_output_response < sizeof(out))
+		return smb_copy_fail(ctx, req, SMB2_STATUS_INVALID_PARAMETER);
+	u64 session_id = 0;
+	smb2_get_session_id(ctx, &session_id);
+	smb_open *src = smb_handle(ctx, req->file_id);
+	if (!src || src->session_id != session_id) return smb_copy_fail(ctx, req, SMB2_STATUS_FILE_CLOSED);
+	if (!(src->access & SMB_DATA_READ)) return smb_copy_fail(ctx, req, SMB2_STATUS_ACCESS_DENIED);
+	if (!src->copy_key) {
+		int dev = smb_copy_dev(src, NULL), r = 0;
+		if (dev < 0 || src->mode == 2) return smb_copy_fail(ctx, req, SMB2_STATUS_INVALID_DEVICE_REQUEST);
+		if (devices[dev].kind == DEV_DVD) {
+			smb_io_close(src, 0);
+			ST_LOCK();
+			if (!dvd_name[0] || strcasecmp(strrchr(src->path, '/') + 1, dvd_name)) r = FLIPPY_RESULT_NO_FILE;
+			src->copy_media = dvd_media_generation;
+			ST_UNLOCK();
+		} else r = smb_io_open(src, 0, 0);
+		if (r) return smb_copy_fail(ctx, req, smb_status(r));
+		src->copy_dev = dev;
+		src->copy_key = ++smb_copy_serial;
+	}
+	memcpy(out, &src->copy_key, sizeof(src->copy_key));
+	return smb_copy_reply(ctx, req, src, SMB2_STATUS_SUCCESS, out, sizeof(out));
+}
+
+static u64 smb_le64(const u8 *p) { return smb_le32(p) | (u64)smb_le32(p + 4) << 32; }
+
+static int smb_copy_cart_changed(const vfile *vf)
+{
+	gba_info_t cart;
+	gba_snapshot(&cart);
+	return cart.generation != vf->cart_generation;
+}
+
+static int smb_copy_read(smb_open *src, u32 off, u32 len)
+{
+	ST_LOCK();
+	int r = 0, cart = devices[src->vf.dev].kind == DEV_GBA;
+	if (devices[src->vf.dev].kind == DEV_DVD) {
+		dvd_check_media();
+		if (src->copy_media != dvd_media_generation) r = -1;
+	}
+	if (cart && smb_copy_cart_changed(&src->vf)) r = -1;
+	if (!r) r = x_read(&src->vf, smb_sess.buf, len, off);
+	if (!r && cart && smb_copy_cart_changed(&src->vf)) r = -1;
+	ST_UNLOCK();
+	return r;
+}
+
+static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_request *req)
+{
+	const u8 *in = req->input;
+	u8 out[12] = {0};
+	if (req->max_output_response < sizeof(out)) return smb_copy_fail(ctx, req, SMB2_STATUS_INVALID_PARAMETER);
+	u64 session_id = 0;
+	smb2_get_session_id(ctx, &session_id);
+	smb_open *dst = smb_handle(ctx, req->file_id), *src = NULL;
+	if (!dst || dst->session_id != session_id) return smb_copy_fail(ctx, req, SMB2_STATUS_FILE_CLOSED);
+	u32 count = 0, total = 0, rejected_len = 0;
+	const char *limit_reason = "short request";
+	if (!in || req->input_count < 32) goto limits;
+	if (memcmp(in + sizeof(u64), (u8[16]){0}, 16))
+		return smb_copy_fail(ctx, req, SMB2_STATUS_OBJECT_NAME_NOT_FOUND);
+	u64 key;
+	memcpy(&key, in, sizeof(key));
+	for (int i = 0; key && i < SMB_MAX_OPEN; i++) {
+		smb_open *h = &smb_files[i];
+		if (h->used && h->ctx == ctx && h->session_id == session_id && h->copy_key == key) { src = h; break; }
+	}
+	if (!src) return smb_copy_fail(ctx, req, SMB2_STATUS_OBJECT_NAME_NOT_FOUND);
+	if (!(dst->access & (SMB_DATA_WRITE | SMB2_FILE_APPEND_DATA)) ||
+	    (req->ctl_code == SMB2_FSCTL_SRV_COPYCHUNK && !(dst->access & SMB_DATA_READ)))
+		return smb_copy_fail(ctx, req, SMB2_STATUS_ACCESS_DENIED);
+	int save = 0, from = src->copy_dev, to = smb_copy_dev(dst, &save);
+	if (to < 0 || !strcasecmp(src->path, dst->path))
+		return smb_copy_fail(ctx, req, SMB2_STATUS_INVALID_DEVICE_REQUEST);
+	if (devices[to].kind == DEV_DVD) return smb_copy_fail(ctx, req, SMB2_STATUS_MEDIA_WRITE_PROTECTED);
+	if (devices[from].kind == DEV_DVD && devices[to].kind == DEV_FLIPPY) {
+		/* NOT_SUPPORTED invites clients to send the copy through the PC instead. */
+		log_smb(ctx, LV_COPY " %s -> %s refused: the disc drive and FlippyDrive share a bus; copy to an SD card first",
+		        src->path, dst->path);
+		return smb_copy_fail(ctx, req, SMB2_STATUS_IO_DEVICE_ERROR);
+	}
+
+	count = smb_le32(in + 24);
+	limit_reason = "invalid chunk count";
+	if (!count || count > SMB_COPY_CHUNKS || count != (req->input_count - 32) / 24 || (req->input_count - 32) % 24) goto limits;
+	for (u32 i = 0; i < count; i++) {
+		const u8 *chunk = in + 32 + i * 24;
+		u64 target = smb_le64(chunk + 8);
+		u32 len = smb_le32(chunk + 16);
+		rejected_len = len;
+		limit_reason = "invalid chunk length";
+		if (!len || len > SMB_COPY_CHUNK) goto limits;
+		limit_reason = "batch too large";
+		if (len > SMB_COPY_BYTES - total) goto limits;
+		limit_reason = "negative target offset";
+		if (target > INT64_MAX && target != UINT64_MAX) goto limits;
+		total += len;
+	}
+
+	if (save && (dst->delete_on_close || (dst->mode == 2 && dst->vf.virtual_failed) ||
+	             (dst->copy_save_key ? dst->copy_save_key != key || dst->copy_save_size != src->size :
+	                                  dst->mode == 2 && dst->vf.size)))
+		return smb_copy_fail(ctx, req, SMB2_STATUS_INVALID_DEVICE_REQUEST);
+
+	u64 end = dst->size, next = dst->copy_save_key ? dst->vf.size : 0;
+	for (u32 i = 0; i < count; i++) {
+		const u8 *chunk = in + 32 + i * 24;
+		u64 off = smb_le64(chunk), target = smb_le64(chunk + 8);
+		u32 len = smb_le32(chunk + 16);
+		if (target == UINT64_MAX) target = end;
+		if (off > UINT32_MAX - len || off + len > src->size)
+			return smb_copy_reply(ctx, req, dst, SMB2_STATUS_INVALID_VIEW_SIZE, out, sizeof(out));
+		if (target > UINT32_MAX - len) return smb_copy_reply(ctx, req, dst, SMB2_STATUS_DISK_FULL, out, sizeof(out));
+		if (!(dst->access & SMB_DATA_WRITE) && target != end)
+			return smb_copy_fail(ctx, req, SMB2_STATUS_ACCESS_DENIED);
+		if (save) {
+			if (off != next || target != next)
+				return smb_copy_reply(ctx, req, dst, SMB2_STATUS_INVALID_VIEW_SIZE, out, sizeof(out));
+			next += len;
+		}
+		/* FAT short names can alias long names. Equal offsets cannot overwrite a different source range. */
+		if (from == to && target != off) return smb_copy_fail(ctx, req, SMB2_STATUS_NOT_SUPPORTED);
+		if (target + len > end) end = target + len;
+	}
+
+	u32 done = 0, part = 0, written = 0, status = SMB2_STATUS_SUCCESS;
+	int r = smb_io_open(src, 0, 0);
+	if (!r) r = smb_io_open(dst, 1, save);
+	if (r) return smb_copy_fail(ctx, req, smb_status(r));
+	if (save) {
+		dst->copy_save_key = key;
+		if (src->size > dst->vf.mcap) {
+			dst->vf.virtual_failed = 1;
+			return smb_copy_fail(ctx, req, SMB2_STATUS_DISK_FULL);
+		}
+		dst->copy_save_size = src->size;
+		dst->size = src->size;
+	}
+	smb_ra_drop(src);
+	for (; done < count; done++) {
+		const u8 *chunk = in + 32 + done * 24;
+		u32 off = (u32)smb_le64(chunk);
+		u64 offset = smb_le64(chunk + 8);
+		u32 target = offset == UINT64_MAX ? (u32)dst->size : (u32)offset;
+		u32 len = smb_le32(chunk + 16);
+		for (part = 0; part < len; ) {
+			u32 n = len - part > IO_SIZE ? IO_SIZE : len - part;
+			if (smb_copy_read(src, off + part, n) ||
+			    v_write(&dst->vf, smb_sess.buf, n, target + part)) {
+				if (save) dst->vf.virtual_failed = 1;
+				status = SMB2_STATUS_IO_DEVICE_ERROR;
+				goto reply;
+			}
+			part += n;
+			written += n;
+			if ((u64)target + part > dst->size) dst->size = (u64)target + part;
+			xfer_touch(src->xfer);
+			xfer_touch(dst->xfer);
+		}
+		part = 0;
+	}
+reply:
+	if (written) {
+		dst->mtime = time(NULL);
+		smb_dc_forget();
+		if (!dst->copy_logged) {
+			log_smb(ctx, LV_COPY " on the console: %s -> %s", src->path, dst->path);
+			dst->copy_logged = 1;
+		}
+	}
+	put_le32(out, done);
+	put_le32(out + 4, part);
+	put_le32(out + 8, written);
+	return smb_copy_reply(ctx, req, dst, status, out, sizeof(out));
+limits:
+	{
+		int client = smb_client_slot(ctx);
+		if (client >= 0 && !smb_copy_limits_seen[client]) {
+			char batch[24], so_far[24], chunk[24];
+			smb_copy_limits_seen[client] = 1;
+			log_smb(ctx, "client %d CopyChunk limits: %s (%u chunks, %s accepted in request, next chunk %s; batch limit %s)",
+			        client + 1, limit_reason, count, fmt_size(so_far, total), fmt_size(chunk, rejected_len), fmt_size(batch, SMB_COPY_BYTES));
+		}
+	}
+	put_le32(out, SMB_COPY_CHUNKS);
+	put_le32(out + 4, SMB_COPY_CHUNK);
+	put_le32(out + 8, SMB_COPY_BYTES);
+	return smb_copy_reply(ctx, req, dst, SMB2_STATUS_INVALID_PARAMETER, out, sizeof(out));
+}
+
+static int smb_ioctl_run(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_ioctl_request *req, struct smb2_ioctl_reply *rep)
+{
+	if (req->flags & SMB2_0_IOCTL_IS_FSCTL) {
+		smb_copy_trace(smb2, req->ctl_code, 0);
+		switch (req->ctl_code) {
+		case SMB2_FSCTL_SRV_REQUEST_RESUME_KEY: return smb_copy_key(smb2, req);
+		case SMB2_FSCTL_SRV_COPYCHUNK:
+		case SMB2_FSCTL_SRV_COPYCHUNK_WRITE: return smb_copy_chunks(smb2, req);
+		case FSCTL_OFFLOAD_READ:
+		case FSCTL_OFFLOAD_WRITE: return smb_copy_fail(smb2, req, SMB2_STATUS_NOT_SUPPORTED);
+		}
+	}
 	if (req->ctl_code == SMB2_FSCTL_PIPE_TRANSCEIVE) {
 		smb_open *h = smb_handle(smb2, req->file_id);
 		if (!h || !h->pipe) return smb_fail(smb2, SMB2_IOCTL, SMB2_STATUS_INVALID_DEVICE_REQUEST);
@@ -962,6 +1357,8 @@ static int smb_ioctl(struct smb2_server *srv, struct smb2_context *smb2, struct 
  * automatic update away (update_busy): the restart would drop a card or save held in RAM until the handle is closed */
 static void smb_op_begin(void) { atomic_fetch_add(&smb_ops, 1); smb_last_op = now_ms() | 1; }
 static void smb_op_end(void) { smb_last_op = now_ms() | 1; atomic_fetch_sub(&smb_ops, 1); }
+static int smb_ioctl(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_ioctl_request *req, struct smb2_ioctl_reply *rep)
+{ smb_op_begin(); int r = smb_ioctl_run(srv, smb2, req, rep); smb_op_end(); return r; }
 static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_create_request *req, struct smb2_create_reply *rep)
 { smb_op_begin(); int r = smb_create_run(srv, smb2, req, rep); smb_op_end(); return r; }
 static int smb_close(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_close_request *req, struct smb2_close_reply *rep)

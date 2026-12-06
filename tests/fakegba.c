@@ -272,7 +272,14 @@ void gbp_dma(int write, u32 reg, u8 *buf) { memset(buf, 0, 32); }
 void gbpl_stop(void) {}
 void gbpl_gb_forget(void) {}
 void gbpl_gb_want_rom(int on) { (void)on; }
-int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len) { (void)off; (void)dst; (void)len; return -1; }
+int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len)
+{
+	FILE *f = fopen("gb.rom", "rb");
+	if (!f) return -1;
+	int ok = !fseek(f, off, SEEK_SET) && fread(dst, 1, len, f) == len;
+	fclose(f);
+	return ok ? 0 : -1;
+}
 
 /* A fake Game Boy cartridge in the Player: "gb.rom" (its header at $0100) and "gb.sav" in the run dir.
  * "gb.corrupt" holds how many of the next writes come out wrong (one byte flipped). Every action goes to gba.log. */

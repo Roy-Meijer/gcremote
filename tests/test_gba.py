@@ -2,6 +2,8 @@
 """A GBA on the link cable as /gbalink-2 (tests/fakegba.c plays the GBA).
 usage: test_gba.py <host binary> <parent dir>"""
 import ftplib, io, os, subprocess, sys, tempfile, time
+from pathlib import Path
+from smb_copy import signed_copy
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 passes, fails = 0, []
@@ -39,6 +41,12 @@ check("ROM dumped while it is read", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") 
 cache = os.path.join(run, "flippyroot", ".gcremote", "gba")
 check("dump kept on the card", any(n.endswith(".gba") and os.path.getsize(os.path.join(cache, n)) == len(rom) for n in os.listdir(cache)), os.listdir(cache))
 check("ROM read again from the card, no new dump", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 1, cable())
+result, traffic = signed_copy(PORT + 3, r"gbalink-2\TESTGAME [ATSE01].gba", D.SDCARD_A + r"\cached.gba")
+cached = Path(run, "sda:", "cached.gba")
+check("cached GBA ROM offloads to SD and does not dump again",
+      result.returncode == 0 and all(0 < n < 8192 for n in traffic) and
+      cached.is_file() and cached.read_bytes() == rom and cable().count("dump") == 1,
+      (result.stdout, result.stderr, traffic))
 
 bios = get(f, "/gbalink-2/gba_bios.bin")
 check("BIOS read", bios == bytes((i * 7) & 0xFF for i in range(0x4000)))

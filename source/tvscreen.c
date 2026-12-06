@@ -1259,6 +1259,24 @@ static void leave_box(const tv_state *st, tv_screen *o, int rows, int w)
 
 /* ---------- the whole screen ---------- */
 
+static void retry_page(const tv_state *st, tv_screen *o, int rows, int w)
+{
+	const char *keys[] = { "A:retry", "B:later", "X:keep" };
+	top_bar(o, rows, w, st, keys, 3, "Retry save?", NULL);
+	const char *text[] = { "Pending save on SD for:", st->retry_cart,
+	                       "Retry replaces the current save. Use only the original cartridge.",
+	                       "Keep leaves the file on SD and stops asking about it." };
+	for (size_t i = 0; i < sizeof(text) / sizeof(*text); i++) {
+		int off[6], len[6];
+		int n = wrap_text(text[i], (int)strlen(text[i]), w > 1 ? w - 1 : 1, w > 1 ? w - 1 : 1, off, len, 6);
+		for (int j = 0; j < n; j++) {
+			char t[TEXT_BYTES];
+			snprintf(t, sizeof(t), " %s%.*s", i == 2 ? C_WARN : C_VALUE, len[j], text[i] + off[j]);
+			put_raw(o, rows, w, t);
+		}
+	}
+}
+
 void tv_layout(const tv_state *st, tv_screen *o)
 {
 	int rows = st->rows > TV_MAX_ROWS ? TV_MAX_ROWS : st->rows, w = st->cols > MAXCOLS ? MAXCOLS : st->cols;
@@ -1271,6 +1289,7 @@ void tv_layout(const tv_state *st, tv_screen *o)
 		else settings_page(st, o, rows, w);
 	}
 	else if (kind == TV_SCR_LEAVE_PAGE) leave_page(st, o, rows, w);
+	else if (st->retry_cart && !st->leave_open) retry_page(st, o, rows, w);
 	else {
 		if (st->page == TV_PAGE_LOG) log_page(st, o, rows, w);
 		else if (st->page == TV_PAGE_STATUS) status_page(st, o, rows, w);

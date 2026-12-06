@@ -55,8 +55,11 @@ static void dvd_cancel_queued_probe(void)
 	atomic_compare_exchange_strong(&dvd_probe, &queued, DVD_PROBE_IDLE);
 }
 
+static u32 dvd_media_generation;             /* under st_lock: invalidates an SMB copy source after a disc swap */
+
 static void dvd_note_empty(void)
 {
+	dvd_media_generation++;
 	dvd_name[0] = 0;
 	snprintf(dvd_state, sizeof(dvd_state), "no disc");
 	atomic_store(&dvd_media, DVD_MEDIA_EMPTY);
@@ -400,6 +403,7 @@ static int dvd_start(void)
 			if (ms > 1000) { char tm[24]; log_info(DEVN_DISC, "spun up in %s", fmt_time(tm, ms)); }
 			snprintf(dvd_state, sizeof(dvd_state), "disc %.6s", (const char *)id);
 			if (head_ok && memcmp(id, dvd_head, sizeof(id))) {   /* another disc: woken again for a clean start, nothing read under the old name */
+				dvd_media_generation++;
 				dvd_name[0] = 0;
 				head_ok = 0;
 				drive_woken = 0;
