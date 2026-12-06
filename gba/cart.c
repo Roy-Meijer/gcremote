@@ -16,6 +16,15 @@ s32 game_size(void)
 	return i;
 }
 
+/* the save size; *unclear: an EEPROM whose data does not show whether it holds 512 bytes or 8 KiB (SAVE_SIZE_UNCLEAR):
+ * SaveSize says 512 bytes only then */
+u32 save_size(s32 gamesize, int *unclear)
+{
+	u32 s = gamesize < 0 ? 0 : SaveSize(save_data, gamesize);
+	*unclear = s == 0x200;
+	return s;
+}
+
 void get_save(u32 size)
 {
 	switch (size) {

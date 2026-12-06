@@ -11,5 +11,6 @@ int gbal_info(int chn, u8 *hdr, s32 *romsize, u32 *savesize);    /* hdr: 0xC0 by
 int gbal_read(int chn, const u8 *hdr, u32 off, u8 *buf, u32 n);  /* a part of the ROM; -2: the checks failed, read it again */
 int gbal_save_read(int chn, const u8 *hdr, u8 *buf, u32 size);
 int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size);   /* buf NULL clears the save */
+int gbal_save_size(int chn, const u8 *hdr, u32 size);           /* an EEPROM save of unclear size is this big (0x200, 0x2000) */
 int gbal_bios(int chn, u8 *buf);                                  /* 16 KB */
 #endif

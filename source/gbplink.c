@@ -378,7 +378,7 @@ static int live_info(u8 *hdr, s32 *romsize, u32 *savesize)
 	if (lost) return -1;
 	/* Do not cache a partial identity or offer writes to a cartridge that did not read cleanly. */
 	u32 rom = *romsize;
-	u32 save = *savesize;
+	u32 save = *savesize & ~SAVE_SIZE_UNCLEAR;
 	kept.known = rom >= (1u << 20) && rom <= (32u << 20) && !(rom & (rom - 1)) &&
 	             (save == 0 || save == 0x200 || save == 0x2000 || save == 0x8000 || save == 0x10000 || save == 0x20000) &&
 	             watch_header_ok(hdr);
@@ -451,12 +451,25 @@ int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size)
 	u32 save;
 	int r = live_info(now, &rom, &save);
 	if (r) return r;
-	if (memcmp(now, hdr, 0xC0) || save != size) return 1;
+	if (memcmp(now, hdr, 0xC0) || (save & ~SAVE_SIZE_UNCLEAR) != size) return 1;
 	if (gba_sync(1000)) return -1;
 	xchg(SIO_CMD | (buf ? SIO_SAVE_WRITE : SIO_SAVE_CLEAR));
 	if (buf) for (u32 i = 0; i < size; i += 4) xchg(buf[i] | buf[i + 1] << 8 | buf[i + 2] << 16 | (u32)buf[i + 3] << 24);
 	if (lost || gba_sync(30000)) return -1;
 	return xchg(0) == 0 ? 0 : -1;
+}
+
+/* names the size of an EEPROM save whose data does not show it (SAVE_SIZE_UNCLEAR): 0 when the GBA now has it */
+int gbpl_save_size(const u8 *hdr, u32 size)
+{
+	int r = same_cart(hdr);
+	if (r) return r;
+	if (command(SIO_SAVE_SIZE, 2000)) return -1;
+	xchg(size);
+	u32 now = xchg(0);
+	if (lost) return -1;
+	kept.save = now | (kept.save & SAVE_SIZE_UNCLEAR);
+	return now == size ? 0 : 1;
 }
 
 int gbpl_bios(u8 *buf)

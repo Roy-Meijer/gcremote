@@ -16,6 +16,7 @@ int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize);
 int gbpl_read(const u8 *hdr, u32 off, u8 *buf, u32 n);          /* a part of the ROM; -2: the checks failed, read it again */
 int gbpl_save_read(const u8 *hdr, u8 *buf, u32 size);
 int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size);   /* buf NULL clears the save */
+int gbpl_save_size(const u8 *hdr, u32 size);                    /* an EEPROM save of unclear size is this big (0x200, 0x2000) */
 int gbpl_bios(u8 *buf);
 void gbpl_stop(void);                                             /* before another program starts */
 

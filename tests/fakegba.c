@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include "../source/gbalink.h"
 #include "../gba/watch.h"
+#include "../source/gbpsio.h"        /* SAVE_SIZE_UNCLEAR */
 
 
 static void note(const char *what)
@@ -115,6 +116,12 @@ int gbal_info(int chn, u8 *hdr, s32 *romsize, u32 *savesize)
 {
 	long s = fsize("gba.sav");
 	*savesize = s > 0 ? s : 0;
+	if (fsize("gba.unclear") >= 0) {                     /* an EEPROM whose data does not show its size: 512 bytes until gbal_save_size names it ("gba.eepsize") */
+		long e = 0;
+		FILE *u = fopen("gba.eepsize", "r");
+		if (u) { if (fscanf(u, "%ld", &e) != 1) e = 0; fclose(u); }
+		*savesize = (u32)(e ? e : 0x200) | SAVE_SIZE_UNCLEAR;
+	}
 	*romsize = -1;
 	pthread_mutex_lock(&wm);
 	if (w.state == WS_READING) { pthread_mutex_unlock(&wm); return 2; }
@@ -188,7 +195,7 @@ int gbal_save_read(int chn, const u8 *hdr, u8 *buf, u32 size)
 {
 	u32 save;
 	int r = same(hdr, &save);
-	if (r || save != size) return r ? r : 1;
+	if (r || (save & ~SAVE_SIZE_UNCLEAR) != size) return r ? r : 1;
 	FILE *f = fopen("gba.sav", "rb");
 	r = f && fread(buf, 1, size, f) == size ? 0 : -1;
 	if (f) fclose(f);
@@ -200,7 +207,7 @@ int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size)
 {
 	u32 save;
 	int r = same(hdr, &save);
-	if (r || save != size) return r ? r : 1;
+	if (r || (save & ~SAVE_SIZE_UNCLEAR) != size) return r ? r : 1;
 	static u8 zero[0x20000];
 	slow_write();
 	int fail = fail_this_write("gba.failwrite");
@@ -223,6 +230,20 @@ int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size)
 	return r;
 }
 
+int gbal_save_size(int chn, const u8 *hdr, u32 size)
+{
+	u32 save;
+	if (same(hdr, &save) || !(save & SAVE_SIZE_UNCLEAR) || (size != 0x200 && size != 0x2000)) return 1;
+	FILE *u = fopen("gba.eepsize", "w");
+	if (!u) return -1;
+	fprintf(u, "%u\n", (unsigned)size);
+	fclose(u);
+	char t[32];
+	snprintf(t, sizeof(t), "save size %u", (unsigned)size);
+	note(t);
+	return 0;
+}
+
 int gbal_bios(int chn, u8 *buf)
 {
 	for (int i = 0; i < 0x4000; i++) buf[i] = (u8)(i * 7);
@@ -243,6 +264,7 @@ int gbpl_info(u8 *hdr, s32 *romsize, u32 *savesize) { return -1; }
 int gbpl_read(const u8 *hdr, u32 off, u8 *buf, u32 n) { (void)hdr; (void)off; (void)buf; (void)n; return -1; }
 int gbpl_save_read(const u8 *hdr, u8 *buf, u32 size) { return -1; }
 int gbpl_save_write(const u8 *hdr, const u8 *buf, u32 size) { return -1; }
+int gbpl_save_size(const u8 *hdr, u32 size) { (void)hdr; (void)size; return -1; }
 int gbpl_bios(u8 *buf) { return -1; }
 void gbp_dma(int write, u32 reg, u8 *buf) { memset(buf, 0, 32); }
 void gbpl_stop(void) {}

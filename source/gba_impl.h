@@ -11,6 +11,7 @@
 
 #include "gbalink.h"
 #include "gbplink.h"
+#include "gbpsio.h"          /* SAVE_SIZE_UNCLEAR */
 
 /* the GBA is on the link cable, or inside a Game Boy Player (gbplink.c, no cable) */
 static int gba_gbp;
@@ -18,6 +19,7 @@ static int link_info(int c, u8 *h, s32 *rom, u32 *save) { return gba_gbp ? gbpl_
 static int link_read(int c, const u8 *h, u32 off, u8 *b, u32 n) { return gba_gbp ? gbpl_read(h, off, b, n) : gbal_read(c, h, off, b, n); }
 static int link_save_read(int c, const u8 *h, u8 *b, u32 n) { return gba_gbp ? gbpl_save_read(h, b, n) : gbal_save_read(c, h, b, n); }
 static int link_save_write(int c, const u8 *h, const u8 *b, u32 n) { return gba_gbp ? gbpl_save_write(h, b, n) : gbal_save_write(c, h, b, n); }
+static int link_save_size(int c, const u8 *h, u32 n) { return gba_gbp ? gbpl_save_size(h, n) : gbal_save_size(c, h, n); }
 static int link_bios(int c, u8 *b) { return gba_gbp ? gbpl_bios(b) : gbal_bios(c, b); }
 
 #define GBA_RESULT_INUSE 89      /* refused: another transfer is writing or changing this save right now */
@@ -39,6 +41,7 @@ typedef struct {
 	int gb;                      /* a Game Boy cartridge; hdr holds $0100-$014F */
 	u8 hdr[0xC0];
 	u32 romsize, savesize;
+	int save_unclear;            /* an EEPROM save whose data does not show its size: savesize was settled (gba_settle_size) */
 	char name[48];               /* cart_name(): "<title> [<ID><maker>]" */
 	char cache[40];              /* its file name in .gcremote/gba */
 } gba_info_t;
@@ -51,7 +54,7 @@ static atomic_int gba_dumping, gba_want_dump;
 static atomic_uint gba_dumped;             /* bytes of the running dump in the .part file */
 static atomic_int gba_dump_failed;
 
-enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS, GREQ_SAVE_VERIFY };   /* verify: the save as the cartridge holds it now */
+enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS, GREQ_SAVE_VERIFY, GREQ_SAVE_SIZE };   /* verify: the save as the cartridge holds it now; size: of an EEPROM save of unclear size */
 static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_req;   /* state: 0 free, 1 asked, 2 done, 3 running (the worker uses buf: nobody may free it) */
 static mutex_t gba_req_lock;
 static atomic_int gba_sav_writer;          /* a client has the .sav open for writing: a second one is refused until the first is done */
@@ -464,6 +467,36 @@ static int gba_link_ui_get(tv_device_state *state)
 	return snapshot / TV_DEV_COUNT;
 }
 
+/* An EEPROM save whose data does not show whether it holds 512 bytes or 8 KiB (SAVE_SIZE_UNCLEAR, an empty one for
+ * example): the size settled for this cartridge before (a save written to it may have set it), else the size of its
+ * newest backup (one is made before every change, so a cleared save keeps its size), else 512 bytes. The GBA is told.
+ * -> 0 when settled before, 1 from a backup, 2 the 512 bytes */
+static int gba_settle_size(int chn, gba_info_t *g)
+{
+	u32 now = g->savesize & ~SAVE_SIZE_UNCLEAR, want = 0x200;
+	int how = 2;
+	if (gba_cur.cart && gba_cur.save_unclear && !memcmp(gba_cur.hdr, g->hdr, sizeof(g->hdr))) { want = gba_cur.savesize; how = 0; }
+	else {
+		char n[64], dir[96];
+		dirlist bl;
+		int h = home_dev();
+		snprintf(n, sizeof(n), "%s [%08x].sav", g->name, (unsigned)cart_fp(g));
+		ST_LOCK();
+		if (h >= 0) {
+			snprintf(dir, sizeof(dir), "/%s/%s/backups/gba", devices[h].folder, conf_dir);
+			if (!bk_list(dir, n, &bl)) {
+				if (bl.n && (bl.e[bl.n - 1].size == 0x200 || bl.e[bl.n - 1].size == 0x2000)) { want = (u32)bl.e[bl.n - 1].size; how = 1; }
+				free(bl.e);
+			}
+		}
+		ST_UNLOCK();
+	}
+	if (now != want && !link_save_size(chn, g->hdr, want)) now = want;
+	g->savesize = now;
+	g->save_unclear = 1;
+	return how;
+}
+
 static void gba_poll(void)
 {
 	gba_info_t g;
@@ -508,6 +541,7 @@ static void gba_poll(void)
 		if (r < 0) chn = -1;
 		else if (r == 0 && rom > 0) { g.cart = 1; g.romsize = rom; gba_make_names(&g); }
 	}
+	int settled = g.cart && !g.gb && (g.savesize & SAVE_SIZE_UNCLEAR) ? gba_settle_size(chn, &g) : -1;
 	if (!g.cart) { memset(g.hdr, 0, sizeof(g.hdr)); g.savesize = 0; }
 	if (gba_gbp)
 		player = g.cart ? PLAYER_READY : !gbpl_cart_inserted() ? (gb_live && !gbpl_gb_preparing() ? PLAYER_WAIT_CART : PLAYER_EMPTY) :
@@ -552,7 +586,10 @@ static void gba_poll(void)
 	if (changed) {
 		char sz[64];
 		if (chn < 0) log_info(gone, "not found");
-		else if (g.cart) log_info(want, "%s %s found, %s", cart_kind(g.hdr, g.gb), g.name, cart_sizes(sz, sizeof(sz), g.romsize, g.savesize));
+		else if (g.cart) {
+			log_info(want, "%s %s found, %s", cart_kind(g.hdr, g.gb), g.name, cart_sizes(sz, sizeof(sz), g.romsize, g.savesize));
+			if (settled > 0) log_info(want, "%s: its EEPROM save does not show its size: %s", g.name, settled == 1 ? "as big as its newest backup" : "512 bytes until a save of 8 KiB is written to it");
+		}
 		else if (player == PLAYER_UNREADABLE && gba_gbp) {
 			if (prev_player != PLAYER_UNREADABLE) log_info(want, "cartridge present, ROM not readable yet");
 		}
@@ -712,6 +749,15 @@ static void gba_serve_request(void)
 			} else r = g.cart ? link_save_write(gba_chn, g.hdr, NULL, gba_req.size) : 1;
 			break;
 		case GREQ_BIOS: r = link_bios(gba_chn, gba_req.buf); break;
+		case GREQ_SAVE_SIZE:
+			r = g.cart && !g.gb && g.save_unclear ? link_save_size(gba_chn, g.hdr, gba_req.size) : 1;
+			if (!r) {
+				LWP_MutexLock(gba_state);
+				gba_cur.savesize = gba_req.size;
+				LWP_MutexUnlock(gba_state);
+				cart_save_set(NULL, NULL, 0);                      /* the save kept in RAM had the other size */
+			}
+			break;
 		}
 	}
 	gba_req.result = r == 0 ? 0 : r == 2 && gba_req.op != GREQ_SAVE_READ ? GBA_RESULT_TYPE : r > 0 ? FLIPPY_RESULT_NO_FILE : GBA_RESULT_LINK;
@@ -1153,6 +1199,12 @@ static int gba_close(vfile *vf)
 			else if (g.gb && (g.hdr[0x47] == 0x0F || g.hdr[0x47] == 0x10) && vf->size > g.savesize && (vf->size - g.savesize == 44 || vf->size - g.savesize == 48)) {
 				vf->size = g.savesize;                              /* an emulator's save with the clock behind it: only MBC3+TIMER cartridges (0F, 10) have a clock */
 				r = gba_change_save(&g, vf->mem);
+			} else if (vf->size != g.savesize && g.save_unclear && (vf->size == 0x200 || vf->size == 0x2000)) {
+				ST_UNLOCK();                                        /* an EEPROM of unclear size: the save written to it says how big it is */
+				r = gba_request(GREQ_SAVE_SIZE, NULL, vf->size);
+				ST_LOCK();
+				gba_snapshot(&g);
+				if (!r) r = g.savesize == vf->size ? gba_change_save(&g, vf->mem) : GBA_RESULT_SIZE;
 			} else if (vf->size != g.savesize) r = GBA_RESULT_SIZE;
 			else r = gba_change_save(&g, vf->mem);
 		}

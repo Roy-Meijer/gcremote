@@ -8,6 +8,7 @@
 #include <ogc/timesupp.h>
 #include "gbalink.h"
 #include "../gba/watch.h"      /* watch_logo: the header the BIOS checks */
+#include "gbpsio.h"           /* SAVE_SIZE_UNCLEAR */
 
 extern const u8 gba_mb_gba[];
 extern const u32 gba_mb_gba_size;
@@ -247,7 +248,7 @@ int gbal_save_read(int chn, const u8 *hdr, u8 *buf, u32 size)
 	u32 save;
 	int r = same_cart(chn, hdr, &save);
 	if (r) return r;
-	if (save != size) { command(chn, 0); return 1; }
+	if ((save & ~SAVE_SIZE_UNCLEAR) != size) { command(chn, 0); return 1; }
 	if (command(chn, 2) || wait_num(chn, size, 15000, NULL) || send_num(chn, 0)) return -1;
 	return recv_words(chn, buf, size);
 }
@@ -257,7 +258,7 @@ int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size)
 	u32 save;
 	int r = same_cart(chn, hdr, &save);
 	if (r) return r;
-	if (save != size) { command(chn, 0); return 1; }
+	if ((save & ~SAVE_SIZE_UNCLEAR) != size) { command(chn, 0); return 1; }
 	if (command(chn, buf ? 3 : 4) || wait_num(chn, size, 15000, NULL)) return -1;
 	for (u32 i = 0; buf && i < size; i += 4) if (send_raw(chn, buf + i)) return -1;
 	u64 t0 = gettime();
@@ -266,6 +267,19 @@ int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size)
 		if (recv_num(chn, &v) || ms_since(t0) > 60000) return -1;
 	}
 	return send_num(chn, 0);
+}
+
+/* names the size of an EEPROM save whose data does not show it (SAVE_SIZE_UNCLEAR): 0 when the GBA now has it */
+int gbal_save_size(int chn, const u8 *hdr, u32 size)
+{
+	u32 save;
+	int r = same_cart(chn, hdr, &save);
+	if (r) return r;
+	if (send_num(chn, 6) || send_num(chn, size)) return -1;
+	usleep(100000);
+	if ((r = same_cart(chn, hdr, &save))) return r;
+	if (command(chn, 0)) return -1;
+	return (save & ~SAVE_SIZE_UNCLEAR) == size ? 0 : 1;
 }
 
 int gbal_bios(int chn, u8 *buf)

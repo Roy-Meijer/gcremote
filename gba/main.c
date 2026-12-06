@@ -24,6 +24,7 @@
 static watch_t w;
 static s32 gamesize = -1;
 static u32 savesize;
+static int save_unclear;                                   /* an EEPROM of 512 bytes or 8 KiB: gcremote names the size (command 6) */
 static int shown = -1;
 static unsigned painted, target;
 static unsigned completed;
@@ -53,7 +54,7 @@ static void tick(void)
 		REG_JOYSTAT = ST_RUNNING | ST_BUSY;
 		show();
 		gamesize = game_size();
-		savesize = gamesize < 0 ? 0 : SaveSize(save_data, gamesize);
+		savesize = save_size(gamesize, &save_unclear);
 		read_pair(a, b);                                       /* still the same one after the measuring? */
 		watch_found(&w, gamesize >= 0 && watch_stable((u8 *)a, (u8 *)b) && !memcmp(a, w.cand, WATCH_LEN));
 		REG_JOYSTAT = ST_RUNNING;
@@ -159,7 +160,7 @@ int main(void)
 			}
 			REG_JOYTR = have ? (u32)gamesize : 0xFFFFFFFF;
 			wait_write();
-			REG_JOYTR = have ? savesize : 0;
+			REG_JOYTR = have ? savesize | (save_unclear ? SAVE_SIZE_UNCLEAR : 0) : 0;
 			wait_write();
 			if (!have) { REG_JOYTR = 0; show(); continue; }
 			for (i = 0; i < 0xC0; i += 4) {
@@ -224,6 +225,10 @@ int main(void)
 				REG_JOYTR = 0;
 				wait_write();
 				transfer_done();
+			} else if (cmd == 6) {                             /* the size of an EEPROM whose data does not show it */
+				wait_write();
+				u32 sz = REG_JOYRE;
+				if (save_unclear && (sz == 0x200 || sz == 0x2000)) savesize = sz;
 			}
 			REG_JOYTR = 0;
 		} else if (REG_HS_CTRL & JOY_WRITE) {

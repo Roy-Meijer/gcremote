@@ -82,6 +82,7 @@ asm(".pushsection .text.gbcstub,\"ax\",%progbits\n"
 int main(void)
 {
 	u32 i, known = 0, savesize = 0, sum;
+	int unclear = 0;                                       /* an EEPROM of 512 bytes or 8 KiB: gcremote names the size */
 	s32 gamesize = -1;
 	u8 header[0x20];
 	REG_RCNT = 0;
@@ -99,7 +100,7 @@ int main(void)
 		case SIO_INFO:
 			if (!known || memcmp(header, (const void *)0x080000A0, sizeof(header))) {
 				gamesize = game_size();
-				savesize = gamesize < 0 ? 0 : SaveSize(save_data, gamesize);
+				savesize = save_size(gamesize, &unclear);
 				memcpy(header, (const void *)0x080000A0, sizeof(header));
 				/* kept only when the GameCube would take it (gbplink.c live_info): a cartridge measured while it went in
 				 * stayed "not found" until it was taken out (console, 6 Dec); now it is measured again on the next look */
@@ -108,7 +109,7 @@ int main(void)
 			}
 			xchg(SIO_READY);
 			xchg(gamesize);
-			xchg(savesize);
+			xchg(savesize | (unclear ? SAVE_SIZE_UNCLEAR : 0));
 			for (i = 0; i < 0xC0; i += 4) xchg(*(vu32 *)(0x08000000 + i));
 			break;
 		case SIO_READ: {                                       /* a part of the ROM: two running checks catch a lost or doubled word */
@@ -136,6 +137,13 @@ int main(void)
 			xchg(SIO_READY);
 			xchg(0);
 			break;
+		case SIO_SAVE_SIZE: {
+			xchg(SIO_READY);
+			u32 sz = xchg(0);
+			if (unclear && (sz == 0x200 || sz == 0x2000)) savesize = sz;
+			xchg(savesize);
+			break;
+		}
 		case SIO_GBC: {
 			xchg(SIO_READY);
 			u32 n = xchg(0);

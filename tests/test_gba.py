@@ -174,6 +174,9 @@ def start(tick, measure):
     return r, pr, ff
 def put(r, name, data):
     open(os.path.join(r, name + ".tmp"), "wb").write(data); os.rename(os.path.join(r, name + ".tmp"), os.path.join(r, name))
+def cable_log(r):
+    lp = os.path.join(r, "gba.log")
+    return open(lp).read().split("\n") if os.path.exists(lp) else []
 def clog(r):
     lp = os.path.join(r, "gba.log")
     return [l for l in open(lp).read().split("\n") if l.startswith("cart")] if os.path.exists(lp) else []
@@ -246,6 +249,24 @@ check("watch: while measuring the link stays up and the cartridge is not shown y
 check("watch: after measuring the cartridge appears", until(lambda: folder(ff) == NAMES, 12), folder(ff))
 t = stop(r, pr, ff)
 check("watch: a busy GBA is not a lost GBA", (D.GBALINK_FMT % 2) + ": not found" not in t, t[-800:])
+
+# an EEPROM save whose data does not show its size ("gba.unclear": an empty 8 KiB one reads like 512 bytes)
+r, pr, ff = start(200, 300)
+SAV = "/" + (D.GBALINK_FMT % 2) + "/TESTGAME [ATSE01].sav"
+def save_size(ff):
+    try: ff.voidcmd("TYPE I"); return ff.size(SAV)
+    except ftplib.Error: return None
+put(r, "gba.unclear", b""); put(r, "gba.sav", bytes(0x2000)); put(r, "gba.rom", rom)
+check("eeprom: without a backup it is 512 bytes", until(lambda: save_size(ff) == 0x200, 12), save_size(ff))
+eep = bytes((i * 11 + 3) & 0xFF for i in range(0x2000))
+ff.storbinary("STOR " + SAV, io.BytesIO(eep))
+check("eeprom: a save of 8 KiB written to it sets the size and is written", save_size(ff) == 0x2000 and open(os.path.join(r, "gba.sav"), "rb").read() == eep and "save size 8192" in "\n".join(cable_log(r)), (save_size(ff), cable_log(r)[-6:]))
+os.remove(os.path.join(r, "gba.rom")); os.remove(os.path.join(r, "gba.eepsize")); put(r, "gba.sav", bytes(0x2000))
+check("eeprom: out", until(lambda: save_size(ff) is None, 12), save_size(ff))
+put(r, "gba.rom", rom)
+check("eeprom: in again, cleared: as big as its newest backup", until(lambda: save_size(ff) == 0x2000, 12), save_size(ff))
+t = stop(r, pr, ff)
+check("eeprom: the log says where the size came from", "its EEPROM save does not show its size: 512 bytes until a save of 8 KiB is written to it" in t and "its EEPROM save does not show its size: as big as its newest backup" in t, t[-1200:])
 
 print("\ngba: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)
