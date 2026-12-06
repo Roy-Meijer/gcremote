@@ -26,7 +26,7 @@ typedef struct {
 	u32 romsize, savesize;           /* bytes */
 	u32 have, need;                  /* blocks of 2 KB */
 	int state, pass;
-	u32 bad;                         /* pictures thrown away for a wrong CRC */
+	u32 bad;                         /* pictures thrown away: the block's sums did not match */
 	u32 frames;                      /* valid data frames, including repeated blocks */
 	int wblk;                        /* the Game Boy's last write: the block (with state 8) */
 } gbpl_gb_t;

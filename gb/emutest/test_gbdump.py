@@ -1,8 +1,10 @@
 """Run gbdump in PyBoy on test cartridges and dump them through the picture, like the GameCube will.
 
 The test cartridge is the gbdump program itself (first 4 KB) followed by random bytes,
-with the header set per case. The dump must equal the file byte for byte.
-Usage: venv/bin/python test_gbdump.py gbdump.gbc
+with the header set per case. The dump must equal the file byte for byte. Like the GameCube, the test
+holds the buttons for each block that came in (GB_KEY_HAVE in source/gbkeys.h), so the next one comes at once;
+two more runs read without them and with pieces of the picture lost.
+Usage: venv/bin/python test_gbdump.py gbdump.gbc [--player] [case name ...]
 """
 import io, random, sys, time
 import numpy as np
@@ -28,6 +30,7 @@ def make_rom(prog, ctype, romc, ramc, seed):
 
 class Console:
     player = None    # (shift, loss): simulate the Game Boy Player picture register
+    have = True      # hold the buttons for each block that came in, as the GameCube does
 
     def __init__(self, rom, ram):
         self.pb = PyBoy(io.BytesIO(rom), window="null", cgb=True, sound_emulated=False,
@@ -80,7 +83,11 @@ class Console:
             self.frame()
             for seq, block, info in self.col.complete():
                 if seq == 0xFFFF:
+                    if self.have:
+                        self.set_keys(0)
                     continue
+                if self.have:
+                    self.set_keys((8 | seq & 3 | seq >> 13 & 4) << 4)   # GB_KEY_HAVE as the Game Boy sees it
                 (ram if seq & 0x8000 else rom)[seq & 0x7FFF] = block
         got_rom = b"".join(rom.get(i, b"") for i in range(nrom))
         got_ram = b"".join(ram.get(i, b"") for i in range(nram))[:ram_len]
@@ -97,20 +104,28 @@ CASES = [  # name, type, rom size code, ram size code
 RAM_BYTES = {0: 0, 1: 0x800, 2: 0x2000, 3: 0x8000, 4: 0x20000, 5: 0x10000}
 
 
+RUNS = [(case, True, None) for case in CASES] + [
+    (CASES[2], False, None),            # no buttons: every block stays up its full time
+    (CASES[2], True, (58, 0.35)),       # pieces lost: the buttons come only for blocks that came in whole
+]
+
+
 def main():
     prog = open(sys.argv[1], "rb").read()
     only = [a for a in sys.argv[2:] if a != "--player"]
-    if "--player" in sys.argv:
-        Console.player = (58, 0.35)
     bad = 0
-    for i, (name, ctype, romc, ramc) in enumerate(CASES):
+    for (name, ctype, romc, ramc), have, player in RUNS:
         if only and not any(o in name for o in only):
             continue
+        i = CASES.index((name, ctype, romc, ramc))
         rom = make_rom(prog, ctype, romc, ramc, i)
         nram = 512 if ctype in (5, 6) else RAM_BYTES[ramc]
         ram = random.Random(100 + i).randbytes(max(nram, 0x2000) if nram else 0)
         if ctype in (5, 6):
             ram = bytes(v | 0xF0 for v in ram)
+        Console.have = have
+        Console.player = (58, 0.35) if "--player" in sys.argv else player
+        name += ("" if have else ", no buttons") + (", pieces lost" if Console.player else "")
         c = Console(rom, ram)
         t = time.time()
         got, gr = c.collect(len(rom), nram)

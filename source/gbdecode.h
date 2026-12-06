@@ -1,7 +1,7 @@
 /*
  * gbdecode.h - reads gb/gbdump.asm's picture out of the Game Boy Player's picture pieces.
  * A picture is 72 lines: 64 with a 2 KB block, 8 with 256 bytes of information (with the block's
- * CRC-32, checked by the caller).
+ * two sums, checked by the caller).
  */
 #ifndef GBDECODE_H
 #define GBDECODE_H

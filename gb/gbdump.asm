@@ -3,9 +3,12 @@
 ; Work RAM does not work after that switch on the Player, so everything lives in video RAM
 ; (code runs there only while the screen is off) and high RAM (the key loop, while it is on).
 ; Once a cartridge is in, it shows the save RAM and then the whole ROM block by block, over and over,
-; until it is taken out. The GameCube collects blocks until it has all of them (protocol in gbdump.txt).
+; until it is taken out. The GameCube collects blocks until it has all of them (picture lines: source/gbdecode.h).
 ; The keys do reach the Game Boy: between two pictures it looks for KEYS_WRITE, and then takes a block
-; of save RAM through the keys (version 5; see write_mode).
+; of save RAM through the keys (see write_mode). While a block is shown, the GameCube holds buttons once
+; it has the block (Start, with A and B for the block number mod 4 and Select for a save block) and the
+; next block comes at once; without them a block stays up BLOCK_STEPS. Two blocks in a row never have
+; the same buttons, also where the save ends and the ROM starts.
 
 DEF rP1   EQU $FF00
 DEF rLCDC EQU $FF40
@@ -31,15 +34,12 @@ DEF v_y     EQU $9D09
 DEF v_ok    EQU $9D0A           ; cartridge seen in a row
 DEF v_pass  EQU $9D0B
 DEF v_n     EQU $9D0C           ; 2, blocks in this part
-DEF v_crc   EQU $9D0E           ; 4, CRC-32 of the block shown
+DEF v_sum   EQU $9D0E           ; 4, the two sums of the block shown
 DEF v_wblk  EQU $9D12           ; save block of the last write
 DEF v_to    EQU $9D13           ; 2, time-out counter while a write is received
 DEF v_nb    EQU $9D15           ; high nibble of a byte on its way
 DEF v_wlen  EQU $9D16           ; bytes of the write / 16
 DEF KEYS_WRITE EQU $5A          ; keys held (buttons << 4 | directions) that ask for a write: key register $A5
-DEF CRC_T   EQU $9300           ; CRC-32 table, 4 pages: bits 0-7, 8-15, 16-23, 24-31 of each entry
-DEF h_c2    EQU $FFE8           ; CRC bytes 2 and 3 while one is worked out
-DEF h_c3    EQU $FFE9
 DEF IDLE_STEPS  EQU 50          ; picture time in steps of ~16 ms
 DEF BLOCK_STEPS EQU 8 
 
@@ -139,7 +139,6 @@ vstart:
     ld bc, 16
     call zero
 
-    call crc_table
     ld hl, TILES                ; ruler tile: every row $0F $33 = colours 0 0 2 2 1 1 3 3
     ld b, 8
 .ruler
@@ -212,7 +211,7 @@ idle:
     ld a, 2
     ld [v_kind], a
     call show
-    ld b, IDLE_STEPS
+    ld bc, IDLE_STEPS << 8      ; c 0: no button ends it early
     call hshow
     jr .look
 
@@ -296,6 +295,16 @@ part:
     scf
     ret z
     call show
+    ld a, [v_seq+1]             ; the buttons that say the GameCube has this block (as read_keys has them):
+    and $80                     ; Select for a save block,
+    rrca
+    ld c, a
+    ld a, [v_seq]               ; A and B for its number mod 4,
+    and 3
+    swap a
+    or c
+    or $80                      ; Start always
+    ld c, a
     ld b, BLOCK_STEPS
     call hshow
     call read_keys              ; does the GameCube ask for a write?
@@ -325,16 +334,16 @@ part:
 ; Draw the picture (screen is off): 64 lines of block data, 8 lines of info.
 show:
     xor a
-    ld hl, v_crc
+    ld hl, v_sum
     ld [hl+], a
     ld [hl+], a
     ld [hl+], a
     ld [hl], a
-    ld a, [v_kind]              ; a block: its CRC-32, from a read of its own
+    ld a, [v_kind]              ; a block: its two sums, from a read of its own
     cp 2
     jr nc, .info
     call src_begin
-    call crc_block
+    call sum_block
     call src_end
 .info
     call fill_info
@@ -543,7 +552,7 @@ fill_info:
     ld hl, INFO
     ld a, 'G'
     ld [hl+], a
-    ld a, 5                     ; version
+    ld a, 6                     ; version
     ld [hl+], a
     ld a, [v_state]
     ld [hl+], a
@@ -557,14 +566,14 @@ fill_info:
     ld [hl+], a
     ld a, [v_n+1]
     ld [hl+], a
-    ld de, v_crc
+    ld de, v_sum
     ld b, 4
-.crc
+.sum
     ld a, [de]
     inc de
     ld [hl+], a
     dec b
-    jr nz, .crc
+    jr nz, .sum
     ld a, [v_romc]
     ld [hl+], a
     ld a, [v_ramc]
@@ -586,101 +595,39 @@ fill_info:
     jr nz, .hdr
     ret
 
-; CRC-32 (as zlib) of the 2 KB block at hl into v_crc. crc: c, b, h_c2, h_c3 (lowest byte first).
-crc_block:
-    ld bc, $FFFF
-    ld a, $FF
-    ldh [h_c2], a
-    ldh [h_c3], a
-.byte
-    ld a, [hl+]
-    xor c
-    ld e, a
-    ld d, HIGH(CRC_T)
-    ld a, [de]
-    xor b
-    ld c, a
-    inc d
-    ldh a, [h_c2]
-    ld b, a
-    ld a, [de]
-    xor b
-    ld b, a
-    push bc
-    inc d
-    ld a, [de]
-    ld b, a
-    ldh a, [h_c3]
-    xor b
-    ldh [h_c2], a
-    inc d
-    ld a, [de]
-    ldh [h_c3], a
-    pop bc
-    ld a, l
-    or a
-    jr nz, .byte
-    ld a, h
-    and 7
-    jr nz, .byte
-    ld hl, v_crc
-    ld a, c
-    cpl
-    ld [hl+], a
-    ld a, b
-    cpl
-    ld [hl+], a
-    ldh a, [h_c2]
-    cpl
-    ld [hl+], a
-    ldh a, [h_c3]
-    cpl
-    ld [hl], a
-    ret
-
-; the table for crc_block (polynomial $EDB88320)
-crc_table:
-    ld hl, CRC_T
-.entry
+; The two sums of the 2 KB block at hl into v_sum: s1 += byte, s2 += s1, 16 bits each, lowest byte first.
+; About 12 cycles a byte (a CRC-32 took 47: 6 of the 17 frames a block took).
+sum_block:
+    ld d, h
     ld e, l
-    ld d, 0
-    ld bc, 0
-    ld a, 8
-.bit
-    push af
-    srl b
-    rr c
-    rr d
-    rr e
-    jr nc, .next
-    ld a, b
-    xor $ED
-    ld b, a
-    ld a, c
-    xor $B8
+    ld bc, 0                    ; s1
+    ld h, b
+    ld l, c                     ; s2
+.bytes
+REPT 4
+    ld a, [de]
+    inc de
+    add c
     ld c, a
-    ld a, d
-    xor $83
-    ld d, a
+    jr nc, :+
+    inc b
+:
+    add hl, bc
+ENDR
     ld a, e
-    xor $20
-    ld e, a
-.next
-    pop af
-    dec a
-    jr nz, .bit
-    ld [hl], e
-    inc h
-    ld [hl], d
-    inc h
-    ld [hl], c
-    inc h
-    ld [hl], b
-    dec h
-    dec h
-    dec h
-    inc l
-    jr nz, .entry
+    or a
+    jr nz, .bytes
+    ld a, d
+    and 7
+    jr nz, .bytes
+    ld a, c
+    ld [v_sum], a
+    ld a, b
+    ld [v_sum+1], a
+    ld a, l
+    ld [v_sum+2], a
+    ld a, h
+    ld [v_sum+3], a
     ret
 
 ; a = 1 if a cartridge with the Nintendo logo is in the slot
@@ -810,10 +757,11 @@ logo:
     db $BB, $BB, $67, $63, $6E, $0E, $EC, $CC, $DD, $DC, $99, $9F, $BB, $B9, $33, $3E
 ENDL
 prog_end:
-    ASSERT prog_end <= $7E0, "program part must end before the high RAM part"
+    ASSERT prog_end <= hram_src, "program part must end before the high RAM part"
 
-; Picture loop, copied to high RAM: screen on for b steps of ~16 ms, then off again.
-SECTION "hram", ROM0[$7E0]
+; Picture loop, copied to high RAM: screen on for b steps of ~16 ms, then off again. After each step, c (not 0)
+; are the buttons (buttons << 4, as read_keys has them) that end it early: the GameCube has the block.
+SECTION "hram", ROM0[$7C0]
 hram_src:
 LOAD "hram_code", HRAM[$FF80]
 hwait:
@@ -830,6 +778,21 @@ hshow:
     ld a, h
     or l
     jr nz, .wait
+    ld a, c
+    or a
+    jr z, .more
+    ld a, $10                   ; the buttons
+    ldh [rP1], a
+    ldh a, [rP1]
+    ldh a, [rP1]
+    swap a
+    cpl
+    and $F0
+    cp c
+    ld a, $30
+    ldh [rP1], a
+    jr z, .vblank
+.more
     dec b
     jr nz, .step
 .vblank
@@ -841,7 +804,7 @@ hshow:
     ret
 hwait_end:
 ENDL
-    ASSERT hwait_end <= $FFE8, "picture loop must end below the CRC bytes"
+    ASSERT hwait_end <= $FFE8, "picture loop must end below the stack"
     ASSERT hram_src + hwait_end - hwait <= $800, "everything must fit in the 2 KB the launcher copies"
 
 ; The write routine lives in the unused first 256 bytes of the 2 KB (the GBA copies all of it to $8000;
@@ -863,7 +826,7 @@ write_mode:
     ld [v_seq], a
     ld [v_seq+1], a
     call show
-    ld b, 20                    ; ~330 ms: long enough for the GameCube to catch it
+    ld bc, 20 << 8              ; ~330 ms: long enough for the GameCube to catch it; no button ends it early
     call hshow
 wsync:
     call read_keys              ; the clock as it is now
@@ -960,7 +923,7 @@ wdone:
     ld [v_seq], a
     ld [v_seq+1], a
     call show
-    ld b, 20                    ; ~330 ms: long enough for the GameCube to catch it
+    ld bc, 20 << 8              ; ~330 ms: long enough for the GameCube to catch it; no button ends it early
     call hshow
     ld sp, $FFFE
     jp pass

@@ -66,6 +66,8 @@ static int gb_running, gb_tries, cart_inserted;
 static atomic_int gb_preparing;
 static int gb_frame_seen, gb_rearm;
 static u64 gb_prepare_started, gb_switch_sent;
+static u8 gb_held;                                                  /* the keys the Game Boy sees now */
+static int gb_writing;                                              /* a save write runs: the keys are its own */
 static u8 av[4096] ATTRIBUTE_ALIGN(32);
 char gbpl_note[96];
 int gbpl_note_level;                                               /* how bad it is: 0 plain, 1 warning, 2 error (set with the note, the log line takes it) */
@@ -539,6 +541,7 @@ static int gb_begin(void)
 	booted = handshake = 0;
 	kept.known = 0;
 	gb_running = 1;
+	gb_held = 0xFF;                                                  /* not known: the next button is written */
 	gb_frame_seen = gb_rearm = 0;
 	gb_switch_sent = gettime();
 	gbpl_gb_forget();
@@ -572,13 +575,25 @@ u32 gbpl_gb_save_got(u32 *of)
  * the block) says the block is written, 9 that it gave up. */
 #define GB_STEP_US    300                                           /* one key step; the Game Boy needs well under 100 us */
 
-static u8 gb_keyblk[32] ATTRIBUTE_ALIGN(32);
+static u8 gb_keyblk[32] ATTRIBUTE_ALIGN(32), gb_ackblk[32] ATTRIBUTE_ALIGN(32);
 
 static void gb_key(u8 k)
 {
 	memset(gb_keyblk, 0, 32);
 	gb_keyblk[31] = k;
 	gbp_dma(1, REG_KEYS, gb_keyblk);
+	gb_held = k;
+}
+
+/* With the lock held: the buttons that say the GameCube has the block shown (GB_KEY_HAVE), so the reader shows the
+ * next one at once; 0 lets go */
+static void gb_have(u8 k)
+{
+	if (gb_writing || k == gb_held) return;
+	memset(gb_ackblk, 0, 32);
+	gb_ackblk[31] = k;
+	ar_dma(1, REG_KEYS << 20, gb_ackblk, 32);
+	gb_held = k;
 }
 
 /* sends steps [from, to) of the block; every key value stays for at least GB_STEP_US after it was written,
@@ -608,18 +623,23 @@ static int gb_wait_state(int want, u32 blk, u32 ms)
 	return -1;
 }
 
+/* 0 written, else why not (gb_write_why) */
 static int gb_write_block(u32 blk, const u8 *data, u32 len)
 {
 	gb_key(GB_KEYS_WRITE);
-	if (gb_wait_state(7, 0, 20000)) { gb_key(0); return -1; }      /* keys did not reach the Game Boy for ~80 s after a cartridge went in (hardware test 3 Dec) */
+	if (gb_wait_state(7, 0, 20000)) { gb_key(0); return 1; }       /* keys did not reach the Game Boy for ~80 s after a cartridge went in (hardware test 3 Dec) */
 	gb_stream(blk, len, data, 0, gb_steps(len));
 	if (!gb_wait_state(8, blk, 3500)) return 0;
-	if (gb.st.state == 9) return -1;                                 /* it gave up: ask again */
+	if (gb.st.state == 9) return 2;                                  /* it gave up: ask again */
 	/* nothing came back: it may still wait for nibbles it missed; fill the block up with zeros and look again
 	 * (the block is read back and compared anyway) */
 	gb_stream(blk, len, data, gb_steps(len), gb_steps(len) + 600);
-	return gb_wait_state(8, blk, 3500);
+	if (!gb_wait_state(8, blk, 3500)) return 0;
+	return gb.st.state == 9 ? 2 : 3;
 }
+
+static const char *const gb_write_why[] = { "", "the reader did not answer the write keys", "the reader gave up on it",
+                                            "the reader did not say it was written" };
 
 /* mappers whose RAM is plain battery RAM at $A000: MBC1, MBC2, MBC3, MBC5 and ROM+RAM. Others (MBC7, HuC1, TAMA5,
  * the camera...) keep their save behind registers and are never written */
@@ -638,12 +658,20 @@ int gbpl_gb_save_write(const u8 *save, u32 size)
 		return 2;
 	}
 	u32 nblocks = (size + 2047) / 2048;
+	u64 t0 = gettime();
+	gb_writing = 1;
 	for (u32 b = 0; b < nblocks; b++) {
 		u32 len = size - b * 2048 > 2048 ? 2048 : size - b * 2048;
-		int ok = 0;
-		for (int t = 0; t < 4 && !ok && !stopping; t++) ok = !gb_write_block(b, save + b * 2048, len);
-		if (!ok) { NOTE(2, "the " LW_GB_FULL " did not take block %u of the save", (unsigned)b); return -1; }
+		int r = 1;
+		for (int t = 0; t < 4 && r && !stopping; t++) {
+			r = gb_write_block(b, save + b * 2048, len);
+			if (r && !stopping) log_info(DEVN_GBPLAYER, "save block %u of %u: %s%s", (unsigned)b + 1, (unsigned)nblocks, gb_write_why[r], t < 3 ? ", trying again" : "");
+		}
+		if (r) { gb_writing = 0; NOTE(2, "the " LW_GB_FULL " did not take save block %u of %u", (unsigned)b + 1, (unsigned)nblocks); return -1; }
 	}
+	gb_writing = 0;
+	char took[24];
+	log_info(DEVN_GBPLAYER, "save sent to the cartridge in %s, reading it back", fmt_time(took, ms_since(t0)));
 	return 0;
 }
 
@@ -662,7 +690,12 @@ int gbpl_gb_save_fresh(u8 *save, u32 size)
 		gbpl_gb_collect(200, &st);
 		u32 of, n = gbpl_gb_save_got(&of);
 		if (of && n == of) break;
-		if (stopping || ms_since(t0) > limit) return -1;
+		if (stopping) return -1;
+		if (ms_since(t0) > limit) {
+			char took[24];
+			log_info(DEVN_GBPLAYER, "reading the save back: %u of %u block%s came in within %s", (unsigned)n, (unsigned)of, of == 1 ? "" : "s", fmt_time(took, limit));
+			return -1;
+		}
 	}
 	LWP_MutexLock(lock);
 	memcpy(save, gb.save, size);
@@ -676,21 +709,15 @@ int gbpl_gb_parts(u8 **rom, u8 **save, u8 **got)
 	return gb.got ? 0 : -1;
 }
 
-static u32 crc32(const u8 *p, u32 n)
+/* the reader's check of a block, which it works out from a read of its own: s1 += byte, s2 += s1, 16 bits each */
+static u32 block_sums(const u8 *p, u32 n)
 {
-	static u32 table[256];
-	if (!table[1])
-		for (u32 i = 0; i < 256; i++) {
-			u32 c = i;
-			for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-			table[i] = c;
-		}
-	u32 c = 0xFFFFFFFF;
-	while (n--) c = table[(c ^ *p++) & 0xFF] ^ (c >> 8);
-	return ~c;
+	u16 a = 0, b = 0;
+	while (n--) { a += *p++; b += a; }
+	return a | (u32)b << 16;
 }
 
-/* a whole picture came in; a block counts only with the right CRC-32 */
+/* a whole picture came in; a block counts only when its sums match */
 static int gb_picture(void)
 {
 	static const u8 save_blocks[6] = {0, 1, 4, 16, 64, 32};
@@ -704,9 +731,10 @@ static int gb_picture(void)
 		gb_frame_seen = 1;
 		if (!info[14] && gb.got) gbpl_gb_forget();                   /* taken out: in again means read again */
 		st->cart = info[14];
+		gb_have(0);                                                  /* no block shown */
 		return 0;
 	}
-	if (crc32(gb.dec.block, 2048) != (info[8] | info[9] << 8 | info[10] << 16 | (u32)info[11] << 24)) { st->bad++; return 0; }
+	if (block_sums(gb.dec.block, 2048) != (info[8] | info[9] << 8 | info[10] << 16 | (u32)info[11] << 24)) { st->bad++; return 0; }
 	gb_frame_seen = 1;
 	if (gb.got && memcmp(st->hdr, info + 16, 0x50)) gbpl_gb_forget();   /* another cartridge */
 	if (!gb.got) {
@@ -730,6 +758,7 @@ static int gb_picture(void)
 	u32 i = gb.dec.seq & 0x7FFF;
 	int save = gb.dec.seq & 0x8000;
 	if (save ? i >= gb.nsave : i >= gb.nrom) return 0;
+	gb_have(GB_KEY_HAVE(gb.dec.seq));
 	st->frames++;
 	if (!save && !gb.rom) return 0;
 	u8 *flag = gb.got + (save ? gb.nrom + i : i);

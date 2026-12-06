@@ -4,9 +4,16 @@ A line is 160 pixels: 8 ruler pixels (colours 0 0 2 2 1 1 3 3), then 19 tiles of
 Its 40 bytes: $0F $33, y, seq lo, seq hi, 32 data bytes, sum1, sum2, ~y.
 """
 
-import zlib
-
 LINE_PX = 160
+
+
+def block_sums(block):
+    """The reader's check of a block: s1 += byte, s2 += s1, 16 bits each."""
+    s1 = s2 = 0
+    for v in block:
+        s1 = (s1 + v) & 0xFFFF
+        s2 = (s2 + s1) & 0xFFFF
+    return s1 | s2 << 16
 
 
 def line_ok(b):
@@ -70,9 +77,9 @@ class Collector:
             return None
         block = b"".join(got[y] for y in range(64))
         info = b"".join(got[y] for y in range(64, 72))
-        if info[0] != ord("G") or info[1] != 5 or (info[4] | info[5] << 8) != seq:
+        if info[0] != ord("G") or info[1] != 6 or (info[4] | info[5] << 8) != seq:
             return None
-        if seq != 0xFFFF and zlib.crc32(block) != int.from_bytes(info[8:12], "little"):
+        if seq != 0xFFFF and block_sums(block) != int.from_bytes(info[8:12], "little"):
             return None
         return block, info
 
@@ -94,6 +101,6 @@ def info_fields(info):
     """state: 0 no cartridge, 1 cartridge seen, 2 ROM, 3 save RAM. seq $8000+n = save block n."""
     return {
         "state": info[2], "pass": info[3], "seq": info[4] | info[5] << 8,
-        "left": info[6] | info[7] << 8, "crc": int.from_bytes(info[8:12], "little"), "romc": info[12], "ramc": info[13], "present": info[14],
+        "left": info[6] | info[7] << 8, "sums": int.from_bytes(info[8:12], "little"), "romc": info[12], "ramc": info[13], "present": info[14],
         "header": info[16:96],
     }
