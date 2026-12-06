@@ -91,15 +91,14 @@ Measured on a PAL GameCube with a Broadband Adapter. Over the network the consol
 | SD card | 2.1 MiB/s | 2.5 MiB/s | in slot A uploads reach only 0.25 MiB/s: slot A shares its bus with the network adapter |
 | Disc | 2 MiB/s | | |
 | Memory card | 190 blocks/s | 2.3 blocks/s | |
-| Game Boy Advance cartridge in the Game Boy Player | 136 KiB/s | | |
-| Game Boy cartridge in the Game Boy Player | 15.5 KiB/s | 0.9 KiB/s | |
+| Game Boy Advance cartridge in the Game Boy Player | 136 KiB/s | 1 KiB/s | an 8 KiB EEPROM save |
+| Game Boy cartridge in the Game Boy Player | 15.5 KiB/s | 0.8 KiB/s | a 32 KiB save |
 | Game Boy Advance on the Game Boy Advance cable | 14 KiB/s | | |
 
-Devices measured on the console itself (`bench`, copies between devices). A cartridge is only written as a save. 1 KiB is 1024 bytes, 1 MiB is 1024 KiB; 1 Mbps is a million bits per second.
+Devices measured on the console itself (`bench`, copies between devices). A cartridge is only written as a save, which is then read back and compared (in the speed). 1 KiB is 1024 bytes, 1 MiB is 1024 KiB; 1 Mbps is a million bits per second.
 
 ## Not tested on a console yet
 
-- Clearing a Game Boy Advance cartridge save
 - GC Loader and MMCE (formatting them is refused for now); the disc drive without a FlippyDrive
 - Windows 11 Explorer (tested with smbclient and the Linux SMB client)
 - `update` on the console, backups to a PC or NAS share
