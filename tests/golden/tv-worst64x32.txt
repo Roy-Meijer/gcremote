@@ -1,5 +1,5 @@
 # worst64x32 64x32
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available                                         |
 {D}Host    {V}gamecube{D} (DHCP)|

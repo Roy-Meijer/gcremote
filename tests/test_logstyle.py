@@ -73,7 +73,7 @@ check("no line ends with a period or holds an em-dash", not [l for _, l in ls if
 def level_of(frag):
     return [lv for lv, l in ls if frag in l]
 check("the start line is plain", [lv for lv, l in ls if l.endswith(" started")] == [" "], level_of(" started"))
-found = [(lv, l) for lv, l in ls if NAME in l and ("found" in l or "KB" in l or "MB" in l) and "save" not in l.split(NAME)[0]]
+found = [(lv, l) for lv, l in ls if NAME in l and ("found" in l or "KiB" in l or "MiB" in l) and "save" not in l.split(NAME)[0]]
 check("the cartridge title FAIL ERROR does not turn its found line red", found and all(lv == " " for lv, _ in found), found)
 check("a title with the words error and fail: no plain line of the run is a warning or an error by accident", all(lv == " " for lv, l in ls if "found" in l), [x for x in ls if "found" in x[1]])
 put_back = [(lv, l) for lv, l in ls if "old save is back" in l]
@@ -118,7 +118,7 @@ check("the cable line: folder, kind, name, sizes", ("%s: %s %s found, %s, save %
 check("reading is called reading, with the size and the time", any(re.fullmatch(re.escape("%s: reading %s (%s, about " % (cable_folder, stem, L.size(len(rom)))) + r"[0-9a-z ]+\)", m) for m in msgs), msgs[-12:])
 check("kept in the full folder path", ("%s: %s read, kept in /%s/.gcremote/gba" % (cable_folder, stem, D.FLIPPY)) in msgs, msgs[-12:])
 own = [m for m in msgs if not m.startswith("FTP: ")]          # a client line carries the file name the client typed
-check("no line holds .gba, 'dump', 'GBA (', or a size in KB of a whole ROM", not [m for m in own if ".gba" in m or "dump" in m.lower() or "GBA (" in m or "16384 KB" in m or "1024 KB" in m], [m for m in msgs if "dump" in m.lower()])
+check("no line holds .gba, 'dump', 'GBA (', or a size in KB of a whole ROM", not [m for m in own if ".gba" in m or "dump" in m.lower() or "GBA (" in m or "16384 KiB" in m or "1024 KiB" in m], [m for m in msgs if "dump" in m.lower()])
 check("no line starts with the cartridge kind as subject", not [m for m in msgs if m.startswith(L.LW_GBA + ": ") or m.startswith(L.LW_GB + ": ")], msgs[:5])
 check("every line of the cartridge has the cable as subject", all(m.startswith(cable_folder + ": ") for m in own if stem in m), [m for m in own if stem in m])
 
@@ -186,8 +186,8 @@ l6 = finish(r6, p6, lf6)
 m6 = [l for _, l in l6]
 F = "/" + D.FLIPPY
 size = L.size(len(data))
-check("FTP upload: verb, path, size, time and speed", any(re.fullmatch("FTP: " + L.LV_UPLOAD + " " + re.escape(F + "/up.bin") + " \\(" + re.escape(size) + r" in [0-9a-z ]+, [0-9.]+ [KMG]?B/s\)", m) for m in m6), m6)
-check("FTP download: verb, path, size, time and speed", any(re.fullmatch("FTP: " + L.LV_DOWNLOAD + " " + re.escape(F + "/up.bin") + " \\(" + re.escape(size) + r" in [0-9a-z ]+, [0-9.]+ [KMG]?B/s\)", m) for m in m6), m6)
+check("FTP upload: verb, path, size, time and speed", any(re.fullmatch("FTP: " + L.LV_UPLOAD + " " + re.escape(F + "/up.bin") + " \\(" + re.escape(size) + r" in [0-9a-z ]+, [0-9.]+ (bytes|[KMG]iB)/s\)", m) for m in m6), m6)
+check("FTP download: verb, path, size, time and speed", any(re.fullmatch("FTP: " + L.LV_DOWNLOAD + " " + re.escape(F + "/up.bin") + " \\(" + re.escape(size) + r" in [0-9a-z ]+, [0-9.]+ (bytes|[KMG]iB)/s\)", m) for m in m6), m6)
 check("FTP make folder, rename, delete", ("FTP: " + L.LV_MKDIR + " " + F + "/folder1") in m6 and ("FTP: " + L.LV_RENAME + " " + F + "/up.bin -> " + F + "/folder1/up2.bin") in m6
       and ("FTP: " + L.LV_DELETE + " " + F + "/folder1/up2.bin") in m6, m6)
 nf = [(lv, l) for lv, l in l6 if "nothing-here" in l]

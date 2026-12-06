@@ -20,21 +20,21 @@
 
 void tv_fmt_rate(char *out, unsigned long long rate, int spaced)
 {
-	if (rate > 999ULL << 30) rate = 999ULL << 30;
-	unsigned long long U = 1024, n = 0;
+	unsigned long long bits = rate * 8, U = 1000, n = 0;      /* the network in bits per second, 1 kbps = 1000 bits */
+	if (bits > 999000000000ULL) bits = 999000000000ULL;
 	int u;
 	for (u = 0; u < 3; u++) {
-		n = (rate * 10 + U / 2) / U;                      /* tenths of the unit */
+		n = (bits * 10 + U / 2) / U;                      /* tenths of the unit */
 		if (n < 9950 || u == 2) break;
-		U *= 1024;
+		U *= 1000;
 	}
-	static const char *const unit[3] = { "KB/s", "MB/s", "GB/s" };
+	static const char *const unit[3] = { "kbps", "Mbps", "Gbps" };
 	const char *sp = spaced ? " " : "";
 	if (u > 2) u = 2;
-	if (n == 0) snprintf(out, 12, "0%s%s", sp, "KB/s");
+	if (n == 0) snprintf(out, 12, "0%s%s", sp, "kbps");
 	else if (n < 100) snprintf(out, 12, "%u.%u%s%s", (unsigned)(n / 10), (unsigned)(n % 10), sp, unit[u]);
-	else if (n < 1000) snprintf(out, 12, "%u%s%s", (unsigned)((n + 5) / 10), sp, unit[u]);
-	else snprintf(out, 12, "%u%s%s", (unsigned)(((n + 50) / 100) * 10), sp, unit[u]);
+	else if (n < 1000) snprintf(out, 12, "%u%s%s", (unsigned)((bits + U / 2) / U), sp, unit[u]);
+	else snprintf(out, 12, "%u%s%s", (unsigned)((bits + 5 * U) / (10 * U) * 10), sp, unit[u]);
 }
 
 int tv_margin_parse(const char *v, int cur)
@@ -450,7 +450,7 @@ void tv_title_row(char *out, size_t n, const tv_state *st, int w)
 	int spaced = w >= 64;
 	tv_fmt_rate(up, st->up_rate, spaced);
 	tv_fmt_rate(dn, st->down_rate, spaced);
-	/* two fixed width fields: the arrows and the units never move, the number is right aligned inside its field (8 characters "888 KB/s" at 64 columns, 7 characters "888KB/s" in the tight modes) */
+	/* two fixed width fields: the arrows and the units never move, the number is right aligned inside its field (8 characters "888 kbps" at 64 columns, 7 characters "888kbps" in the tight modes) */
 	int fw = spaced ? 8 : 7;
 	snprintf(right, sizeof(right), TV_UP "%s%*s " TV_DOWN "%s%*s", spaced ? " " : "", fw, up, spaced ? " " : "", fw, dn);
 	snprintf(left, sizeof(left), "gcremote v%s%s", st->version ? st->version : "", st->build_mark ? st->build_mark : "");

@@ -1,5 +1,5 @@
 # status problems 32 32x40
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}0:12:04 {R}FTP: Write|
@@ -26,7 +26,7 @@
          {V}l|
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # status problems 64 64x40
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
 {D}Error    {D}0:12:04 {R}FTP: Write error on card after 1048576 bytes (-|
@@ -47,7 +47,7 @@
          {V}the-console.dol|
 # rows=19 log_rows=0 back=0 status=38/17 menu=0/0
 # status long error 32x40
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {V}0 warnings|
 {D}Error    {D}0:00:05 {R}x1234567890|

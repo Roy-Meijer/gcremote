@@ -1,5 +1,5 @@
 # pal 32x19
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|

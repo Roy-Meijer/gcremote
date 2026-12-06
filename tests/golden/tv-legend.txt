@@ -1,5 +1,5 @@
 # legend Home 32 32x20
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -10,7 +10,7 @@
 {K}Activity                        |
 # rows=9 log_rows=11 back=0 status=0/0 menu=0/0
 # legend Status 32 32x20
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Error    {D}none|
@@ -32,12 +32,12 @@
 {D}Started  {V}unknown|
 # rows=20 log_rows=0 back=0 status=18/18 menu=0/0
 # legend Log 32 32x20
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}                         B: back|
 {D}No log entries|
 # rows=3 log_rows=18 back=0 status=0/0 menu=0/0
 # legend Setup 32 32x20
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}              START:save  B:back|
 |
 |
@@ -59,7 +59,7 @@
  {D}|
 # rows=20 log_rows=0 back=0 status=0/0 menu=9/2
 # legend Home 36 36x20
-{T}gcremote v0.1+     {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+     {^}7.2Mbps {v}7.3Mbps|
 {K}       X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -70,7 +70,7 @@
 {K}Activity                            |
 # rows=9 log_rows=11 back=0 status=0/0 menu=0/0
 # legend Status 36 36x20
-{T}gcremote v0.1+     {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+     {^}7.2Mbps {v}7.3Mbps|
 {K}              X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Error    {D}none|
@@ -91,12 +91,12 @@
 {D}Started  {V}unknown|
 # rows=19 log_rows=0 back=0 status=18/17 menu=0/0
 # legend Log 36 36x20
-{T}gcremote v0.1+     {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+     {^}7.2Mbps {v}7.3Mbps|
 {K}                             B: back|
 {D}No log entries|
 # rows=3 log_rows=18 back=0 status=0/0 menu=0/0
 # legend Setup 36 36x20
-{T}gcremote v0.1+     {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+     {^}7.2Mbps {v}7.3Mbps|
 {K}                  START:save  B:back|
 |
 |
@@ -118,7 +118,7 @@
  {D}|
 # rows=20 log_rows=0 back=0 status=0/0 menu=9/2
 # legend Home 40 40x20
-{T}gcremote v0.1+         {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+         {^}7.2Mbps {v}7.3Mbps|
 {K}           X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -129,7 +129,7 @@
 {K}Activity                                |
 # rows=9 log_rows=11 back=0 status=0/0 menu=0/0
 # legend Status 40 40x20
-{T}gcremote v0.1+         {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+         {^}7.2Mbps {v}7.3Mbps|
 {K}                  X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Error    {D}none|
@@ -150,12 +150,12 @@
 {D}Started  {V}unknown|
 # rows=19 log_rows=0 back=0 status=18/17 menu=0/0
 # legend Log 40 40x20
-{T}gcremote v0.1+         {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+         {^}7.2Mbps {v}7.3Mbps|
 {K}                                 B: back|
 {D}No log entries|
 # rows=3 log_rows=18 back=0 status=0/0 menu=0/0
 # legend Setup 40 40x20
-{T}gcremote v0.1+         {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+         {^}7.2Mbps {v}7.3Mbps|
 {K}                      START:save  B:back|
 |
 |
@@ -177,7 +177,7 @@
  {D}|
 # rows=20 log_rows=0 back=0 status=0/0 menu=9/2
 # legend Home 64 64x20
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -188,7 +188,7 @@
 {K}Activity                                                        |
 # rows=9 log_rows=11 back=0 status=0/0 menu=0/0
 # legend Status 64 64x20
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
 {D}Error    {D}none|
@@ -207,12 +207,12 @@
 {D}Started  {V}unknown|
 # rows=17 log_rows=0 back=0 status=18/15 menu=0/0
 # legend Log 64 64x20
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Log                                                      B: back|
 {D}No log entries|
 # rows=3 log_rows=18 back=0 status=0/0 menu=0/0
 # legend Setup 64 64x20
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Setup                                         START:save  B:back|
 |
 {T}>{D} {L}FTP                       {D}Off|

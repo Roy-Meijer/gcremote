@@ -1,5 +1,5 @@
 # tiny-menu 32x8
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}1-0/4         START:save  B:back|
 |
 |

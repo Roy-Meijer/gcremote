@@ -325,7 +325,7 @@ rc, out, err = sshcmd("screenshot huge")
 check("screenshot with another word: usage", rc != 0 or "usage" in out + err, (rc, out, err))
 open(os.path.join(RUN, "flippyroot", "bench.bin"), "wb").write(os.urandom(3 << 20))
 rc, out, err = sshcmd(("bench /" + D.FLIPPY + "/bench.bin; bench /" + D.FLIPPY + "/bench.bin 1"))
-check("bench reports the card speed (whole file, first MB)", out.count("/s") == 2 and "3 MB in" in out and "1 MB in" in out, out)
+check("bench reports the card speed (whole file, first MB)", out.count("/s") == 2 and "3 MiB in" in out and "1 MiB in" in out, out)
 os.remove(os.path.join(RUN, "flippyroot", "bench.bin"))
 # a log line over the 319 character limit is cut but keeps its newline, so the next entry stays its own line (review finding 9)
 import ftplib

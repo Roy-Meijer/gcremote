@@ -59,7 +59,7 @@ print sizes, speeds and times, like `devnames.h` is for the device folders. `loc
 Every log line is `<subject>: <text>`: the subject is a device folder from `devnames.h` (`gbplayer`, `gbalink-2`, `sdcard-a`, `memcard-b`),
 a service tag (`FTP`, `SSH`, `SFTP`, `SCP`, `Shell`, `SMB`) or a subject word (`gcremote`, `Network`,
 `Settings`, `Update`, `Backup`, ...). After the colon: one clause in lower case (names keep their capital), no ending period, no capitals for emphasis.
-The 16 KB RAM ring stores the console's local time at each entry. The full TV log, `SITE LOG` and shell `log` show it as `HH:MM:SS`;
+The 16 KiB RAM ring stores the console's local time at each entry. The full TV log, `SITE LOG` and shell `log` show it as `HH:MM:SS`;
 Home activity omits it. Use `GB` / `GBA` for short labels and `Game Boy` / `Game Boy Color` / `Game Boy Advance` in long text.
 The level is chosen at every call, never from the words: `log_info`, `log_warn` (something went wrong and gcremote recovered or fell back) or
 `log_err` (what the user wanted did not happen, or data is at risk) in `main.c`, `log_c`, `log_c_warn`, `log_c_err` for a client's session.
@@ -104,8 +104,9 @@ The Player's Game Boy Advance is reached through registers on the Hi-Speed Port,
 layout after Dolphin and the Player disc). A Game Boy Advance cartridge is handled by a small Game Boy Advance program sent over the Player's
 serial port (`gba/sio.c`). A Game Boy cartridge cannot be reached that way: the Player's serial port is cut off as soon
 as one is in the slot. So the Game Boy Advance switches to Game Boy Color mode with the slot empty and runs `gb/gbdump.asm`
-(`gb/build.sh` makes the 2 KB blob with RGBDS). Once a cartridge is put in, that program shows its save and then its ROM,
-block by block, as a picture (2 bits per pixel, a CRC-32 per 2 KB block), which `source/gbdecode.c` reads from the
-Player's video register. A save is written the other way through the keys: the key register is a 4-bit data nibble plus a
+(`gb/build.sh` makes the 2 KiB blob with RGBDS). Once a cartridge is put in, that program shows its save and then its ROM,
+block by block, as a picture (2 bits per pixel, two running sums per 2 KiB block), which `source/gbdecode.c` reads from
+the Player's video register. Buttons held by the GameCube say a block came in, so the next one comes at once, and a
+write of no bytes asks for a missed block (`seek` in `gbdump.asm`, `gbpl_gb_seek_needed` in `gbplink.c`). A save is written the other way through the keys: the key register is a 4-bit data nibble plus a
 clock, and each byte goes straight into the cartridge's RAM (`write_mode` in `gbdump.asm`, `gbpl_gb_save_write` in
 `gbplink.c`). A write is only accepted after the whole save has been read back through the picture and compared.

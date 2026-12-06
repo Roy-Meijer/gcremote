@@ -1,5 +1,5 @@
 # worst-more 11 rows 32x11
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
@@ -12,7 +12,7 @@
    {V}abcdefghijklmnopqrstuvwxyz|
 # rows=11 log_rows=1 back=0 status=0/0 menu=0/0
 # worst-more 12 rows 32x12
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
@@ -26,7 +26,7 @@
    {V}abcdefghijklmnopqrstuvwxyz|
 # rows=12 log_rows=1 back=0 status=0/0 menu=0/0
 # worst-more 13 rows 32x13
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|
@@ -41,7 +41,7 @@
    {V}abcdefghijklmnopqrstuvwxyz|
 # rows=13 log_rows=2 back=0 status=0/0 menu=0/0
 # worst-more 14 rows 32x14
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.9.1 available         |
 {D}SMB     {V}\\gamecube\gamecube|

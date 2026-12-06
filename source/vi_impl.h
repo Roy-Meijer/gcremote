@@ -226,7 +226,7 @@ static int vi_load(vi *v)
 		snprintf(v->msg, sizeof(v->msg), "\"%s\" [new file]", base_name(v->path));
 		return 0;
 	}
-	if (size > VI_MAX_FILE) { { char sz[24]; term_printf(v->t, "vi: %s is too big (%s, limit 1 MB)\n", v->path, fmt_size(sz, (unsigned long long)size)); } return -1; }
+	if (size > VI_MAX_FILE) { { char sz[24]; term_printf(v->t, "vi: %s is too big (%s, limit 1 MiB)\n", v->path, fmt_size(sz, (unsigned long long)size)); } return -1; }
 	char *buf = malloc(size + 1);
 	if (!buf) { term_puts(v->t, "vi: out of memory\n"); return -1; }
 	vfile vf;

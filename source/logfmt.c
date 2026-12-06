@@ -8,13 +8,13 @@
 /* value / 1024^k with one decimal only when it is not whole; unit picked so the number stays below 1024 */
 static char *scaled(char out[24], unsigned long long v, const char *suffix)
 {
-	static const char *const unit[] = { "bytes", "KB", "MB", "GB" };
+	static const char *const unit[] = { "bytes", "KiB", "MiB", "GiB" };
 	if (v < 1024) { snprintf(out, 24, "%llu %s%s", v, unit[0], suffix); return out; }
 	int k = 1;
 	unsigned long long div = 1024;
 	while (k < 3 && v >= div * 1024) { div *= 1024; k++; }
 	unsigned long long tenths = (v * 10 + div / 2) / div;                 /* rounded to 0.1 */
-	if (tenths >= 10240 && k < 3) { tenths = (tenths + 512) / 1024; k++; } /* 1023.96 KB is shown as 1 MB */
+	if (tenths >= 10240 && k < 3) { tenths = (tenths + 512) / 1024; k++; } /* 1023.96 KiB is shown as 1 MiB */
 	if (tenths % 10) snprintf(out, 24, "%llu.%llu %s%s", tenths / 10, tenths % 10, unit[k], suffix);
 	else snprintf(out, 24, "%llu %s%s", tenths / 10, unit[k], suffix);
 	return out;

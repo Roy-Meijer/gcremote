@@ -125,9 +125,9 @@ typedef struct {
 void tv_layout(const tv_state *st, tv_screen *out);
 
 /* ---- pure helpers (tested) ---- */
-void tv_fmt_rate(char *out, unsigned long long rate, int spaced);    /* bytes per second: "880KB/s", spaced "880 KB/s" (1 KB = 1024 bytes); out at least 12 bytes */
+void tv_fmt_rate(char *out, unsigned long long rate, int spaced);    /* bytes per second in, bits per second out: "880kbps", spaced "880 kbps" (1 kbps = 1000 bits); out at least 12 bytes */
 void tv_fmt_uptime(char *out, unsigned secs);                        /* "3d 03:12:09" or "1:01:01"; out at least 16 */
-void tv_fmt_size(char out[24], long long bytes);                     /* "830 MB", "12.4 GB", "" when unknown */
+void tv_fmt_size(char out[24], long long bytes);                     /* "830 MiB", "12.4 GiB", "" when unknown */
 const char *tv_adapter_name(const char *ifname);
 int tv_service(const char *line, int *tag_len);                      /* 0 system, TV_PROTO_*; tag_len = bytes of "TAG: " */
 int tv_client_byte(int proto, int num);                              /* proto 1..3, num 1..4 */

@@ -81,19 +81,21 @@ Measured on a PAL GameCube with a Broadband Adapter. Over the network the consol
 
 | Protocol | Download | Upload |
 |----------|----------|--------|
-| FTP | 2.2 MB/s | 1.4 MB/s |
-| SMB | 2.1 MB/s | 1.1 MB/s |
-| SFTP and SCP | 0.8 MB/s | 0.7 MB/s |
+| FTP | 18 Mbps | 12 Mbps |
+| SMB | 18 Mbps | 9 Mbps |
+| SFTP and SCP | 7 Mbps | 6 Mbps |
 
-| Device | Reading | Note |
-|--------|---------|------|
-| FlippyDrive | 8 MB/s | uploads are slower (SMB 1.0, FTP 0.8, SFTP 0.14 MB/s) |
-| SD card | 2.1 MB/s | in slot A uploads reach about 0.25 MB/s: slot A shares its bus with the network adapter |
-| Disc | 2 MB/s | |
-| Memory card | 190 blocks/s | writing a save: 2.3 blocks/s |
-| Game Boy Advance cartridge in the Game Boy Player | 160 KB/s | |
-| Game Boy cartridge in the Game Boy Player | 16 KB/s | |
-| Game Boy Advance on the Game Boy Advance cable | 14 KB/s | |
+| Device | Reading | Writing | Note |
+|--------|---------|---------|------|
+| FlippyDrive | 8 MiB/s | 4 MiB/s | uploads to it are slower: SMB 1.0, FTP 0.8, SFTP 0.14 MiB/s |
+| SD card | 2.1 MiB/s | 2.5 MiB/s | in slot A uploads reach only 0.25 MiB/s: slot A shares its bus with the network adapter |
+| Disc | 2 MiB/s | | |
+| Memory card | 190 blocks/s | 2.3 blocks/s | |
+| Game Boy Advance cartridge in the Game Boy Player | 150 KiB/s | | |
+| Game Boy cartridge in the Game Boy Player | 15.5 KiB/s | 0.9 KiB/s | |
+| Game Boy Advance on the Game Boy Advance cable | 14 KiB/s | | |
+
+Devices measured on the console itself (`bench`, copies between devices). A cartridge is only written as a save. 1 KiB is 1024 bytes, 1 MiB is 1024 KiB; 1 Mbps is a million bits per second.
 
 ## Not tested on a console yet
 

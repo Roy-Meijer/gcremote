@@ -40,6 +40,6 @@ const char *dol_check(const unsigned char *dol, unsigned int len)
 	if (entry < lo || entry >= hi)
 		return "entry point is outside the program";
 	if (ARAMSTART + (hi - lo) > 0x1000000)
-		return "too large for the 16 MB auxiliary RAM";
+		return "too large for the 16 MiB auxiliary RAM";
 	return NULL;
 }

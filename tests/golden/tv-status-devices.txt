@@ -1,5 +1,5 @@
 # devices 64 64x32
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
 {D}Error    {D}none|
@@ -7,7 +7,7 @@
 {D}Saves    {O}unfinished: POKEMON RED.sav on memcard-a|
 {L}Devices|
    {G}flippy      {V}0 bytes|
-   {G}sdcard-a             {V}12.4 GB free|
+   {G}sdcard-a             {V}12.4 GiB free|
    {O}sdcard-sp2  {V}0 bytes|
    {O}sdcard-b    {O}unsupported format|
    {O}mmce-sp2    {O}NTFS unsupported|
@@ -24,7 +24,7 @@
 {D}Started  {V}unknown|
 # rows=23 log_rows=0 back=0 status=30/21 menu=0/0
 # devices 32 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}1-14/25   X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -33,7 +33,7 @@
 {L}Devices|
    {G}flippy      {V}0 bytes|
    {G}sdcard-a           {V}|
-               {V}12.4 GB free|
+               {V}12.4 GiB free|
    {O}sdcard-sp2  {V}0 bytes|
    {O}sdcard-b    {O}unsupported|
    {O}mmce-sp2    {O}NTFS unsupported|
@@ -42,7 +42,7 @@
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 # rows=16 log_rows=0 back=0 status=14/25 menu=0/0
 # devices 32 tall 32x30
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -51,7 +51,7 @@
 {L}Devices|
    {G}flippy      {V}0 bytes|
    {G}sdcard-a           {V}|
-               {V}12.4 GB free|
+               {V}12.4 GiB free|
    {O}sdcard-sp2  {V}0 bytes|
    {O}sdcard-b    {O}unsupported|
    {O}mmce-sp2    {O}NTFS unsupported|
@@ -71,7 +71,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=28/25 menu=0/0
 # devices none 32x30
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|

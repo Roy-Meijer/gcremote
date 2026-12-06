@@ -1,5 +1,5 @@
 # status top 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}1-14/25   X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -11,13 +11,13 @@
    {G}memcard-a   {V}0 bytes|
    {O}sdcard-b    {O}unsupported|
    {G}sdcard-sp2         {V}|
-               {V}29.7 GB free|
+               {V}29.7 GiB free|
    {G}gbplayer    {V}Metroid Fusion [A|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
 # rows=16 log_rows=0 back=0 status=14/25 menu=0/0
 # status top 4 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}5-18/25   X:log  Z:clear  B:back|
 {L}Devices|
    {G}disc        {V}0 bytes|
@@ -25,7 +25,7 @@
    {G}memcard-a   {V}0 bytes|
    {O}sdcard-b    {O}unsupported|
    {G}sdcard-sp2         {V}|
-               {V}29.7 GB free|
+               {V}29.7 GiB free|
    {G}gbplayer    {V}Metroid Fusion [A|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 {D}         {G}SMB on 1/4{D}  {V}NetBIOS on|
@@ -35,7 +35,7 @@
 {D}Gateway  {V}192.168.1.1|
 # rows=16 log_rows=0 back=0 status=14/25 menu=0/0
 # status top 999 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}12-25/25  X:log  Z:clear  B:back|
    {G}gbplayer    {V}Metroid Fusion [A|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
@@ -53,7 +53,7 @@
 {D}Started  {V}unknown|
 # rows=16 log_rows=0 back=0 status=14/25 menu=0/0
 # status 4 devices 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}1-14/22   X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Error    {D}none|

@@ -943,7 +943,7 @@ static const helpentry helptab[] = {
 	{ "tail",    "tail [-f] [-n N] file",       "last lines of a file",          "N lines, 10 if not given. -f follows a growing storage file until Ctrl-C. Without -f, also after a |." },
 	{ "hexdump", "hexdump [-s off] [-n len] file", "show bytes in hex",          "From offset off, len bytes (256 if not given). Also: xxd." },
 	{ "vi",      "vi file",                     "edit a text file",              "i insert, Esc stop inserting, :w save, :q quit, :wq both, :q! quit without saving. "
-	                                                                             "Also h j k l, w b, 0 $, gg G, x dd yy p u, /search n. Files up to 1 MB." },
+	                                                                             "Also h j k l, w b, 0 $, gg G, x dd yy p u, /search n. Files up to 1 MiB." },
 	{ "md5sum",  "md5sum file...",              "MD5 checksum",                  "For checking game images against redump.org. Ctrl-C stops it." },
 	{ "crc32",   "crc32 file...",               "CRC32 checksum",                "For checking game images against redump.org." },
 	{ "df",      "df [-h]",                     "free space per device",        "Readable sizes are the default. The FlippyDrive cannot report its size." },
@@ -962,8 +962,8 @@ static const helpentry helptab[] = {
 	                                                                             "Copies that fail are tried again every 10 minutes; backup now tries straight away." },
 	{ "update",  "update [install [-f] [force]]", "update gcremote from GitHub",   "update shows the newest release; update install downloads it, checks its checksum, starts it, and "
 	                                                                             "replaces the old file once the new one has run for a minute. The old file stays until then. The restart cuts running transfers, so it is refused while one runs (or a save is written): add force to do it anyway." },
-	{ "bench",   "bench file [MB]",             "read speed of a device",        "Reads the file (or its first MB megabytes) from its device only, no network, and shows the speed." },
-	{ "screenshot", "screenshot [small | tiny]", "save the TV picture as a PNG", "640x480, in screenshots/ on the device gcremote was started from. small: the same in at most 16 colours, a few KB (name ends in -small.png); tiny: also halved to 320x240 (-tiny.png)." },
+	{ "bench",   "bench file [MiB]",            "read speed of a device",        "Reads the file (or only its first MiB mebibytes) from its device only, no network, and shows the speed." },
+	{ "screenshot", "screenshot [small | tiny]", "save the TV picture as a PNG", "640x480, in screenshots/ on the device gcremote was started from. small: the same in at most 16 colours, a few KiB (name ends in -small.png); tiny: also halved to 320x240 (-tiny.png)." },
 	{ "pad",     "pad key[:ms] ...",            "press controller keys by remote", "Only when [security] remote_pad = on in config.ini. Keys: A B X Y Z START UP DOWN LEFT RIGHT L R, e.g. pad UP UP A or pad START:5000; 150 ms a press and 150 ms between keys, at most 10 s a key and 20 keys. Works like controller 1 (OR-ed with the real pad)." },
 	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether the Player is attached and shows current Game Boy read progress without changing modes." },
 	{ "log",     "log [lines]",                 "recent activity",               "The same entries and times as the full TV log." },
@@ -1266,7 +1266,7 @@ static void cmd_bench(cmdctx *c)
 {
 	char path[PATH_MAX_LEN];
 	vfile vf;
-	if (c->argc < 2) { term_err(c->t, "%s", "usage: bench file [MB]\n"); return; }
+	if (c->argc < 2) { term_err(c->t, "%s", "usage: bench file [MiB]\n"); return; }
 	if (resolve(c, c->argv[1], path)) return;
 	int r = v_open(path, &vf, c->s->fi, 0, 0);
 	if (r) { term_err(c->t, "bench: %s: %s\n", path, errtext(r)); return; }

@@ -1,5 +1,5 @@
 # status 64x32 64x32
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings{V} since start|
 {D}Error    {D}none|
@@ -10,7 +10,7 @@
    {G}flippy      {V}0 bytes|
    {G}memcard-a   {V}0 bytes|
    {O}sdcard-b    {O}unsupported format|
-   {G}sdcard-sp2           {V}29.7 GB free|
+   {G}sdcard-sp2           {V}29.7 GiB free|
    {G}gbplayer    {V}Metroid Fusion [AMTE01]|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2{D}  {G}SMB on 1/4{D}  {V}NetBIOS on|
 {D}Update   {V}v0.2 available|

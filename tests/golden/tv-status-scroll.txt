@@ -1,5 +1,5 @@
 # status 8 devices top 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}1-14/26   X:log  Z:clear  B:back|
 {D}Problems {E}1 error{V}, {O}2 warnings|
 {D}Error    {D}none|
@@ -17,7 +17,7 @@
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|
 # rows=16 log_rows=0 back=0 status=14/26 menu=0/0
 # status 8 devices top 4 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}5-18/26   X:log  Z:clear  B:back|
 {L}Devices|
    {G}dev-one     {V}0 bytes|
@@ -35,7 +35,7 @@
 {D}Address  {V}192.168.1.23{D} (DHCP)|
 # rows=16 log_rows=0 back=0 status=14/26 menu=0/0
 # status 8 devices top 999 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}13-26/26  X:log  Z:clear  B:back|
    {G}dev-eight   {V}0 bytes|
 {D}Services {L}FTP on 2/3{D}  {S}SSH on 1/2|

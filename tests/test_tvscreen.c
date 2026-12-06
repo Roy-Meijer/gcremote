@@ -140,7 +140,7 @@ static const char *picture_log(int wide)
 		logadd(logbuf, INFO, SMBC(1), "SMB: opened /games/GameCube/Metroid Prime (USA) (v1.02)/game.iso from flippy");
 		logadd(logbuf, INFO, FTPC(2), "FTP: STOR /" DEVN_SDCARD_SP2 "/saves/zelda-wind-waker-save-slot-1-2026-12-03.gci finished OK");
 		logadd(logbuf, WARN, SSHC(1), "SSH: password rejected for gamecube from 192.168.1.40 (retry)");
-		logadd(logbuf, INFO, NOC, DEVN_SDCARD_SP2 ": SD card inserted, mounted (29.7 GB free)");
+		logadd(logbuf, INFO, NOC, DEVN_SDCARD_SP2 ": SD card inserted, mounted (29.7 GiB free)");
 		logadd(logbuf, INFO, NOC, DEVN_SDCARD_B ": card found, but it is not formatted");
 	}
 	logadd(logbuf, INFO, FTPC(2), "FTP: STOR /" DEVN_SDCARD_SP2 "/zelda.gci OK");
@@ -165,11 +165,11 @@ static void test_pure(void)
 {
 	char o[64];
 	/* speeds (5.3) */
-	/* bytes per second, 1 KB = 1024 bytes */
+	/* bytes per second in, bits per second out, 1 kbps = 1000 bits */
 	static const struct { unsigned long long bps; const char *tight; } sp[] = {
-		{ 0, "0KB/s" }, { 40, "0KB/s" }, { 400, "0.4KB/s" }, { 1024, "1.0KB/s" }, { 10199, "10KB/s" }, { 90112, "88KB/s" }, { 101888, "100KB/s" },
-		{ 102400, "100KB/s" }, { 901120, "880KB/s" }, { 909312, "890KB/s" }, { 126418, "120KB/s" }, { 1018828, "990KB/s" }, { 1018829, "1.0MB/s" },
-		{ 2202010, "2.1MB/s" }, { 8808038, "8.4MB/s" }, { 1038090240ULL, "990MB/s" }, { 1073741824ULL, "1.0GB/s" } };
+		{ 0, "0kbps" }, { 5, "0kbps" }, { 40, "0.3kbps" }, { 125, "1.0kbps" }, { 1250, "10kbps" }, { 11000, "88kbps" }, { 12500, "100kbps" },
+		{ 110000, "880kbps" }, { 111250, "890kbps" }, { 123700, "990kbps" }, { 124400, "1.0Mbps" }, { 2306867, "18Mbps" },
+		{ 1048576, "8.4Mbps" }, { 123750000ULL, "990Mbps" }, { 125000000ULL, "1.0Gbps" } };
 	for (unsigned i = 0; i < sizeof(sp) / sizeof(sp[0]); i++) {
 		tv_fmt_rate(o, sp[i].bps, 0);
 		CHECK(!strcmp(o, sp[i].tight), "tv_fmt_rate(%llu) = %s, want %s", sp[i].bps, o, sp[i].tight);
@@ -193,12 +193,12 @@ static void test_pure(void)
 	tv_fmt_uptime(o, 270729); CHECK(!strcmp(o, "3d 03:12:09"), "%s", o);
 	for (unsigned s = 0; s < 999u * 86400; s += 86399) { tv_fmt_uptime(o, s); CHECK(strlen(o) <= 13, "uptime %u: %s", s, o); }
 	tv_fmt_size(o, 0); CHECK(!strcmp(o, "0 bytes"), "%s", o);
-	tv_fmt_size(o, 1048575); CHECK(!strcmp(o, "1 MB"), "%s", o);
-	tv_fmt_size(o, 830LL * 1048576); CHECK(!strcmp(o, "830 MB"), "%s", o);
-	tv_fmt_size(o, 1073741824LL); CHECK(!strcmp(o, "1 GB"), "%s", o);
-	tv_fmt_size(o, 13317LL * 1048576 + 600000000); CHECK(!strcmp(o, "13.6 GB"), "%s", o);
+	tv_fmt_size(o, 1048575); CHECK(!strcmp(o, "1 MiB"), "%s", o);
+	tv_fmt_size(o, 830LL * 1048576); CHECK(!strcmp(o, "830 MiB"), "%s", o);
+	tv_fmt_size(o, 1073741824LL); CHECK(!strcmp(o, "1 GiB"), "%s", o);
+	tv_fmt_size(o, 13317LL * 1048576 + 600000000); CHECK(!strcmp(o, "13.6 GiB"), "%s", o);
 	tv_fmt_size(o, -1); CHECK(o[0] == 0, "unknown size prints nothing");
-	for (long long b = 0; b < 4000000000000LL; b += 1234567891LL) { tv_fmt_size(o, b); CHECK(strlen(o) <= 9, "size %lld: %s", b, o); }
+	for (long long b = 0; b < 4000000000000LL; b += 1234567891LL) { tv_fmt_size(o, b); CHECK(strlen(o) <= 10, "size %lld: %s", b, o); }
 	/* adapter names (5.2) */
 	CHECK(!strcmp(tv_adapter_name("en"), "Broadband Adapter") && !strcmp(tv_adapter_name("en0"), "Broadband Adapter"), "en");
 	CHECK(!strcmp(tv_adapter_name("w1"), "W6x00 (serial port 1)") && !strcmp(tv_adapter_name("wB"), "W6x00 (slot B)") && !strcmp(tv_adapter_name("w2"), "W6x00 (serial port 2)") && !strcmp(tv_adapter_name("wA"), "W6x00 (slot A)"), "w");
@@ -688,11 +688,11 @@ int main(int argc, char **argv)
 			CHECK(vis == widths[i] || widths[i] < 8, "%s: %d wide", name, vis);
 			CHECK(!strstr(row, "a1b2c3d"), "%s: git hash in the title", name);
 			fprintf(f, "%s: %s|\n", name, t);
-			if (widths[i] == 32 && !rel) CHECK(strstr(t, "gcremote v0.1+ {^}890KB/s {v}890KB/s"), "32 wide test build: %s", t);
-			if (widths[i] == 31 && !rel) CHECK(strstr(t, "gcremote ") && !strstr(t, "v0.1") && strstr(t, "{^}890KB/s {v}890KB/s"), "31 wide: left becomes gcremote: %s", t);
-			if (widths[i] == 20) CHECK(!strstr(t, "KB/s") && strstr(t, "gcremote"), "20 wide: speeds dropped: %s", t);
-			if (widths[i] >= 64) CHECK(strstr(t, "{^} 890 KB/s {v} 890 KB/s"), "64 wide is spaced: %s", t);
-			if (widths[i] == 63) CHECK(strstr(t, "{^}890KB/s {v}890KB/s"), "63 wide is tight");
+			if (widths[i] == 32 && !rel) CHECK(strstr(t, "gcremote v0.1+ {^}7.3Mbps {v}7.3Mbps"), "32 wide test build: %s", t);
+			if (widths[i] == 31 && !rel) CHECK(strstr(t, "gcremote ") && !strstr(t, "v0.1") && strstr(t, "{^}7.3Mbps {v}7.3Mbps"), "31 wide: left becomes gcremote: %s", t);
+			if (widths[i] == 20) CHECK(!strstr(t, "bps") && strstr(t, "gcremote"), "20 wide: speeds dropped: %s", t);
+			if (widths[i] >= 64) CHECK(strstr(t, "{^} 7.3 Mbps {v} 7.3 Mbps"), "64 wide is spaced: %s", t);
+			if (widths[i] == 63) CHECK(strstr(t, "{^}7.3Mbps {v}7.3Mbps"), "63 wide is tight");
 		}
 	}
 	fclose(f);
@@ -850,18 +850,18 @@ int main(int argc, char **argv)
 			static const char *const names[] = { DEVN_FLIPPY, DEVN_SDCARD_A, DEVN_MEMCARD_A, DEVN_MEMCARD_B, DEVN_SDCARD_SP2 };
 			folders(&q, 5, names);
 			q.folders[0].free_bytes = -1; q.folders[0].total_bytes = -1;
-			q.folders[1].total_bytes = 31914983424LL; q.folders[1].free_bytes = 12400000000LL;       /* 29.7 GB, 11.5 GB */
-			q.folders[2].blocks = 2043; q.folders[2].free_bytes = 247LL * 8192; q.folders[2].total_bytes = 2043LL * 8192;     /* 1.9 MB free */
+			q.folders[1].total_bytes = 31914983424LL; q.folders[1].free_bytes = 12400000000LL;       /* 29.7 GiB, 11.5 GiB */
+			q.folders[2].blocks = 2043; q.folders[2].free_bytes = 247LL * 8192; q.folders[2].total_bytes = 2043LL * 8192;     /* 1.9 MiB free */
 			q.folders[3].blocks = 59; q.folders[3].free_bytes = -1;                                   /* the first read has not finished */
 			q.folders[4].total_bytes = 3957325824LL; q.folders[4].free_bytes = -1;                    /* size known, free space not yet */
 			char nm[48]; snprintf(nm, sizeof(nm), "status sizes %d", sw[si][0]); run_to(f, nm, &q);
 			const tv_screen *o = lay(&q);
 			if (si == 1) {
-				CHECK(any_row_has(o, DEVN_SDCARD_A) && any_row_has(o, "11.5 GB of 29.7 GB free"), "64 columns: SD free space and total");
+				CHECK(any_row_has(o, DEVN_SDCARD_A) && any_row_has(o, "11.5 GiB of 29.7 GiB free"), "64 columns: SD free space and total");
 				CHECK(any_row_has(o, "247 of 2043 blocks free") && any_row_has(o, "59 blocks"), "64 columns: memory cards use blocks");
-				CHECK(any_row_has(o, "3.7 GB"), "64 columns: total while free space is unknown");
+				CHECK(any_row_has(o, "3.7 GiB"), "64 columns: total while free space is unknown");
 			} else {
-				CHECK(any_row_has(o, "11.5 GB free") && !any_row_has(o, "of 29.7 GB"), "32 columns: SD free space only");
+				CHECK(any_row_has(o, "11.5 GiB free") && !any_row_has(o, "of 29.7 GiB"), "32 columns: SD free space only");
 				CHECK(any_row_has(o, "247 blocks free") && any_row_has(o, "59 blocks"), "32 columns: memory cards use blocks");
 			}
 			for (int r = 0; r < o->n; r++) CHECK(visible(o->row[r]) <= sw[si][0], "%d columns: row %d fits", sw[si][0], r);
@@ -937,7 +937,7 @@ int main(int argc, char **argv)
 	/* ---- the speeds in the title bar are two fixed width fields: nothing moves when a number changes (item 4) ---- */
 	f = open_case(dir, "speeds");
 	{
-		static const unsigned long long bps[] = { 0, 2202010, 901120, 909312, 12582912ULL, 104857600ULL, 1073741824ULL };    /* 0, 2.1 MB/s, 880 KB/s, 888 KB/s, 12 MB/s, 100 MB/s, 1.0 GB/s */
+		static const unsigned long long bps[] = { 0, 2202010, 901120, 909312, 12582912ULL, 104857600ULL, 1073741824ULL };    /* 0, 18 Mbps, 7.2 Mbps, 7.3 Mbps, 100 Mbps, 840 Mbps, 8.6 Gbps */
 		static const int widths[] = { 32, 36, 40, 64 };
 		for (unsigned wi = 0; wi < sizeof(widths) / sizeof(widths[0]); wi++) {
 			int up_col = -1, dn_col = -1, up_end = -1, dn_end = -1;
@@ -957,9 +957,9 @@ int main(int argc, char **argv)
 			/* the number is right aligned: the unit ends the field */
 			st = base(widths[wi], 16); st.up_rate = 0; st.down_rate = 909312;
 			const tv_screen *o = lay(&st); const char *d = strchr(o->row[0], 2);
-			CHECK(d && !strncmp(d + 1, widths[wi] >= 64 ? " 890 KB/s" : "890KB/s", widths[wi] >= 64 ? 9 : 7), "%d columns: 890 KB/s (888 KB/s) fills its field", widths[wi]);
+			CHECK(d && !strncmp(d + 1, widths[wi] >= 64 ? " 7.3 Mbps" : "7.3Mbps", widths[wi] >= 64 ? 9 : 7), "%d columns: 7.3 Mbps fills its field", widths[wi]);
 			const char *u = strchr(o->row[0], 1);
-			CHECK(u && !strncmp(u + 1, widths[wi] >= 64 ? "   0 KB/s" : "  0KB/s", widths[wi] >= 64 ? 9 : 7), "%d columns: 0 KB/s is padded on the left of its field", widths[wi]);
+			CHECK(u && !strncmp(u + 1, widths[wi] >= 64 ? "   0 kbps" : "  0kbps", widths[wi] >= 64 ? 9 : 7), "%d columns: 0 kbps is padded on the left of its field", widths[wi]);
 		}
 	}
 	fclose(f);

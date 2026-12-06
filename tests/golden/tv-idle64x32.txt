@@ -1,5 +1,5 @@
 # idle64x32 64x32
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -15,7 +15,7 @@
  {Q:f}2{D} {V}STOR /sdcard-sp2/saves/zelda-wind-waker-save-slot-1-2026-12-|
    {V}03.gci finished OK|
  {O}>{W} SSH: password rejected for gamecube from 192.168.1.40 (retry){D}|
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|

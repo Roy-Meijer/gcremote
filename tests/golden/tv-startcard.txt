@@ -1,5 +1,5 @@
 # start card on the second device, 32 columns 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -11,7 +11,7 @@
 {K}Activity                        |
 # rows=10 log_rows=6 back=0 status=0/0 menu=0/0
 # 24 characters plus the star wraps 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -23,7 +23,7 @@
 {K}Activity                        |
 # rows=10 log_rows=6 back=0 status=0/0 menu=0/0
 # start card 64 columns 64x32
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -34,7 +34,7 @@
 {K}Activity                                                        |
 # rows=9 log_rows=23 back=0 status=0/0 menu=0/0
 # status start card 32 32x40
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Error    {D}none|
@@ -61,7 +61,7 @@
 {D}Started  {V}unknown|
 # rows=25 log_rows=0 back=0 status=38/23 menu=0/0
 # status start card 64 64x40
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
 {D}Error    {D}none|

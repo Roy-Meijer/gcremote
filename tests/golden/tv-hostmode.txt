@@ -1,5 +1,5 @@
 # host gamecube dhcp 1 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -10,7 +10,7 @@
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # host abcdefghijklmno dhcp 1 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}abcdefghijklmno{D} (DHCP)|
 {D}SMB     {V}\\abcdefghijklmno\|
@@ -22,7 +22,7 @@
 {K}Activity                        |
 # rows=10 log_rows=6 back=0 status=0/0 menu=0/0
 # host x dhcp 1 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}x{D} (DHCP)|
 {D}SMB     {V}\\x\gamecube|
@@ -33,7 +33,7 @@
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # host gamecube dhcp 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
@@ -44,7 +44,7 @@
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # host abcdefghijklmno dhcp 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}abcdefghijklmno{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
@@ -55,7 +55,7 @@
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # host x dhcp 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}x{D} (static)|
 {D}SMB     {V}\\192.168.1.23\gamecube|
@@ -66,7 +66,7 @@
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # host 15 chars static at 30 columns (no mode word) 30x16
-{T}gcremote     {^}880KB/s {v}890KB/s|
+{T}gcremote     {^}7.2Mbps {v}7.3Mbps|
 {K} X:status{K}  Y:setup  START:exit|
 {D}Host    {V}abcdefghijklmno|
 {D}SMB     {V}\\192.168.1.23\|

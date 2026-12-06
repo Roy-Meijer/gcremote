@@ -1,5 +1,5 @@
 # frame cols 32 err 0 warn 0 blink 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -16,7 +16,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 0 warn 0 blink 1 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -33,7 +33,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 0 warn 1 blink 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -50,7 +50,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 0 warn 1 blink 1 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   {W}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -67,7 +67,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 1 warn 0 blink 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -84,7 +84,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 1 warn 0 blink 1 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   {E}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -101,7 +101,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 1 warn 1 blink 0 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -118,7 +118,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 32 err 1 warn 1 blink 1 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   {E}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -135,7 +135,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=15 log_rows=5 back=0 status=0/0 menu=0/0
 # frame cols 64 err 0 warn 0 blink 0 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -145,7 +145,7 @@
 {D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
 {D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|
@@ -153,7 +153,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 0 warn 0 blink 1 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -163,7 +163,7 @@
 {D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
 {D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|
@@ -171,7 +171,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 0 warn 1 blink 0 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -181,7 +181,7 @@
 {D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
 {D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|
@@ -189,7 +189,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 0 warn 1 blink 1 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               {W}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -199,7 +199,7 @@
 {D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
 {D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|
@@ -207,7 +207,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 1 warn 0 blink 0 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -217,7 +217,7 @@
 {D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
 {D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|
@@ -225,7 +225,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 1 warn 0 blink 1 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               {E}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -235,7 +235,7 @@
 {D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
 {D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|
@@ -243,7 +243,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 1 warn 1 blink 0 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -253,7 +253,7 @@
 {D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
 {D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|
@@ -261,7 +261,7 @@
  {R}>{E} sdcard-sp2: write failed{D}|
 # rows=16 log_rows=6 back=0 status=0/0 menu=0/0
 # frame cols 64 err 1 warn 1 blink 1 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               {E}X:status{K}  Y:setup  START:exit|
 {N}Update v0.2 available                                           |
 {D}Host    {V}gamecube{D} (DHCP)|
@@ -271,7 +271,7 @@
 {D}Devices {G}disc  {G}flippy  {G}memcard-a  {G}sdcard-sp2  {G}gbplayer|
 {D}Clients {Q:h}1/2{S} SSH{D}  {Q:s}1/4{G} SMB{D}  {Q:f}2/3{L} FTP|
 {K}Activity                                                        |
- {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GB free)|
+ {D}>{V} sdcard-sp2: SD card inserted, mounted (29.7 GiB free)|
  {D}>{V} sdcard-b: card found, but it is not formatted|
  {Q:f}2{D} {V}STOR /sdcard-sp2/zelda.gci OK|
  {D}>{V} memcard-a: card remounted|

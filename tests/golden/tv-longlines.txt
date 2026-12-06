@@ -1,5 +1,5 @@
 # longlines 32x16 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -17,7 +17,7 @@
    {V}qrstuvwxyzabcdefghijklmn|
 # rows=16 log_rows=7 back=0 status=0/0 menu=0/0
 # longlines 64x16 64x16
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Home                               X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -35,7 +35,7 @@
    {V}zabcdefghijklmnopqrstuvwxyzabcdefghijklmn|
 # rows=16 log_rows=7 back=0 status=0/0 menu=0/0
 # longlines log page 32x16 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}39-40/40                 B: back|
    {V}klmnopqrstuvwxyzabcdefghijklm|
    {V}nopqrstuvwxyzabcdefghijklmnop|

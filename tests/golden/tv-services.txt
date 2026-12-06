@@ -1,5 +1,5 @@
 # smb only 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -8,7 +8,7 @@
 {K}Activity                        |
 # rows=7 log_rows=9 back=0 status=0/0 menu=0/0
 # ftp only 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}FTP     {V}ftp://192.168.1.23|
@@ -17,7 +17,7 @@
 {K}Activity                        |
 # rows=7 log_rows=9 back=0 status=0/0 menu=0/0
 # ssh only 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SSH     {V}gamecube@192.168.1.23|
@@ -26,7 +26,7 @@
 {K}Activity                        |
 # rows=7 log_rows=9 back=0 status=0/0 menu=0/0
 # ssh starting 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -37,7 +37,7 @@
 {K}Activity                        |
 # rows=9 log_rows=7 back=0 status=0/0 menu=0/0
 # ssh failed 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SMB     {V}\\gamecube\gamecube|
@@ -47,7 +47,7 @@
 {K}Activity                        |
 # rows=8 log_rows=8 back=0 status=0/0 menu=0/0
 # all off 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}Address {V}192.168.1.23|
@@ -56,7 +56,7 @@
 {K}Activity                        |
 # rows=7 log_rows=9 back=0 status=0/0 menu=0/0
 # smb and ftp off 32x16
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}   X:status{K}  Y:setup  START:exit|
 {D}Host    {V}gamecube{D} (DHCP)|
 {D}SSH     {V}gamecube@192.168.1.23|

@@ -32,7 +32,7 @@ static int write_zeros(const fmt_disk *d, u32 first, u32 count, u8 *buf)
 const char *fat32_plan(u32 total, fmt_plan *p)
 {
 	memset(p, 0, sizeof(*p));
-	if (total < 128 * 1024) return "SD card is too small for FAT32 (under 64 MB)";
+	if (total < 128 * 1024) return "SD card is too small for FAT32 (under 64 MiB)";
 	p->part_start = total >= 4u * 1024 * 1024 ? 8192 : 2048;      /* cards of 2 GB and up: 4 MB alignment */
 	p->part_size = total - p->part_start;
 
@@ -163,7 +163,7 @@ int fat32_format(const fmt_disk *d, u32 total, const char *label, u32 volume_id,
 const char *exfat_plan(u32 total, fmt_plan *p)
 {
 	memset(p, 0, sizeof(*p));
-	if (total < 32768) return "SD card is too small for exFAT (under 16 MB)";
+	if (total < 32768) return "SD card is too small for exFAT (under 16 MiB)";
 	p->part_start = total >= 4u * 1024 * 1024 ? 8192 : 2048;
 	p->part_size = total - p->part_start;
 	u32 spc = p->part_size <= 524288 ? 8 : p->part_size <= 67108864 ? 64 : 256;

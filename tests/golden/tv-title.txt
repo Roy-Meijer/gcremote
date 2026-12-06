@@ -1,15 +1,15 @@
-title w 32 release 0: {T}gcremote v0.1+ {^}890KB/s {v}890KB/s|
-title w 32 release 1: {T}gcremote v0.1  {^}890KB/s {v}890KB/s|
-title w 40 release 0: {T}gcremote v0.1+         {^}890KB/s {v}890KB/s|
-title w 40 release 1: {T}gcremote v0.1          {^}890KB/s {v}890KB/s|
-title w 64 release 0: {T}gcremote v0.1+                             {^} 890 KB/s {v} 890 KB/s|
-title w 64 release 1: {T}gcremote v0.1                              {^} 890 KB/s {v} 890 KB/s|
-title w 63 release 0: {T}gcremote v0.1+                                {^}890KB/s {v}890KB/s|
-title w 63 release 1: {T}gcremote v0.1                                 {^}890KB/s {v}890KB/s|
-title w 31 release 0: {T}gcremote      {^}890KB/s {v}890KB/s|
-title w 31 release 1: {T}gcremote v0.1 {^}890KB/s {v}890KB/s|
-title w 30 release 0: {T}gcremote     {^}890KB/s {v}890KB/s|
-title w 30 release 1: {T}gcremote     {^}890KB/s {v}890KB/s|
+title w 32 release 0: {T}gcremote v0.1+ {^}7.3Mbps {v}7.3Mbps|
+title w 32 release 1: {T}gcremote v0.1  {^}7.3Mbps {v}7.3Mbps|
+title w 40 release 0: {T}gcremote v0.1+         {^}7.3Mbps {v}7.3Mbps|
+title w 40 release 1: {T}gcremote v0.1          {^}7.3Mbps {v}7.3Mbps|
+title w 64 release 0: {T}gcremote v0.1+                             {^} 7.3 Mbps {v} 7.3 Mbps|
+title w 64 release 1: {T}gcremote v0.1                              {^} 7.3 Mbps {v} 7.3 Mbps|
+title w 63 release 0: {T}gcremote v0.1+                                {^}7.3Mbps {v}7.3Mbps|
+title w 63 release 1: {T}gcremote v0.1                                 {^}7.3Mbps {v}7.3Mbps|
+title w 31 release 0: {T}gcremote      {^}7.3Mbps {v}7.3Mbps|
+title w 31 release 1: {T}gcremote v0.1 {^}7.3Mbps {v}7.3Mbps|
+title w 30 release 0: {T}gcremote     {^}7.3Mbps {v}7.3Mbps|
+title w 30 release 1: {T}gcremote     {^}7.3Mbps {v}7.3Mbps|
 title w 20 release 0: {T}gcremote            |
 title w 20 release 1: {T}gcremote            |
 title w 12 release 0: {T}gcremote    |

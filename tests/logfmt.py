@@ -39,7 +39,7 @@ def _scaled(v, suffix=""):
     if tenths >= 10240 and k < 3:
         tenths = (tenths + 512) // 1024
         k += 1
-    unit = ["bytes", "KB", "MB", "GB"][k]
+    unit = ["bytes", "KiB", "MiB", "GiB"][k]
     return "%d%s %s%s" % (tenths // 10, ".%d" % (tenths % 10) if tenths % 10 else "", unit, suffix)
 
 

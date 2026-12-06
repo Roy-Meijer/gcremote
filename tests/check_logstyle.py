@@ -26,14 +26,16 @@ LITERAL_RULES = [
     (3, r"\bSlot [AB]\b|\(port [0-9]\)|\(SP[12]\)", "slots are 'slot A', serial ports are '(serial port 2)'"),
     (3, r"\bSD in\b|\bcards? (found|removed)\b", "'SD card in slot A', and found / removed without the word card"),
     (3, r"\b(NOT|FAILED|WORKED|MOUNTED)\b", "no capitals for emphasis: the level colours the line"),
-    (6, r"%l*l*[ud] KB\b|%l*l*[ud] MB\b|%l*l*[ud] bytes|%u KB/s|\(%d\)", "sizes, speeds and times only through fmt_size / fmt_speed / fmt_time; no result numbers to a person", ("tvscreen.c",)),
+    (6, r"%l*l*[ud] Ki?B\b|%l*l*[ud] Mi?B\b|%l*l*[ud] bytes|%u Ki?B/s|\(%d\)", "sizes, speeds and times only through fmt_size / fmt_speed / fmt_time; no result numbers to a person", ("tvscreen.c",)),
     (7, r"^(?!GBA$|GB and GBA$|GBA only$).*\bGBA\b", "running text says Game Boy Advance; GBA only as a short label next to GB"),
     (7, r"(?<![Mm]emory )(?<!SD )\bcards?\b(?!\.raw)", "a device in general is a device: card only in SD card, memory card and card.raw"),
+    (7, r"\d ?[KMGT]B\b|\b[KMG]B/s", "sizes count in 1024s: KiB, MiB, GiB; the network in bits: kbps, Mbps"),
 ]
 DOC_RULES = [
     (0, "[–—]", "no em-dash or en-dash in any text"),
     (0, r"Gameboy|GameBoy", "write 'Game Boy' with a capital B and a space"),
     (7, r"(?<!`)(?<!GB and )\bGBA\b(?!`)(?! only)(?! Link Cable Dumper)", "running text says Game Boy Advance; GBA only as a short label next to GB"),
+    (7, r"\d ?[KMGT]B\b|\b[KMG]B/s", "sizes count in 1024s: KiB, MiB, GiB; the network in bits: kbps, Mbps"),
 ]
 
 

@@ -1,5 +1,5 @@
 # status sizes 32 32x40
-{T}gcremote v0.1+ {^}880KB/s {v}890KB/s|
+{T}gcremote v0.1+ {^}7.2Mbps {v}7.3Mbps|
 {K}          X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings|
 {D}Error    {D}none|
@@ -8,11 +8,11 @@
 {L}Devices|
    {G}flippy      {V}|
    {G}sdcard-a    {G}####{D}..{V} |
-               {V}11.5 GB free|
+               {V}11.5 GiB free|
    {G}memcard-a   {G}#####{D}.{V} |
                {V}247 blocks free|
    {G}memcard-b   {V}59 blocks|
-   {G}sdcard-sp2  {V}3.7 GB|
+   {G}sdcard-sp2  {V}3.7 GiB|
 {D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2|
 {D}         {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
@@ -28,7 +28,7 @@
 {D}Started  {V}unknown|
 # rows=27 log_rows=0 back=0 status=38/25 menu=0/0
 # status sizes 64 64x40
-{T}gcremote v0.1+                             {^} 880 KB/s {v} 890 KB/s|
+{T}gcremote v0.1+                             {^} 7.2 Mbps {v} 7.3 Mbps|
 {K}Status                                    X:log  Z:clear  B:back|
 {D}Problems {V}0 errors{V}, {V}0 warnings{V} since start|
 {D}Error    {D}none|
@@ -36,10 +36,10 @@
 {D}Saves    {V}none pending|
 {L}Devices|
    {G}flippy      {V}|
-   {G}sdcard-a    {G}#####{D}...{V} 11.5 GB of 29.7 GB free|
+   {G}sdcard-a    {G}#####{D}...{V} 11.5 GiB of 29.7 GiB free|
    {G}memcard-a   {G}#######{D}.{V} 247 of 2043 blocks free|
    {G}memcard-b   {V}59 blocks|
-   {G}sdcard-sp2  {V}3.7 GB|
+   {G}sdcard-sp2  {V}3.7 GiB|
 {D}Services {L}FTP on 0/3{D}  {S}SSH on 0/2{D}  {G}SMB on 0/4{D}  {V}NetBIOS on|
 {D}Update   {V}off|
 {D}Network  {V}Network adapter|
