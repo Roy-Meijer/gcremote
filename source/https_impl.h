@@ -418,7 +418,7 @@ static int tz_lookup(void)
 	return 0;
 }
 
-static char update_check_line[64];             /* why the last update_check found nothing, as the log says it (gh_check_text); "" when it found a release */
+static char update_check_line[128];             /* why the last update_check found nothing, as the log says it (gh_check_text); "" when it found a release */
 
 static const char *update_check(release_info *ri)
 {
@@ -439,6 +439,7 @@ static const char *update_check(release_info *ri)
 		free(m.buf);
 		int kind = gh_check_kind(1, status, 0);
 		gh_check_text(update_check_line, sizeof(update_check_line), kind, status);
+		if (kind == GH_CHECK_NOCONN) snprintf(update_check_line, sizeof(update_check_line), "could not check (%s)", err);     /* the reason, not just "no connection" */
 		if (kind == GH_CHECK_NOREL) return "no release found";
 		snprintf(why, sizeof(why), "GitHub: %s", err);
 		return why;

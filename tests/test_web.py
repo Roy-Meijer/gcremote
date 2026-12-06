@@ -365,7 +365,7 @@ sa.stop()
 
 so = Server((D.FLIPPY + ":/apps/gcremote/default.dol"), env=dict(fast, GCREMOTE_TEST_UPDATE_API="https://localhost:1/api/latest"), ini="[update]\nmode = prompt\n")
 time.sleep(4)
-check("no internet: it says so once and keeps running", "Update: could not check (no connection)" in open(os.path.join(so.run, "server.log"), errors="replace").read() and so.p.poll() is None)
+check("no internet: it says so once and keeps running", "Update: could not check (cannot connect to localhost)" in open(os.path.join(so.run, "server.log"), errors="replace").read() and so.p.poll() is None)
 so.stop()
 
 # what the log says when GitHub does answer: 404 and "no release in the JSON" are 'no release found' (a plain line, nothing else), other HTTP errors name the code

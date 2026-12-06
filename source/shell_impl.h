@@ -1511,6 +1511,8 @@ static void cmd_text(cmdctx *c)
 		if (!strcmp(o, "-n") && strcmp(cmd, "grep") && i + 1 < c->argc) nlines = atoi(c->argv[++i]);
 		else if (isdigit((unsigned char)o[1])) nlines = atoi(o + 1);
 		else for (const char *q = o + 1; *q; q++) {
+			const char *known = !strcmp(cmd, "grep") ? "ivcn" : !strcmp(cmd, "sort") ? "r" : "";
+			if (!strchr(known, *q)) { term_err(c->t, "%s: unknown option -%c (see help %s)\n", cmd, *q, cmd); return; }
 			if (*q == 'i') opt_i = 1; else if (*q == 'v') opt_v = 1; else if (*q == 'c') opt_c = 1;
 			else if (*q == 'n') opt_n = 1; else if (*q == 'r') opt_r = 1;
 		}

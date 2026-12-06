@@ -3863,7 +3863,7 @@ int main(int argc, char **argv)
 	if (cfg.ssh) ssh_start();
 	if (cfg.smb) smb_start();
 	flippy_index_warming = devices[0].mounted;
-	start_thread(&th, background_thread, NULL, 64 * 1024, "the background work");
+	start_thread(&th, background_thread, NULL, 256 * 1024, "the background work");        /* HTTPS (update check and install) needs as much as an SSH worker */
 	log_info(LS_SERVICES, "FTP %s, SSH %s, SMB %s", cfg.ftp ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
 	if (cfg.remote_pad) log_info(LS_REMOTE_PAD, "on");
 
