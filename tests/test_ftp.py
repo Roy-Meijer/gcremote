@@ -422,7 +422,7 @@ def test_sessions():
     fs = [connect() for _ in range(3)]
     check("three clients served at once", all(f.voidcmd("NOOP").startswith("200") for f in fs))
     r = fs[0].sendcmd("SITE INFO")
-    check("site info", "gcremote" in r and "sessions 3 of 3" in r and ("cards " + D.FLIPPY + " " + D.SDCARD_A + " " + D.SDCARD_SP2) in r, r)
+    check("site info", "gcremote" in r and "sessions 3 of 3" in r and ("devices " + D.FLIPPY + " " + D.SDCARD_A + " " + D.SDCARD_SP2) in r, r)
     check("fourth client is told the server is full", first_line().startswith(b"421"))
     fs[2].quit()
     time.sleep(0.3)

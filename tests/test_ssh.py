@@ -163,7 +163,7 @@ rc, out, err = sshcmd("pwd")
 check("login without password or key", rc == 0 and out.strip() == "/", (rc, out, err))
 rc, out, err = sshcmd("status; devices --help; help delete")
 check("matching shell aliases work and SSH exec stays plain",
-      rc == 0 and "data flippy:/.gcremote" in out and "show devices and their state" in out and "delete files" in out and "\x1b" not in out, (rc, out, err))
+      rc == 0 and "data flippy:/.gcremote" in out and "show the devices and their state" in out and "delete files" in out and "\x1b" not in out, (rc, out, err))
 rc, out, err = sshcmd("pwd", pw="anything")
 check("any password is fine while none is set", rc == 0, (rc, err))
 # set one with passwd

@@ -279,10 +279,10 @@ check("devices: an MMCE shows its SD card and its current memory card", D.MMCE_B
 check("devices: MMCE in port 2", D.MMCE_SP2 in r, r)
 check("devices: the root lists the devices in the order of devnames.h", a.nlst("/") == [n for n in D.ORDER if n in r], a.nlst("/"))
 info = a.sendcmd("SITE INFO")
-check("devices: SITE INFO lists them in that order", (" cards " + " ".join(n for n in D.ORDER if n in r)) in info, info)
+check("devices: SITE INFO lists them in that order", (" devices " + " ".join(n for n in D.ORDER if n in r)) in info, info)
 a.storbinary(("STOR /" + D.MMCE_B + "/x.bin"), io.BytesIO(b"mmce"))
 check("devices: MMCE card is writable", open(os.path.join(s.run, "mmcb:", "x.bin"), "rb").read() == b"mmce")
-cards = a.sendcmd("SITE CARDS")
+cards = a.sendcmd("SITE DEVICES")
 a.sendcmd("SITE EXIT"); s.wait()
 s.clean("devices with Flippy")
 

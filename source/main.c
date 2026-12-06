@@ -2103,7 +2103,7 @@ static void site_info(session *s)
 	reply(s, " build " BUILD);
 	reply(s, " ip %s", localip);
 	reply(s, " uptime %u s", now_ms() / 1000);
-	reply(s, " cards%s", cards);
+	reply(s, " devices%s", cards);
 	if (devices[0].mounted && devices[DVD_DEV].mounted) reply(s, " disc bus %s", disc_has_bus() ? DEVN_DISC : DEVN_FLIPPY);
 #ifndef GCREMOTE_HOST
 	reply(s, " video %s, digital AV port %s", video_name(), VIDEO_HaveComponentCable() ? "in use" : "free");
@@ -2233,10 +2233,10 @@ static void site_run(session *s, const char *arg, const exit_force *ef)
 }
 
 
-/* SITE CARDS: what each SD slot answers, for finding out why a card is not mounted. */
+/* SITE DEVICES (and the shell's devices): what each device answers, for finding out why one is not mounted. */
 static void site_cards(session *s)
 {
-	reply(s, "211-Card slots");
+	reply(s, "211-Devices");
 #ifdef GCREMOTE_HOST
 	reply(s, " %s: %s", devices[0].folder, devices[0].mounted ? "mounted" : "not found");
 #else
@@ -2355,12 +2355,12 @@ static void site_format(session *s, char *arg)
 	if ((c = strchr(b, ' '))) { *c++ = 0; while (*c == ' ') c++; } else c = "";
 	int dev = -1;
 	for (int i = 0; i < NDEV; i++) if (!strcasecmp(a, devices[i].folder)) dev = i;
-	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <card> <card again> [fat32|exfat], e.g. " DEVN_SDCARD_B " " DEVN_SDCARD_B); return; }
+	if (dev < 0) { reply(s, "501 Usage: SITE FORMAT <device> <device again> [fat32|exfat], e.g. " DEVN_SDCARD_B " " DEVN_SDCARD_B); return; }
 	int exfat = !strcasecmp(c, "exfat");
 	if (*c && !exfat && strcasecmp(c, "fat32")) { reply(s, "501 The file system is fat32 (the default) or exfat"); return; }
 	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive cannot be formatted from here"); return; }
 	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (" DEVN_FORMAT_LIST ")"); return; }
-	if (dev == launch_dev) { reply(s, "550 gcremote was started from this card (%s)", launch_text); return; }
+	if (dev == launch_dev) { reply(s, "550 gcremote was started from this device (%s)", launch_text); return; }
 	if (strcmp(a, b)) { reply(s, "501 Type the slot name twice to confirm: SITE FORMAT %s %s", a, a); return; }
 #ifdef GCREMOTE_HOST
 	reply(s, "502 Not available in the test build");
@@ -2370,7 +2370,7 @@ static void site_format(session *s, char *arg)
 	if (devices[dev].mounted) { fat_unmount_all(dev); devices[dev].mounted = 0; }
 	if (!io || !io->startup(io) || !io->isInserted(io)) {
 		ST_UNLOCK();
-		reply(s, "550 No card in %s", devices[dev].label);
+		reply(s, "550 No SD card in %s", devices[dev].label);
 		return;
 	}
 	u32 total = io->numberOfSectors;
@@ -2422,7 +2422,7 @@ static void cmd_site(session *s, char *arg)
 	if (!strcmp(sub, "LOG")) site_log(s);
 	else if (!strcmp(sub, "INFO")) site_info(s);
 	else if (!strcmp(sub, "RESCAN")) { v_rescan(); site_info(s); }
-	else if (!strcmp(sub, "CARDS")) site_cards(s);
+	else if (!strcmp(sub, "DEVICES") || !strcmp(sub, "CARDS")) site_cards(s);
 	else if (!strcmp(sub, "FORMAT")) site_format(s, rest);
 	else if (!strcmp(sub, "CPFR")) {
 		char r2[PATH_MAX_LEN];
@@ -2472,7 +2472,7 @@ static void cmd_site(session *s, char *arg)
 			else reply(s, "450 Already stopping or restarting");
 		}
 	}
-	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | CARDS | RESCAN | CPFR <from> + CPTO <to> | FORMAT <slot> <slot> [EXFAT] | RUN <file.dol> [FORCE] | RESTART [FORCE] | SCREENSHOT [SMALL | TINY] | PAD <key>[:ms] ... | EXIT [FORCE] | REBOOT [FORCE]");
+	else if (!strcmp(sub, "HELP")) reply(s, "214 SITE LOG | INFO | DEVICES | RESCAN | CPFR <from> + CPTO <to> | FORMAT <device> <device> [EXFAT] | RUN <file.dol> [FORCE] | RESTART [FORCE] | SCREENSHOT [SMALL | TINY] | PAD <key>[:ms] ... | EXIT [FORCE] | REBOOT [FORCE]");
 	else reply(s, "502 Unknown SITE command (try SITE HELP)");
 }
 

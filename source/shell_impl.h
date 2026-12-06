@@ -931,8 +931,8 @@ static const helpentry helptab[] = {
 	{ "echo",    "echo text",                   "print text",                    NULL },
 	{ "mkdir",   "mkdir [-p] folder...",        "make a folder",                 "-p also makes missing folders on the way." },
 	{ "touch",   "touch file...",               "make an empty file",            "Leaves existing files alone." },
-	{ "cp",      "cp from... to",               "copy files or folders",         "Works between cards. Never overwrites: remove the target first. If 'to' is a folder, copies into it. Use * in the source filename to copy matches to an existing folder. Brackets are literal." },
-	{ "mv",      "mv from... to",               "move or rename",                "Works between cards (copies, then deletes). Never overwrites." },
+	{ "cp",      "cp from... to",               "copy files or folders",         "Works between devices. Never overwrites: remove the target first. If 'to' is a folder, copies into it. Use * in the source filename to copy matches to an existing folder. Brackets are literal." },
+	{ "mv",      "mv from... to",               "move or rename",                "Works between devices (copies, then deletes). Never overwrites." },
 	{ "rm",      "rm [-r] path...",             "delete files",                  "-r deletes a folder with everything in it. A device itself cannot be deleted." },
 	{ "rmdir",   "rmdir folder...",             "delete an empty folder",        NULL },
 	{ "cat",     "cat file...",                 "print a text file",             "Ctrl-C stops it." },
@@ -949,9 +949,9 @@ static const helpentry helptab[] = {
 	{ "df",      "df [-h]",                     "free space per device",        "Readable sizes are the default. The FlippyDrive cannot report its size." },
 	{ "find",    "find [path] [filters]",       "find files and folders",       "-name pattern (e.g. '*.sav'), -type f or d, -maxdepth N (0 to 24). The default path is the current folder." },
 	{ "du",      "du [-hs] [path]",             "total sizes of files",         "Totals in KiB, or readable sizes with -h. -s shows only the total. Does not count disk allocation or synthetic image aliases." },
-	{ "cards",   "cards",                       "show devices and their state",  "Also: devices. Shows size, partitions and file system where available." },
-	{ "rescan",  "rescan",                      "look for new devices",            "Cards put in after the start show up after this (or within a few seconds)." },
-	{ "format",  "format slot slot [exfat]",    "format an SD card (FAT32)",     "Erases the whole card! Type the slot twice: format " DEVN_SDCARD_B " " DEVN_SDCARD_B ". Cards: " DEVN_FORMAT_LIST ". "
+	{ "devices", "devices",                     "show the devices and their state", "Shows size, partitions and file system where available." },
+	{ "rescan",  "rescan",                      "look for new devices",          "Devices put in after the start show up after this (or within a few seconds)." },
+	{ "format",  "format device device [exfat]", "format an SD card (FAT32 or exFAT)", "Erases the whole SD card! Type the device twice: format " DEVN_SDCARD_B " " DEVN_SDCARD_B ". Devices: " DEVN_FORMAT_LIST ". "
 	                                                                             "FAT32 by default, which every GameCube program reads; add exfat for exFAT (Swiss and other libogc2 programs). "
 	                                                                             "The FlippyDrive and the SD card gcremote was started from are refused." },
 	{ "info",    "info",                        "version, address and data folder", "Also: status." },
@@ -962,18 +962,18 @@ static const helpentry helptab[] = {
 	                                                                             "Copies that fail are tried again every 10 minutes; backup now tries straight away." },
 	{ "update",  "update [install [-f] [force]]", "update gcremote from GitHub",   "update shows the newest release; update install downloads it, checks its checksum, starts it, and "
 	                                                                             "replaces the old file once the new one has run for a minute. The old file stays until then. The restart cuts running transfers, so it is refused while one runs (or a save is written): add force to do it anyway." },
-	{ "bench",   "bench file [MB]",             "card read speed",               "Reads the file (or its first MB megabytes) from the card only, no network, and shows the speed." },
-	{ "screenshot", "screenshot [small | tiny]", "save the TV picture as a PNG", "640x480, in screenshots/ on the card gcremote was started from. small: the same in at most 16 colours, a few KB (name ends in -small.png); tiny: also halved to 320x240 (-tiny.png)." },
+	{ "bench",   "bench file [MB]",             "read speed of a device",        "Reads the file (or its first MB megabytes) from its device only, no network, and shows the speed." },
+	{ "screenshot", "screenshot [small | tiny]", "save the TV picture as a PNG", "640x480, in screenshots/ on the device gcremote was started from. small: the same in at most 16 colours, a few KB (name ends in -small.png); tiny: also halved to 320x240 (-tiny.png)." },
 	{ "pad",     "pad key[:ms] ...",            "press controller keys by remote", "Only when [security] remote_pad = on in config.ini. Keys: A B X Y Z START UP DOWN LEFT RIGHT L R, e.g. pad UP UP A or pad START:5000; 150 ms a press and 150 ms between keys, at most 10 s a key and 20 keys. Works like controller 1 (OR-ed with the real pad)." },
 	{ "gbp",     "gbp",                         "Game Boy Player status",        "Checks whether the Player is attached and shows current Game Boy read progress without changing modes." },
 	{ "log",     "log [lines]",                 "recent activity",               "The same entries and times as the full TV log." },
 	{ "date",    "date [sync | set YYYY-MM-DD HH:MM | zone [+1 [eu|none]]]", "show or set the clock",
 	                                                                             "The clock is set from the internet when gcremote starts. date sync asks again, date set sets it by hand. "
-	                                                                             "date zone shows or sets the timezone: hours (or minutes) from UTC, and eu for EU summer time. Default: +1 eu (Netherlands). "
+	                                                                             "date zone shows or sets the timezone: hours (or minutes) from UTC, and eu for EU summer time. By default it is looked up online ([clock] timezone = auto). "
 	                                                                             "It is saved in the GameCube's own clock too, so Swiss shows it." },
 	{ "hostname","hostname [name]",             "show or set the console's name", "Windows finds the console by this name: \\\\gamecube, ping gamecube, ssh gamecube@gamecube. Letters, digits and -, 15 at most." },
 	{ "uptime",  "uptime",                      "time since gcremote started",   NULL },
-	{ "run",     "run file.dol [force]",        "start a program",               "Stops gcremote and starts the .dol from a card. Refused while a transfer or a save write is running; add force to do it anyway." },
+	{ "run",     "run file.dol [force]",        "start a program",               "Stops gcremote and starts the .dol file. Refused while a transfer or a save write is running; add force to do it anyway." },
 	{ "reboot",  "reboot [force]",              "reset the console",             "Refused while a transfer or a save write is running; add force to do it anyway." },
 	{ "stop",    "stop [force]",                        "quit gcremote, back to the loader", "Same as START on the controller. gcremote stops answering. Refused while a transfer or a save write is running; add force to do it anyway." },
 	{ "passwd",  "passwd",                      "set or remove the password",    "One password for FTP, SSH, SFTP and SMB. Enter twice. Empty (just Enter twice) removes it." },
@@ -991,7 +991,7 @@ static const char *command_name(const char *n)
 {
 	static const char *pairs[][2] = { {"ll","ls"},{"dir","ls"},{"md","mkdir"},{LV_COPY,"cp"},{LV_MOVE,"mv"},{"ren","mv"},{LV_RENAME,"mv"},
 		{"del","rm"},{LV_DELETE,"rm"},{"xxd","hexdump"},{"md5","md5sum"},{"vim","vi"},{"edit","vi"},{"cls","clear"},
-		{"logout","exit"},{"quit","exit"},{"?","help"},{"devices","cards"},{"status","info"} };
+		{"logout","exit"},{"quit","exit"},{"?","help"},{"cards","devices"},{"status","info"} };
 	for (unsigned i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) if (!strcmp(n, pairs[i][0])) return pairs[i][1];
 	return n;
 }
@@ -1026,7 +1026,7 @@ static const manextra mantab[] = {
 	{ "vi", NULL, "vi /" DEVN_SDCARD_B "/swiss.ini", "cat" },
 	{ "md5sum", NULL, "md5sum /" DEVN_FLIPPY "/Games/*.iso\nmd5sum game.iso", "crc32" },
 	{ "crc32", NULL, "crc32 game.iso", "md5sum" },
-	{ "format", NULL, "format " DEVN_SDCARD_B " " DEVN_SDCARD_B "\nformat " DEVN_SDCARD_SP2 " " DEVN_SDCARD_SP2 " exfat", "df, cards" },
+	{ "format", NULL, "format " DEVN_SDCARD_B " " DEVN_SDCARD_B "\nformat " DEVN_SDCARD_SP2 " " DEVN_SDCARD_SP2 " exfat", "df, devices" },
 	{ "log", NULL, "log\nlog 100", "info" },
 	{ "run", NULL, "run /" DEVN_FLIPPY "/Apps/gcremote.dol", "reboot, stop" },
 	{ "man", NULL, "man ls\nman vi", "help" },
@@ -1641,7 +1641,7 @@ static int shell_run_one(term *t, char *line)
 		else term_err(t, "usage: df [-h]\n");
 	}
 	else if (!strcmp(cmd, "find") || !strcmp(cmd, "du")) cmd_walk(&c, cmd[0] == 'd');
-	else if (!strcmp(cmd, "cards")) site_cards(s);
+	else if (!strcmp(cmd, "devices")) site_cards(s);
 	else if (!strcmp(cmd, "rescan")) { v_rescan(); site_info(s); }
 	else if (!strcmp(cmd, "info")) site_info(s);
 	else if (!strcmp(cmd, "log")) cmd_log(&c);

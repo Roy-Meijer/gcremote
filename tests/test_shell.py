@@ -184,7 +184,7 @@ def test_basics():
     out = sh.run("df")
     check("df", D.SDCARD_A in out and D.FLIPPY in out, out)
     out = sh.run("info")
-    check("info", "gcremote" in out and ("cards " + D.FLIPPY + " " + D.SDCARD_A + " " + D.SDCARD_SP2) in out, out)
+    check("info", "gcremote" in out and ("devices " + D.FLIPPY + " " + D.SDCARD_A + " " + D.SDCARD_SP2) in out, out)
     out = sh.run("log 5")
     check("log", "shell" in out or "make folder" in out or "mkdir" in out, out)
     check("log shows none of the TV prefix bytes", all(ord(ch) >= 32 or ch in "\r\n\t" for ch in out), repr([ch for ch in out if ord(ch) < 32 and ch not in "\r\n\t"][:8]))
