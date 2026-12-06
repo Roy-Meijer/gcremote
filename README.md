@@ -110,23 +110,31 @@ Start it on the console, then open it in Windows Explorer (SMB) or use any FTP, 
 
 ## Transfer speeds
 
-Measured on a PAL GameCube with a Broadband Adapter on a 100 Mbit network (4 MB files from a Linux PC; the
-console is the limit, not the network). Times include opening and closing the file.
+Measured on a PAL GameCube with a Broadband Adapter on a 100 Mbit network (4 MB files from a Linux PC). Times include
+opening and closing the file.
 
-| Device | Reading on the console | Over the network (download / upload) |
-|--------|------------------------|--------------------------------------|
-| FlippyDrive | 8 MB/s | SMB 2.1 / 1.0 MB/s, FTP 2.2 / 0.8 MB/s, SFTP and SCP 0.65 / 0.14 MB/s (`scp -O` uploads 0.4 MB/s) |
-| SD2SP2 | 2.1 MB/s | SMB 1.6 / 1.1 MB/s, FTP 1.8 / 1.4 MB/s, SFTP and SCP 0.8 / 0.7 MB/s |
+Over the network the console and its network adapter are the limit, not the network, so the devices differ little.
+The best speeds measured:
+
+| Protocol | Download | Upload |
+|----------|----------|--------|
+| FTP | 2.2 MB/s | 1.4 MB/s |
+| SMB | 2.1 MB/s | 1.1 MB/s |
+| SFTP and SCP | 0.8 MB/s | 0.7 MB/s (the console encrypts everything) |
+
+| Device | Reading on the console | Notes |
+|--------|------------------------|-------|
+| FlippyDrive | 8 MB/s | uploads are slower: SMB 1.0, FTP 0.8, SFTP and SCP 0.14 MB/s (`scp -O` 0.4 MB/s); use SMB or FTP for big files |
+| SD2SP2 | 2.1 MB/s | downloads a little slower than the table (SMB 1.6, FTP 1.8 MB/s): the card is read at 2.1 MB/s |
 | SD Gecko in slot A | 2.1 MB/s | uploads about 0.25 MB/s: slot A shares its bus with the network adapter |
-| Disc | 2 MB/s (a 1.4 GB disc in about 12 minutes) | as fast as the card it is copied to allows |
+| Disc | 2 MB/s (a 1.4 GB disc in about 12 minutes) | a copy to a card goes as fast as the card writes |
 | Memory card | 190 blocks/s (1.5 MB/s; `card.raw` of a 59-block card in 0.3 s) | writing a save: about 2.3 blocks/s (19 KB/s; 7 blocks in 3 s), checked afterwards |
 | GBA cartridge in the Game Boy Player | 160 KB/s (8 MB in 50 s) | the save is read when the cartridge goes in, so copying it is instant |
-| Game Boy cartridge in the Game Boy Player | 7.3 KB/s (2 MB in 4 min 40 s; a second copy comes from memory in seconds) | the same |
-| GBA on the link cable | 14 KB/s (8 MB in 9.5 minutes) | the same |
+| Game Boy cartridge in the Game Boy Player | 7.3 KB/s (2 MB in 4 min 40 s) | a second copy comes from memory in seconds; the save is instant |
+| GBA on the link cable | 14 KB/s (8 MB in 9.5 minutes) | the save is instant |
 
 Copies on the console: FlippyDrive to an SD card 16 MB in 8 to 10 s. The first FlippyDrive access after the
 disc drive had the bus waits about 4 s while the drive stops its motor and hands the bus over.
-For big uploads to the FlippyDrive use SMB or FTP: SFTP writes there are slow.
 
 ## Play from the console in Dolphin or mGBA
 
