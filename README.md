@@ -91,7 +91,7 @@ Measured on a PAL GameCube with a Broadband Adapter. Over the network the consol
 | SD card | 2.1 MiB/s | 2.5 MiB/s | in slot A uploads reach only 0.25 MiB/s: slot A shares its bus with the network adapter |
 | Disc | 2 MiB/s | | |
 | Memory card | 190 blocks/s | 2.3 blocks/s | |
-| Game Boy Advance cartridge in the Game Boy Player | 150 KiB/s | | |
+| Game Boy Advance cartridge in the Game Boy Player | 136 KiB/s | | |
 | Game Boy cartridge in the Game Boy Player | 15.5 KiB/s | 0.9 KiB/s | |
 | Game Boy Advance on the Game Boy Advance cable | 14 KiB/s | | |
 

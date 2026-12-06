@@ -585,6 +585,14 @@ static void gba_reread_note(const gba_info_t *g)
 	if (gba_reread) log_info(gba_log_folder(), "%s: %u part%s of %s read again (a check did not match)", g->name, (unsigned)gba_reread, gba_reread == 1 ? "" : "s", fmt_size(sz, GBA_CHUNK));
 }
 
+/* how long a ROM copy takes, to the nearest minute, as measured on the console on 6 Dec: 136 KiB/s in the Game Boy
+ * Player, 14.3 KiB/s over the cable */
+static u32 gba_copy_ms(u32 romsize)
+{
+	u32 per_min = gba_gbp ? 136u * 1024 * 60 : 14643u * 60, m = (romsize + per_min / 2) / per_min;
+	return (m ? m : 1) * 60000;
+}
+
 /* cache_roms off: the ROM into the ring, from the start; readers follow gba_dumped */
 static void gba_dump_ram(const gba_info_t *g)
 {
@@ -600,7 +608,7 @@ static void gba_dump_ram(const gba_info_t *g)
 	LWP_MutexUnlock(gba_state);
 	int ok = ring && g->cart && gba_chn >= 0, why = 0;
 	gba_reread = 0;
-	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s for the copy (%s, about %s)", g->name, fmt_size(sz, g->romsize), fmt_time(tm, (g->romsize / (gba_gbp ? 4800000 : 700000) + 1) * 60000)); }
+	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s for the copy (%s, about %s)", g->name, fmt_size(sz, g->romsize), fmt_time(tm, gba_copy_ms(g->romsize))); }
 	for (u32 off = 0; ok && off < g->romsize; off += GBA_CHUNK) {
 		u32 n = g->romsize - off > GBA_CHUNK ? GBA_CHUNK : g->romsize - off;
 		if ((why = gba_read_part(g, off, ring + off % ring_cap, n))) ok = 0;
@@ -630,7 +638,7 @@ static void gba_dump(void)
 	if (ok && (gba_cache_path(g.cache, final) || snprintf(part, sizeof(part), "%s.part", final) >= (int)sizeof(part))) ok = 0;
 	ST_UNLOCK();
 	gba_reread = 0;
-	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s (%s, about %s)", g.name, fmt_size(sz, g.romsize), fmt_time(tm, (g.romsize / (gba_gbp ? 4800000 : 700000) + 1) * 60000)); }
+	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s (%s, about %s)", g.name, fmt_size(sz, g.romsize), fmt_time(tm, gba_copy_ms(g.romsize))); }
 	int write_ok = ok, why = 0;
 	for (u32 off = 0; ok && write_ok && off < g.romsize; off += GBA_CHUNK) {
 		u32 n = g.romsize - off > GBA_CHUNK ? GBA_CHUNK : g.romsize - off;
