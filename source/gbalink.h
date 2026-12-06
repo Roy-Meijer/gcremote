@@ -12,5 +12,6 @@ int gbal_read(int chn, const u8 *hdr, u32 off, u8 *buf, u32 n);  /* a part of th
 int gbal_save_read(int chn, const u8 *hdr, u8 *buf, u32 size);
 int gbal_save_write(int chn, const u8 *hdr, const u8 *buf, u32 size);   /* buf NULL clears the save */
 int gbal_save_size(int chn, const u8 *hdr, u32 size);           /* an EEPROM save of unclear size is this big (0x200, 0x2000) */
-int gbal_bios(int chn, u8 *buf);                                  /* 16 KB */
+int gbal_bios(int chn, u8 *buf);                                  /* 16 KiB */
+const char *gbal_why(void);                                       /* where the last failed exchange gave up */
 #endif

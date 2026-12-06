@@ -244,6 +244,8 @@ int gbal_save_size(int chn, const u8 *hdr, u32 size)
 	return 0;
 }
 
+const char *gbal_why(void) { return ""; }
+
 int gbal_bios(int chn, u8 *buf)
 {
 	for (int i = 0; i < 0x4000; i++) buf[i] = (u8)(i * 7);

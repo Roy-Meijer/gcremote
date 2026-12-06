@@ -760,6 +760,7 @@ static void gba_serve_request(void)
 			break;
 		}
 	}
+	if (r < 0 && !gba_gbp && gba_chn >= 0 && gbal_why()[0]) log_info(gba_log_folder(), "the cable gave up: %s", gbal_why());
 	gba_req.result = r == 0 ? 0 : r == 2 && gba_req.op != GREQ_SAVE_READ ? GBA_RESULT_TYPE : r > 0 ? FLIPPY_RESULT_NO_FILE : GBA_RESULT_LINK;
 	gba_req.state = 2;
 }
