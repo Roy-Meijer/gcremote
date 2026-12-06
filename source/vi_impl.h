@@ -250,7 +250,7 @@ static int vi_load(vi *v)
 	vi_load_text(v, buf, len);
 	if (v->crlf) for (int i = 0; i < v->n; i++) if (v->ln[i].len && v->ln[i].s[v->ln[i].len - 1] == '\r') v->ln[i].s[--v->ln[i].len] = 0;
 	free(buf);
-	{ char sz[24]; snprintf(v->msg, sizeof(v->msg), "\"%s\" %d lines, %s", base_name(v->path), v->n, fmt_size(sz, (unsigned long long)size)); }
+	{ char sz[24]; snprintf(v->msg, sizeof(v->msg), "\"%s\" %d line%s, %s", base_name(v->path), v->n, v->n == 1 ? "" : "s", fmt_size(sz, (unsigned long long)size)); }
 	return 0;
 }
 
@@ -291,7 +291,7 @@ static int vi_save(vi *v)
 	if (r) { snprintf(v->msg, sizeof(v->msg), "Rename failed (%s); your text is in %s", errtext(r), base_name(tmp)); return -1; }
 	v->dirty = 0;
 	{ char sz[24]; log_c(s, "vi saved %s (%s)", v->path, fmt_size(sz, off)); }
-	{ char sz[24]; snprintf(v->msg, sizeof(v->msg), "\"%s\" %d lines, %s written", base_name(v->path), v->n, fmt_size(sz, off)); }
+	{ char sz[24]; snprintf(v->msg, sizeof(v->msg), "\"%s\" %d line%s, %s written", base_name(v->path), v->n, v->n == 1 ? "" : "s", fmt_size(sz, off)); }
 	return 0;
 }
 

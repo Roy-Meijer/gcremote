@@ -903,9 +903,9 @@ static void cmd_df(cmdctx *c)
 				u32 blocks, avail;
 				if (mc_space(i, &blocks, &avail)) note = "size unavailable";
 				else {
-					snprintf(total, sizeof(total), "%u blocks", blocks);
-					snprintf(used, sizeof(used), "%u blocks", blocks - avail);
-					snprintf(free, sizeof(free), "%u blocks", avail);
+					snprintf(total, sizeof(total), "%u block%s", blocks, blocks == 1 ? "" : "s");
+					snprintf(used, sizeof(used), "%u block%s", blocks - avail, blocks - avail == 1 ? "" : "s");
+					snprintf(free, sizeof(free), "%u block%s", avail, avail == 1 ? "" : "s");
 				}
 			} else {
 				u64 bytes, avail;

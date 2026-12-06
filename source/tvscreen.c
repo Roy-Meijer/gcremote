@@ -909,7 +909,7 @@ static void status_body(const tv_state *st, sink *s)
 			char longer[56], shorter[32];                  /* "1.8 GB of 1.8 GB free", "9 of 59 blocks free"; "1.8 GB free" when it does not fit */
 			if (f->blocks > 0) {
 				snprintf(longer, sizeof(longer), "%lld of %d blocks free", f->free_bytes / 8192, f->blocks);
-				snprintf(shorter, sizeof(shorter), "%lld blocks free", f->free_bytes / 8192);
+				snprintf(shorter, sizeof(shorter), "%lld block%s free", f->free_bytes / 8192, f->free_bytes / 8192 == 1 ? "" : "s");
 			} else {
 				tv_fmt_size(size, f->free_bytes);
 				snprintf(shorter, sizeof(shorter), "%s free", size);

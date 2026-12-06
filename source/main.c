@@ -607,7 +607,7 @@ static void x_rescan(int force)
 	for (int s = 0; s < 3; s++) {
 		int n = atomic_load(&sd_retried[s]);
 		if (n != retried_shown[s] && (!retried_at || diff_msec(retried_at, now) >= 30000)) {
-			log_info(s == 0 ? DEVN_SDCARD_A : s == 1 ? DEVN_SDCARD_B : DEVN_SDCARD_SP2, "%d reads or writes worked on a second try", n);
+			log_info(s == 0 ? DEVN_SDCARD_A : s == 1 ? DEVN_SDCARD_B : DEVN_SDCARD_SP2, n == 1 ? "%d read or write worked on a second try" : "%d reads or writes worked on a second try", n);
 			retried_shown[s] = n;
 			retried_at = now;
 		}
@@ -2828,7 +2828,7 @@ static void vconfirm_tick(void)
 	int left = (int)((VCONFIRM_MS - gone + 999) / 1000);
 	if (left == vconfirm_left) return;
 	vconfirm_left = left;
-	snprintf(vconfirm_msg, sizeof(vconfirm_msg), "Keep %s? A: keep, B: undo (%d)", video_name(), left);
+	snprintf(vconfirm_msg, sizeof(vconfirm_msg), "Keep %s? A: keep, B: undo (%d s)", video_name(), left);
 	menu_msg = vconfirm_msg;
 	draw_screen();
 }

@@ -1072,7 +1072,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 		log_warn(MC_FOLDER(chn), "raw import stopped, the saves it added were taken off again");
 		return r;
 	}
-	log_info(MC_FOLDER(chn), "%d saves written from a raw image", done);
+	log_info(MC_FOLDER(chn), "%d save%s written from a raw image", done, done == 1 ? "" : "s");
 	return 0;
 }
 
