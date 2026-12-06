@@ -60,6 +60,23 @@ static inline u32 gbpl_fresh_timeout_ms(u32 nrom, u32 nsave)
 	return ms > 1200000 ? 1200000 : (u32)ms;
 }
 int gbpl_gb_save_fresh(u8 *save, u32 size);                       /* the save as the pictures show it now (after a write) */
+
+/* The reader shows the save blocks, then the ROM blocks, over and over; shown is the place in that cycle of the block
+ * just seen. The first block still needed after it (got: ROM flags, then save flags; rom 0: ROM blocks are not
+ * wanted) as the reader numbers it (a save block is $8000 + n), when it is more than ahead places on; else -1: it
+ * comes soon anyway, or nothing is needed */
+static inline int gbpl_seek_target(const u8 *got, u32 nrom, u32 nsave, int rom, u32 shown, u32 ahead)
+{
+	u32 total = nrom + nsave;
+	for (u32 d = 1; d < total; d++) {
+		u32 pos = (shown + d) % total;
+		int save = pos < nsave;
+		if ((!save && !rom) || got[save ? nrom + pos : pos - nsave]) continue;
+		return d > ahead ? (int)(save ? 0x8000u | pos : pos - nsave) : -1;
+	}
+	return -1;
+}
+void gbpl_gb_seek_needed(void);                                   /* asks the reader for a block still needed when it is far on */
 void gbpl_gb_want_rom(int on);                                    /* collect ROM blocks (fresh) or drop them */
 int gbpl_gb_rom_get(u32 off, u8 *dst, u32 len);                   /* 0 in and copied, 1 not yet, -1 none */
 u32 gbpl_gb_rom_got(u32 *of);                                     /* ROM blocks of 2 KB collected so far, *of: all of them */

@@ -1,6 +1,6 @@
 /*
  * gbkeys.h - the key values that carry one block of a save to the Game Boy program (gb/gbdump.asm, write_mode),
- * and the buttons that say a block came in (part).
+ * the request for a block (seek), and the buttons that say a block came in (part).
  * The key register: bits 0-3 are the data nibble (A B Select Start), bit 4 the clock, which changes at every step.
  * Steps: GB_PREAMBLE times $F, the sync $5 $A $3 $C, block, ~block, n, ~n (n * 16 bytes follow), then the bytes,
  * high nibble first. Plain C, also used by gb/emutest to test the real encoder against the emulated Game Boy.
@@ -36,6 +36,20 @@ static inline unsigned char gb_step_key(unsigned i, unsigned blk, unsigned len, 
 		nib = k / 2 >= len ? 0 : k & 1 ? data[k / 2] & 15 : data[k / 2] >> 4;
 	}
 	return clk | nib;
+}
+
+/* steps of a request for block seq (a save block is $8000 + n): a write header with n = 0, then seq's high byte and
+ * its complement. The reader goes on from that block (gb/gbdump.asm, seek) */
+static inline unsigned gb_seek_steps(void) { return GB_PREAMBLE + 4 + 8 + 4; }
+
+static inline unsigned char gb_seek_key(unsigned i, unsigned seq)
+{
+	unsigned char hi = (unsigned char)(seq >> 8), b;
+	unsigned k;
+	if (i < GB_PREAMBLE + 12) return gb_step_key(i, seq & 0xFF, 0, 0);
+	k = i - (GB_PREAMBLE + 12);
+	b = k < 2 ? hi : (unsigned char)~hi;
+	return (i & 1 ? 0 : 0x10) | (k & 1 ? b & 15 : b >> 4);
 }
 
 #endif

@@ -5,9 +5,11 @@
 ; Once a cartridge is in, it shows the save RAM and then the whole ROM block by block, over and over,
 ; until it is taken out. The GameCube collects blocks until it has all of them (picture lines: source/gbdecode.h).
 ; The keys do reach the Game Boy: between two pictures it looks for KEYS_WRITE, and then takes a block
-; of save RAM through the keys (see write_mode). While a block is shown, the GameCube holds buttons once
+; of save RAM through the keys (see write_mode); a write of no bytes asks for a block instead (see seek).
+; While a block is shown, the GameCube holds buttons once
 ; it has the block (Start, with A and B for the block number mod 4 and Select for a save block) and the
-; next block comes at once; without them a block stays up BLOCK_STEPS. Two blocks in a row never have
+; next block comes at once; without them a block stays up BLOCK_STEPS (~3 s, so a short pause on the
+; GameCube costs no block). Two blocks in a row never have
 ; the same buttons, also where the save ends and the ROM starts.
 
 DEF rP1   EQU $FF00
@@ -41,7 +43,7 @@ DEF v_nb    EQU $9D15           ; high nibble of a byte on its way
 DEF v_wlen  EQU $9D16           ; bytes of the write / 16
 DEF KEYS_WRITE EQU $5A          ; keys held (buttons << 4 | directions) that ask for a write: key register $A5
 DEF IDLE_STEPS  EQU 50          ; picture time in steps of ~16 ms
-DEF BLOCK_STEPS EQU 8 
+DEF BLOCK_STEPS EQU 180         ; at most, when the GameCube does not say it has the block
 
 
 MACRO NEXT_TILE                 ; de += 15: from the high byte of a tile row to the next tile
@@ -759,8 +761,89 @@ ENDL
 prog_end:
     ASSERT prog_end <= hram_src, "program part must end before the high RAM part"
 
+; A write header with n = 0 asks for no write: the GameCube wants block (hi, ~hi follow) << 8 | v_wblk next, a ROM
+; block as it is or $8000 + a save block. The pictures go on from that block, as if the pass had come to it; no
+; state picture (a block it cannot be is ignored, as a bad header is).
+SECTION "seek", ROM0[$170]
+LOAD "seek_code", VRAM[$8170]
+seek:
+    call get_byte
+    jp c, wfail
+    ld b, a
+    call get_byte
+    jp c, wfail
+    cpl
+    cp b
+    jp nz, wsync
+    ld a, [v_wblk]
+    ld c, a                     ; bc = the block asked for
+    bit 7, b
+    jr nz, .save
+    ld a, [v_romc]              ; ROM blocks: 16 << code
+    ld hl, 16
+    or a
+    jr z, .left
+.shift
+    add hl, hl
+    dec a
+    jr nz, .shift
+.left
+    ld a, l                     ; hl = the blocks from this one to the end
+    sub c
+    ld l, a
+    ld a, h
+    sbc b
+    ld h, a
+    jp c, wsync                 ; not a block of this cartridge
+    or l
+    jp z, wsync
+    xor a                       ; v_kind 0: ROM, state 2
+    ld d, 2
+    jr .go
+.save
+    ld a, b
+    cp $80
+    jp nz, wsync
+    call ram_total
+    sub c
+    jp c, wsync
+    jp z, wsync
+    ld l, a
+    ld h, 0
+    ld a, 1                     ; v_kind 1: save RAM, state 3
+    ld d, 3
+.go
+    ld [v_kind], a
+    ld a, d
+    ld [v_state], a
+    ld a, l
+    ld [v_n], a
+    ld a, h
+    ld [v_n+1], a
+    ld a, c
+    ld [v_seq], a
+    ld a, b
+    ld [v_seq+1], a
+    ld sp, $FFFE
+    ld a, [v_kind]
+    or a
+    jr z, .rom
+    call part                   ; the rest of the save, then the ROM as in a pass
+    jp c, idle
+    jp pass.rom
+.rom
+    call part
+    jp c, idle
+    ld hl, v_pass
+    inc [hl]
+    jp pass
+seek_end:
+ENDL
+    ASSERT seek_end <= $8200, "seek must end before the program part"
+
 ; Picture loop, copied to high RAM: screen on for b steps of ~16 ms, then off again. After each step, c (not 0)
-; are the buttons (buttons << 4, as read_keys has them) that end it early: the GameCube has the block.
+; are the buttons (buttons << 4, as read_keys has them) that end it early: the GameCube has the block. The
+; buttons of KEYS_WRITE end it early too, so a write does not wait for the rest of the block's time.
 SECTION "hram", ROM0[$7C0]
 hram_src:
 LOAD "hram_code", HRAM[$FF80]
@@ -789,6 +872,9 @@ hshow:
     cpl
     and $F0
     cp c
+    jr z, .done
+    cp KEYS_WRITE & $F0
+.done
     ld a, $30
     ldh [rP1], a
     jr z, .vblank
@@ -875,7 +961,7 @@ wsync:
     cp c
     jp nz, wsync
     or a
-    jp z, wsync
+    jp z, seek                  ; no bytes: the GameCube asks for a block
     cp 129                      ; at most 2 KB
     jp nc, wsync
     call ram_total

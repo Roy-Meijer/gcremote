@@ -14,6 +14,11 @@ from gbdecode import decode_stream, Collector, info_fields
 KEYS = ["right", "left", "up", "down", "a", "b", "select", "start"]   # bit 0..7
 
 
+def have_keys(seq):
+    """GB_KEY_HAVE(seq) (source/gbkeys.h) as the harness' key bits: the GameCube has block seq."""
+    return (8 | seq & 3 | seq >> 13 & 4) << 4
+
+
 def make_rom(prog, ctype, romc, ramc, seed):
     rnd = random.Random(seed)
     size = 0x8000 << romc
@@ -87,7 +92,7 @@ class Console:
                         self.set_keys(0)
                     continue
                 if self.have:
-                    self.set_keys((8 | seq & 3 | seq >> 13 & 4) << 4)   # GB_KEY_HAVE as the Game Boy sees it
+                    self.set_keys(have_keys(seq))
                 (ram if seq & 0x8000 else rom)[seq & 0x7FFF] = block
         got_rom = b"".join(rom.get(i, b"") for i in range(nrom))
         got_ram = b"".join(ram.get(i, b"") for i in range(nram))[:ram_len]
@@ -105,7 +110,7 @@ RAM_BYTES = {0: 0, 1: 0x800, 2: 0x2000, 3: 0x8000, 4: 0x20000, 5: 0x10000}
 
 
 RUNS = [(case, True, None) for case in CASES] + [
-    (CASES[2], False, None),            # no buttons: every block stays up its full time
+    (CASES[0], False, None),            # no buttons: every block stays up its full time
     (CASES[2], True, (58, 0.35)),       # pieces lost: the buttons come only for blocks that came in whole
 ]
 

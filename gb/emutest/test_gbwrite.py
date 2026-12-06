@@ -6,7 +6,7 @@ The Game Boy sees buttons << 4 | directions. Trigger: key register $A5. Each ste
 data nibble in bits 0-3. Stream: $F ... $5 $A $3 $C, block, ~block, n, ~n, n * 16 bytes (high nibble first).
 """
 import io, random, sys, time
-from test_gbdump import Console, make_rom, RAM_BYTES
+from test_gbdump import Console, make_rom, RAM_BYTES, have_keys
 
 TRIGGER = 0xA5
 PREAMBLE = 24
@@ -69,12 +69,13 @@ def write_block(c, blk, data, ask=True, cut=None, verbose=False):
 
 
 def read_save(c, nblocks, limit=60000):
-    """The save as the pictures show it now, from a fresh pass."""
+    """The save as the pictures show it now, from a fresh pass; the buttons say each block came in, as the GameCube does."""
     c.col.lines.clear()
     got = {}
     for _ in range(limit):
         c.frame()
         for seq, block, info in c.col.complete():
+            c.set_keys(0 if seq == 0xFFFF else have_keys(seq))
             if seq != 0xFFFF and seq & 0x8000 and info[2] == 3:
                 got[seq & 0x7FFF] = block
         if len(got) >= nblocks:

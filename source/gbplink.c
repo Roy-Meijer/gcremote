@@ -67,7 +67,9 @@ static atomic_int gb_preparing;
 static int gb_frame_seen, gb_rearm;
 static u64 gb_prepare_started, gb_switch_sent;
 static u8 gb_held;                                                  /* the keys the Game Boy sees now */
-static int gb_writing;                                              /* a save write runs: the keys are its own */
+static int gb_writing;                                              /* a save write or a request runs: the keys are its own */
+static u32 gb_shown, gb_shown_n, gb_seek_looked;                    /* the cycle place of the last block seen, blocks seen, at the last look */
+static int gb_shown_new, gb_seek_tries;                             /* that block was new; requests since the last new block */
 static u8 av[4096] ATTRIBUTE_ALIGN(32);
 char gbpl_note[96];
 int gbpl_note_level;                                               /* how bad it is: 0 plain, 1 warning, 2 error (set with the note, the log line takes it) */
@@ -556,6 +558,7 @@ void gbpl_gb_forget(void)
 	gb.rom = gb.save = gb.got = NULL;
 	memset(&gb.st, 0, sizeof(gb.st));
 	gb.nrom = gb.nsave = 0;
+	gb_shown_new = gb_seek_tries = 0;
 	gb_rom_got_n = gb_rom_of = 0;
 }
 
@@ -596,16 +599,19 @@ static void gb_have(u8 k)
 	gb_held = k;
 }
 
-/* sends steps [from, to) of the block; every key value stays for at least GB_STEP_US after it was written,
- * however long other threads took in between; the wait yields, so the network and the screen keep running */
+/* one key step: the value stays for at least GB_STEP_US after it was written, however long other threads took in
+ * between; the wait yields, so the network and the screen keep running */
+static void gb_step(u8 k)
+{
+	gb_key(k);
+	u64 until = gettime() + microsecs_to_ticks(GB_STEP_US);
+	while (diff_ticks(gettime(), until) > 0) LWP_YieldThread();
+}
+
+/* sends steps [from, to) of the block */
 static void gb_stream(u32 blk, u32 len, const u8 *data, u32 from, u32 to)
 {
-	u64 step = microsecs_to_ticks(GB_STEP_US);
-	for (u32 i = from; i < to && !stopping; i++) {
-		gb_key(gb_step_key(i, blk, len, data));
-		u64 until = gettime() + step;
-		while (diff_ticks(gettime(), until) > 0) LWP_YieldThread();
-	}
+	for (u32 i = from; i < to && !stopping; i++) gb_step(gb_step_key(i, blk, len, data));
 	gb_key(0);
 }
 
@@ -640,6 +646,31 @@ static int gb_write_block(u32 blk, const u8 *data, u32 len)
 
 static const char *const gb_write_why[] = { "", "the reader did not answer the write keys", "the reader gave up on it",
                                             "the reader did not say it was written" };
+
+/* ---- asking for a block (gb/gbdump.asm seek): a missed block came back only after the whole cartridge ---- */
+#define GB_SEEK_AHEAD 16                                            /* places: a request costs about as long as this many pictures */
+
+/* the reader goes on from block seq; 0 when it took the request (it shows that block next) */
+static int gb_seek(u32 seq)
+{
+	gb_writing = 1;
+	gb_key(GB_KEYS_WRITE);
+	int r = gb_wait_state(7, 0, 3000);
+	if (!r) for (u32 i = 0; i < gb_seek_steps() && !stopping; i++) gb_step(gb_seek_key(i, seq));
+	gb_key(0);
+	gb_writing = 0;
+	return r;
+}
+
+void gbpl_gb_seek_needed(void)
+{
+	if (!gb_running || !gb.got || stopping || gb_shown_n == gb_seek_looked || gb_shown_new || gb_seek_tries >= 3) return;
+	gb_seek_looked = gb_shown_n;
+	int seq = gbpl_seek_target(gb.got, gb.nrom, gb.nsave, gb.rom != NULL, gb_shown, GB_SEEK_AHEAD);
+	if (seq < 0) return;
+	gb_seek_tries++;                                                /* three requests without a new block: wait for the cycle */
+	gb_seek((u32)seq);
+}
 
 /* mappers whose RAM is plain battery RAM at $A000: MBC1, MBC2, MBC3, MBC5 and ROM+RAM. Others (MBC7, HuC1, TAMA5,
  * the camera...) keep their save behind registers and are never written */
@@ -690,6 +721,7 @@ int gbpl_gb_save_fresh(u8 *save, u32 size)
 		gbpl_gb_collect(200, &st);
 		u32 of, n = gbpl_gb_save_got(&of);
 		if (of && n == of) break;
+		gbpl_gb_seek_needed();
 		if (stopping) return -1;
 		if (ms_since(t0) > limit) {
 			char took[24];
@@ -759,12 +791,17 @@ static int gb_picture(void)
 	int save = gb.dec.seq & 0x8000;
 	if (save ? i >= gb.nsave : i >= gb.nrom) return 0;
 	gb_have(GB_KEY_HAVE(gb.dec.seq));
+	gb_shown = save ? i : gb.nsave + i;
+	gb_shown_n++;
+	gb_shown_new = 0;
 	st->frames++;
 	if (!save && !gb.rom) return 0;
 	u8 *flag = gb.got + (save ? gb.nrom + i : i);
 	if (*flag) return 0;
 	memcpy((save ? gb.save : gb.rom) + i * 2048, gb.dec.block, 2048);
 	*flag = 1;
+	gb_shown_new = 1;
+	gb_seek_tries = 0;
 	st->have++;
 	if (!save) gb_rom_got_n++;
 	return 1;

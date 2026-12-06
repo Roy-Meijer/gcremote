@@ -319,10 +319,14 @@ static void gb_progress(int load)
 			if (!saved || (ok && (gb_write(part, rom, nrom * 2048, 0) || (nsave && gb_write(part, save, nsave * 2048, nrom * 2048))))) ok = 0;
 			if (ok) memcpy(saved, got, nrom + nsave);
 		}
-		for (u32 i = 0; ok && i < nrom + nsave; i++) {
-			if (!got[i] || saved[i]) continue;
-			if (gb_write(part, i < nrom ? rom + i * 2048 : save + (i - nrom) * 2048, 2048, i * 2048)) ok = 0;
-			else saved[i] = 1;
+		/* runs of new blocks in one write each: one open per block made the GameCube miss pictures for up to 8 s */
+		for (u32 i = 0; ok && i < nrom + nsave;) {
+			if (!got[i] || saved[i]) { i++; continue; }
+			u32 j = i + 1, end = i < nrom ? nrom : nrom + nsave;
+			while (j < end && got[j] && !saved[j]) j++;
+			if (gb_write(part, i < nrom ? rom + i * 2048 : save + (i - nrom) * 2048, (j - i) * 2048, i * 2048)) ok = 0;
+			else memset(saved + i, 1, j - i);
+			i = j;
 		}
 		if (ok) gb_write(gotp, got, nrom + nsave, 0);
 	}
@@ -376,6 +380,7 @@ static void gb_work(void)
 	int w = (cfg.rom_cache && !(gb_loaded && gb_rom_known)) || gb_rom_opens > 0 || gb_rom_keep;
 	if (w != want) { gbpl_gb_want_rom(w); want = w; }
 	int added = gbpl_gb_collect(800, &gb_st);
+	gbpl_gb_seek_needed();
 	int reporting = gbpl_cart_inserted() && !gb_done;
 	int stalled = reporting && gbpl_read_stalled(&gb_read_watch, now_ms(), gb_st.frames);
 	if (reporting) gbpl_gb_rearm_after_removal(stalled);
@@ -409,7 +414,7 @@ static void gb_work(void)
 		else if (have) log_info(DEVN_GBPLAYER, "%s read before, reading its save only", name);
 		else {
 			char sz[64], tm[24];
-			log_info(DEVN_GBPLAYER, "reading %s (%s, about %s)", name, cart_sizes(sz, sizeof(sz), gb_st.romsize, gb_st.savesize), fmt_time(tm, gb_st.need * 350));   /* one block of 2 KB comes about every 0.35 s */
+			log_info(DEVN_GBPLAYER, "reading %s (%s, about %s)", name, cart_sizes(sz, sizeof(sz), gb_st.romsize, gb_st.savesize), fmt_time(tm, gb_st.need * 130));   /* one block of 2 KB comes about every 0.13 s */
 			gb_progress(1);
 		}
 		gb_loaded = 1;
