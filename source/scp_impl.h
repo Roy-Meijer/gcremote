@@ -99,7 +99,7 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 	r = v_close(&vf);
 	xfer_end(xf);
 	if (scp_byte(t) != 0) return -1;                     /* the 0 behind the data */
-	if (bad || r < 0) { scp_error(t, "write error on card"); return 1; }
+	if (bad || r < 0) { scp_error(t, "write error on the device"); return 1; }
 	if (r > 0) { char rb[200]; scp_error(t, refusal_text(rb, r)); return 1; }
 	{ char sz[24]; log_c(t->s, "%s %s (%s)", LV_UPLOAD, path, fmt_size(sz, size)); }
 	return 0;

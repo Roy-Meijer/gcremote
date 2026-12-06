@@ -118,7 +118,7 @@ check("autobackup_saves = off: no backup made", not os.path.exists(os.path.join(
 f.quit(); s.stop()
 
 # 4. SD read size from config.ini
-s = Server(ini="[cards]\nsd_sectors = 32\n")
+s = Server(ini="[sdcard]\nsectors = 32\n")
 check("SD cards remounted with the read size from config.ini", "Settings: SD cards are read 32 sectors at a time" in s.text() and "fatUnmount sda" in s.text(), s.text()[-400:])
 f = ftp(); check("SD card still there after the remount", D.SDCARD_A in f.nlst("/"), f.nlst("/")); f.quit()
 s.stop()
@@ -141,11 +141,10 @@ s.stop()
 
 
 # an older config.ini that someone edited: the new settings come in with their explanation, old values stay
-old = "[network]\nname = cube7\n\n[memcard]\nbackup = off\nreplace = off\n\n[ftp]\nenabled = off ; mine\n"
+old = "[network]\nname = cube7\n\n[memcard]\nreplace = off\n\n[ftp]\nenabled = off ; mine\n"
 s = Server(ini=old); ini = s.ini()
 check("upgrade: the user's values and comments are kept", "name = cube7" in ini and "enabled = off ; mine" in ini and "replace = off" in ini, ini)
 check("upgrade: a new setting comes with its explanation", "; store a copy of cartridge ROMs" in ini and "cache_roms = off" in ini, ini)
-check("upgrade: [memcard] backup = off carries over to autobackup_saves", "autobackup_saves = off" in ini, ini)
 check("upgrade: said in the log", "new settings added to config.ini" in s.text(), s.text()[-500:])
 ex = open(os.path.join(s.run, "flippyroot", ".gcremote", "config-example.ini")).read()
 check("config-example.ini shows the current defaults", "autobackup_saves = on" in ex and "[gameboy]" not in ex, ex[:200])
@@ -177,9 +176,9 @@ s = Server(ini="[screen]\nmargin = Auto\n"); check("margin = Auto (any case) is 
 s.stop()
 # a setting the user deleted stays gone: only what is new since the last default is added
 s = Server(ini="[network]\nname = cube7\n"); first = s.ini(); s.stop()
-trimmed = first.replace("sd_sectors = auto\n", "")
+trimmed = first.replace("\nsectors = auto\n", "\n")
 s = Server(ini=trimmed, files={"config.default": first})
-check("a deleted setting is not put back", "sd_sectors" not in s.ini() and "new settings added" not in s.text(), s.text()[-300:])
+check("a deleted setting is not put back", "\nsectors = " not in s.ini() and "new settings added" not in s.text(), s.text()[-300:])
 s.stop()
 # an old config.ini that still has fast_driver loads, the key is ignored and not re-added when it is removed from the defaults
 s = Server(ini="[network]\nname = cube8\nfast_driver = on\n[security]\npassword = secret55\n")

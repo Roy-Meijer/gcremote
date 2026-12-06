@@ -1209,7 +1209,7 @@ static int leave_rows(const tv_state *st, int tw, lrow *r)
 	if (*line) ADD(C_VALUE "%s", line);
 	if (xf == 1 && st->xfer_percent >= 0) ADD(C_VALUE "%d%% copied", st->xfer_percent);
 	WRAP(C_VALUE, "Hold START for %d s to leave anyway", tv_leave_secs(st->hold_ms));
-	static const char *const save[] = { DEVN_MEMCARD_A " save", DEVN_MEMCARD_B " save", LW_GB_FULL " save", LW_GBA " save", "Virtual memory card" };
+	static const char *const save[] = { DEVN_MEMCARD_A " save", DEVN_MEMCARD_B " save", LW_GB_FULL " save", LW_GBA_FULL " save", "Virtual memory card" };
 	if (sv && !st->save_kinds) ADD(C_WARN "Active save may be damaged");
 	for (int i = 0; sv && i < TV_SAVE_COUNT; i++)
 		if (st->save_kinds & (1u << i)) WRAP(C_WARN, "%s may be damaged", save[i]);

@@ -176,7 +176,7 @@ static u32 shot_png_pal(const u8 *idx, int w, int h, u8 pal[16][3], int ncol, u8
 static const char *screenshot(char *out, int max, int mode)
 {
 	int home = home_dev();
-	if (home < 0) return "no card to save it on";
+	if (home < 0) return "no device to save it on";
 	u8 *rgb = malloc(SHOT_W * SHOT_H * 3);
 	u32 cap = (shot_size() + 31) & ~31;
 	u8 *png = memalign(32, cap);

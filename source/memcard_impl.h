@@ -236,7 +236,7 @@ static int bk_same(const char *path, const u8 *data, u32 n)
 static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 {
 	int b = home_dev();
-	if (b < 0) { log_warn(LS_BACKUP, "no writable data card for the backup"); return -1; }
+	if (b < 0) { log_warn(LS_BACKUP, "no writable device for the backup"); return -1; }
 	char dir[96], path[PATH_MAX_LEN];
 	snprintf(dir, sizeof(dir), "/%s/%s", devices[b].folder, conf_dir);
 	int fresh = !x_isdir(dir);
@@ -747,7 +747,7 @@ static void vmc_remove_work(int dev, const char *name)
 		fat_path(dev, name, path, sizeof(path));
 		r = unlink(path);
 	}
-	if (r) log_warn(devices[dev].folder, "could not remove virtual-card work file %s", name);
+	if (r) log_warn(devices[dev].folder, "could not remove virtual memory card work file %s", name);
 }
 
 static flippyfileinfo vmc_stage_fi;
@@ -762,7 +762,7 @@ static int vmc_commit(int dev, const char *raw, vfile *src, const u8 *meta, cons
 	    snprintf(old, sizeof(old), "%s.gcremote-old", raw) >= (int)sizeof(old)) goto done;
 	if (x_storage_isdir(dev, stage) || x_storage_filesize(dev, stage) >= 0 ||
 	    x_storage_isdir(dev, old) || x_storage_filesize(dev, old) >= 0) {
-		log_warn(devices[dev].folder, "virtual card work files already exist for %s", raw);
+		log_warn(devices[dev].folder, "virtual memory card work files already exist for %s", raw);
 		r = FLIPPY_RESULT_EXIST;
 		goto done;
 	}
@@ -975,7 +975,7 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	int r = mc_open_read(dev, nm, &old);
 	if (r) return r;
 	if (old.size == n && !memcmp(old.mem + 64, h + 64, n - 64)) {      /* the same save: nothing to do */
-		log_info(MC_FOLDER(chn), "save %s unchanged, it is already on the card", nm);
+		log_info(MC_FOLDER(chn), "save %s unchanged, it is already on the memory card", nm);
 		free(old.mem);
 		return 0;
 	}
@@ -1000,7 +1000,7 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 	const u8 *dir, *bat;
 	int tables = blocks ? mc_raw_tables(img, blocks, &dir, &bat) : -1;
 	if (tables == -1) {
-		{ char sz[24]; log_info(MC_FOLDER(chn), "not a raw card image (%s)", fmt_size(sz, size)); }
+		{ char sz[24]; log_info(MC_FOLDER(chn), "not a memory card image (%s)", fmt_size(sz, size)); }
 		return FLIPPY_RESULT_INVALID_PARAMETER;
 	}
 	if (tables) { log_info(MC_FOLDER(chn), "raw image has a broken directory or allocation table"); return FLIPPY_RESULT_INVALID_PARAMETER; }

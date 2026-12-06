@@ -32,8 +32,8 @@ address from the TV.
 | `/sdcard-a`, `/sdcard-b` | SD card adapter (such as SD Gecko) in slot A or B |
 | `/mmce-a`, `/mmce-b` | MMCE (such as MemCard PRO GC) in slot A or B; its current virtual card shows as `/memcard-a` or `/memcard-b` |
 | `/sdcard-sp2`, `/mmce-sp2` | SD2SP2 or MMCE in serial port 2 |
-| `/gbplayer` | a GBA or Game Boy cartridge in the Game Boy Player (no Player disc needed) |
-| `/gbalink-2` to `/gbalink-4` | a GBA on the GBA link cable in controller port 2 to 4 |
+| `/gbplayer` | a Game Boy or Game Boy Advance cartridge in the Game Boy Player (no Player disc needed) |
+| `/gbalink-2` to `/gbalink-4` | a Game Boy Advance on the Game Boy Advance cable in controller port 2 to 4 |
 
 ## What you can do
 
@@ -46,8 +46,8 @@ address from the TV.
   copying it is instant; copy a `.sav` into the folder to write it to the cartridge. The ROM is read from the cartridge
   every time you copy it.
   - Game Boy Player: put a Game Boy cartridge in after gcremote has started, when Status says `Insert cartridge`.
-  - GBA link cable: switch the GBA on with the cable in and no cartridge, then put the cartridge in. That carries a
-    small risk for the save, so back it up first if it matters.
+  - Game Boy Advance cable: switch the Game Boy Advance on with the cable in and no cartridge, then put the cartridge
+    in. That carries a small risk for the save, so back it up first if it matters.
 - **Backups:** before a save is replaced or deleted, a copy goes to `.gcremote/backups/` (the newest 20 of each save),
   and if you like to a PC or NAS share (`[backup] target`).
 - **SSH shell** with the usual file commands (`ls`, `cp`, `mv`, `rm`, `cat`, `find`, `md5sum`, `vi`, `df`), `format`
@@ -90,9 +90,9 @@ Measured on a PAL GameCube with a Broadband Adapter. Over the network the consol
 | SD card | 2.1 MB/s | in slot A uploads reach about 0.25 MB/s: slot A shares its bus with the network adapter |
 | Disc | 2 MB/s | |
 | Memory card | 190 blocks/s | writing a save: 2.3 blocks/s |
-| GBA cartridge in the Game Boy Player | 160 KB/s | |
+| Game Boy Advance cartridge in the Game Boy Player | 160 KB/s | |
 | Game Boy cartridge in the Game Boy Player | 7.3 KB/s | |
-| GBA on the GBA link cable | 14 KB/s | |
+| Game Boy Advance on the Game Boy Advance cable | 14 KB/s | |
 
 ## Not tested on a console yet
 
@@ -118,7 +118,7 @@ The ethernet icon in the banner is from Bootstrap Icons (https://icons.getbootst
 Uses code from [Swiss](https://github.com/emukidid/swiss-gc) (FlippyDrive file API, GPL-2.0-or-later),
 [wolfSSL](https://github.com/wolfSSL/wolfssl) and [wolfSSH](https://github.com/wolfSSL/wolfssh) (GPL-3.0),
 [libsmb2](https://github.com/sahlberg/libsmb2) (LGPL-2.1).
-GBA link cable protocol and save code after [FIX94's GBA Link Cable Dumper](https://github.com/FIX94/gba-link-cable-dumper) (MIT)
+Game Boy Advance cable protocol and save code after [FIX94's GBA Link Cable Dumper](https://github.com/FIX94/gba-link-cable-dumper) (MIT)
 and libSave from SendSave by Chishm.
 Root certificates from the Mozilla CA list (`tools/make_cacerts.py`).
 Game Boy Player register layout from [Dolphin](https://github.com/dolphin-emu/dolphin), the multiboot protocol from [GBATEK](https://problemkaputt.de/gbatek.htm).

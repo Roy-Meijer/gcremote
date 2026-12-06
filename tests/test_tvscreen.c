@@ -640,16 +640,16 @@ int main(int argc, char **argv)
 		folders(&st, 2, names);
 		st.folders[0].state = st.folders[1].state = TV_DEV_READING;
 		st.folders[0].note = "Detecting game";
-		st.folders[1].note = "Detecting GBA";
+		st.folders[1].note = "Connecting";
 		const tv_screen *screen = lay(&st);
-		CHECK(any_row_has(screen, "Detecting game") && any_row_has(screen, "Detecting GBA"), "Status identifies both cartridge detection phases");
+		CHECK(any_row_has(screen, "Detecting game") && any_row_has(screen, "Connecting"), "Status identifies both cartridge detection phases");
 		st.folders[0].rom_read = (1 << 20);
 		st.folders[0].rom_total = (4 << 20);
 		st.folders[1].rom_read = (64 << 20);
 		st.folders[1].rom_total = (32 << 20);
 		screen = lay(&st);
 		CHECK(any_row_has(screen, "Reading ROM 25%") && any_row_has(screen, "Reading ROM 100%") &&
-		      !any_row_has(screen, "Detecting GBA"), "Both GBA progress notes fit at 32 columns and override detection");
+		      !any_row_has(screen, "Connecting"), "Both progress notes fit at 32 columns and override detection");
 	}
 
 	/* ---- nothing moves when something appears or disappears (item 10): the home and the status page ---- */

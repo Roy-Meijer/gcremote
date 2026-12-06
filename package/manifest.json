@@ -2,7 +2,7 @@
   "name": "gcremote",
   "author": "Roy Meijer",
   "description_short": "Network access to a GameCube's SD cards, memory cards, disc and cartridges over the Broadband Adapter: SMB, FTP, SFTP and SSH.",
-  "description_long": "Open the console in Windows Explorer or use any FTP, SFTP or SSH client. Copy, move and delete files on the FlippyDrive, GC Loader, SD cards (SD Gecko, SD2SP2, MMCE) and memory cards. Memory card saves are .gci files and are backed up before they change. Rip the disc in the drive, and copy the ROM and the save of GBA and Game Boy cartridges in the Game Boy Player or a GBA on the GBA link cable. Also an SSH shell, SD card formatting and online updates.",
+  "description_long": "Open the console in Windows Explorer or use any FTP, SFTP or SSH client. Copy, move and delete files on the FlippyDrive, GC Loader, SD cards (SD Gecko, SD2SP2, MMCE) and memory cards. Memory card saves are .gci files and are backed up before they change. Rip the disc in the drive, and copy the ROM and the save of Game Boy and Game Boy Advance cartridges in the Game Boy Player or a Game Boy Advance on its cable. Also an SSH shell, SD card formatting and online updates.",
   "category": "utilities",
   "platforms": ["gamecube"],
   "peripherals": ["bba", "controller", "flippydrive", "gcloader", "sd_gecko", "sd2sp2", "mmce", "memory_card", "disc", "gb_player", "gba_link_cable"],

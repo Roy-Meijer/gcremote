@@ -55,7 +55,7 @@ static inline void ui_filename(char name[27], const uint8_t *hdr, const char ext
 {
 	char title[24], code[8];
 	gba_file_parts(hdr, title, code);
-	strcpy(name, title[0] ? title : code[0] ? "GBA" : "Game Boy");
+	strcpy(name, title[0] ? title : "Cartridge");            /* no title in the header: as cart_name on the GameCube */
 	if (code[0]) {
 		strcat(name, " [");
 		strcat(name, code);

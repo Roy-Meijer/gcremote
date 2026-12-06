@@ -38,7 +38,7 @@ int main(void)
 		memset(h, 0, sizeof(h)); memcpy(h + 0xA0, "A/B:C  ", 7); memcpy(h + 0xAC, "XXXX", 4); memcpy(h + 0xB0, "99", 2);
 		eq(cart_name(b, h, 0), "A_B_C [XXXX99]", __LINE__);
 		memset(h, 0, sizeof(h)); memcpy(h + 0xAC, "AAAA", 4); memcpy(h + 0xB0, "01", 2);
-		eq(cart_name(b, h, 0), "GBA [AAAA01]", __LINE__);
+		eq(cart_name(b, h, 0), "Cartridge [AAAA01]", __LINE__);
 	}
 	{ /* Game Boy header from $0100: title at $0134 = index 0x34 */
 		unsigned char h[0x50]; char b[48];
@@ -47,7 +47,7 @@ int main(void)
 		memset(h, 0, sizeof(h)); memcpy(h + 0x34, "PM_CRYSTAL", 10); memcpy(h + 0x3F, "BYTE", 4); h[0x43] = 0xC0;
 		eq(cart_name(b, h, 1), "PM_CRYSTAL [BYTE]", __LINE__);
 		memset(h, 0, sizeof(h));
-		eq(cart_name(b, h, 1), "Game Boy", __LINE__);
+		eq(cart_name(b, h, 1), "Cartridge", __LINE__);
 	}
 	printf("%d passed, %d failed\n", passed, failed);
 	return failed ? 1 : 0;

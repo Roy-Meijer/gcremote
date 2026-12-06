@@ -92,7 +92,7 @@ char *cart_name(char out[48], const unsigned char *hdr, int gb)
 {
 	char title[24], code[8];
 	cart_parts(hdr, gb, title, code);
-	if (code[0]) snprintf(out, 48, "%s [%s]", title[0] ? title : gb ? "Game Boy" : "GBA", code);
-	else snprintf(out, 48, "%s", title[0] ? title : "Game Boy");
+	if (code[0]) snprintf(out, 48, "%s [%s]", title[0] ? title : "Cartridge", code);      /* no title in the header */
+	else snprintf(out, 48, "%s", title[0] ? title : "Cartridge");
 	return out;
 }

@@ -32,7 +32,7 @@ static int write_zeros(const fmt_disk *d, u32 first, u32 count, u8 *buf)
 const char *fat32_plan(u32 total, fmt_plan *p)
 {
 	memset(p, 0, sizeof(*p));
-	if (total < 128 * 1024) return "card is too small for FAT32 (under 64 MB)";
+	if (total < 128 * 1024) return "SD card is too small for FAT32 (under 64 MB)";
 	p->part_start = total >= 4u * 1024 * 1024 ? 8192 : 2048;      /* cards of 2 GB and up: 4 MB alignment */
 	p->part_size = total - p->part_start;
 
@@ -60,7 +60,7 @@ const char *fat32_plan(u32 total, fmt_plan *p)
 			return NULL;
 		}
 	}
-	return "no FAT32 layout fits this card size";
+	return "no FAT32 layout fits this SD card size";
 }
 
 int fat32_format(const fmt_disk *d, u32 total, const char *label, u32 volume_id, u8 *buf, const char **why)
@@ -163,7 +163,7 @@ int fat32_format(const fmt_disk *d, u32 total, const char *label, u32 volume_id,
 const char *exfat_plan(u32 total, fmt_plan *p)
 {
 	memset(p, 0, sizeof(*p));
-	if (total < 32768) return "card is too small for exFAT (under 16 MB)";
+	if (total < 32768) return "SD card is too small for exFAT (under 16 MB)";
 	p->part_start = total >= 4u * 1024 * 1024 ? 8192 : 2048;
 	p->part_size = total - p->part_start;
 	u32 spc = p->part_size <= 524288 ? 8 : p->part_size <= 67108864 ? 64 : 256;
@@ -175,7 +175,7 @@ const char *exfat_plan(u32 total, fmt_plan *p)
 		heap = EX_FAT_OFFSET + fat;
 	}
 	clusters = (p->part_size - heap) / spc;
-	if (clusters < 16) return "no exFAT layout fits this card size";
+	if (clusters < 16) return "no exFAT layout fits this SD card size";
 	p->sec_per_clus = spc;
 	p->reserved = EX_FAT_OFFSET;                                   /* FatOffset */
 	p->fat_size = fat;                                             /* FatLength */
@@ -288,7 +288,7 @@ int exfat_format(const fmt_disk *d, u32 total, const char *label, u32 volume_id,
 	/* 4. FAT: media and end entries, then the chains of the bitmap, the up-case table and the root directory */
 	memset(buf, 0, 64 * SECTOR);
 	u32 fat_entries = 2 + used, fat_secs = (fat_entries * 4 + SECTOR - 1) / SECTOR;
-	if (fat_secs > 64) { *why = "card too big for this formatter"; return -1; }
+	if (fat_secs > 64) { *why = "SD card too big for this formatter"; return -1; }
 	put32(buf, 0xFFFFFFF8);
 	put32(buf + 4, 0xFFFFFFFF);
 	u32 starts[3] = { 2, up_first, root }, lens[3] = { bm_clus, up_clus, 1 };

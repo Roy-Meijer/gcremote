@@ -361,7 +361,7 @@ static int gb_finish(void)
 	snprintf(f, sizeof(f), "%s.got", key);
 	if (!r && !cache_path("gb", f, path)) x_delete(path);
 	ST_UNLOCK();
-	if (r) log_err(DEVN_GBPLAYER, "reading %s failed: could not write the card", name);
+	if (r) log_err(DEVN_GBPLAYER, "reading %s failed: could not write to the device", name);
 	else { char dir[96]; log_info(DEVN_GBPLAYER, "%s read, kept in %s", name, cache_dir_text("gb", dir, sizeof(dir))); }
 	return r;
 }
@@ -630,7 +630,7 @@ static void gba_dump(void)
 	if (ok && write_ok) { char dir[96]; log_info(gba_log_folder(), "%s read, kept in %s", g.name, cache_dir_text("gba", dir, sizeof(dir))); }
 	else {
 		gba_dump_failed = 1;
-		log_err(gba_log_folder(), "reading %s failed: %s", g.name, ok ? "could not write the card" : "the " LW_GBA_FULL " stopped answering");
+		log_err(gba_log_folder(), "reading %s failed: %s", g.name, ok ? "could not write to the device" : "the " LW_GBA_FULL " stopped answering");
 		if (!ok) gba_chn = -1;
 	}
 	free(buf);
@@ -774,7 +774,7 @@ static void gba_start(void)
 	}
 	gba_state_ready = 1;
 	lwp_t th;
-	start_thread_prio(&th, gba_thread, NULL, 64 * 1024, 20, "the GBA link");
+	start_thread_prio(&th, gba_thread, NULL, 64 * 1024, 20, "the Game Boy Advance cable");
 }
 
 /* ---------- the folder ---------- */

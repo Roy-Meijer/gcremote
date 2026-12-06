@@ -137,32 +137,6 @@ static void conf_remove(const char *name)
 	if (conf_card[0] && !conf_path(name, path, sizeof(path)) && v_exists(path)) v_delete(path);
 }
 
-/* Older builds kept everything in /<card>/gcremote; it becomes /<card>/.gcremote (same SSH key).
- * If the rename fails, the old folder stays in use. */
-static void conf_migrate(void)
-{
-	char olddir[64], newdir[64], r1[PATH_MAX_LEN], r2[PATH_MAX_LEN];
-	snprintf(olddir, sizeof(olddir), "/%s/gcremote", conf_card);
-	snprintf(newdir, sizeof(newdir), "/%s/.gcremote", conf_card);
-	ST_LOCK();
-	if (x_isdir(olddir) && !x_exists(newdir)) {
-		int dev = split_path(olddir, r1);
-		split_path(newdir, r2);
-		int r;
-		if (devices[dev].kind == DEV_FLIPPY) r = flippy_rename_cached(r1, r2);
-		else {
-			char f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
-			fat_path(dev, r1, f1, sizeof(f1));
-			fat_path(dev, r2, f2, sizeof(f2));
-			r = rename(f1, f2) == 0 ? 0 : 100 + errno;
-		}
-		if (r || !x_isdir(newdir)) { conf_dir = "gcremote"; log_warn(LS_SETTINGS, "could not rename %s: %s, using it as it is", olddir, reason_text(r)); }
-		else log_info(LS_SETTINGS, "moved %s to %s", olddir, newdir);
-	}
-	if (x_isdir(newdir)) hide_dir(newdir);
-	ST_UNLOCK();
-}
-
 /* ---------- ini text ---------- */
 
 static char *ini_trim(char *s)
@@ -293,8 +267,6 @@ static int conf_upgrade(const char *text, const char *prev, char *out, int max)
 			snprintf(key, sizeof(key), "%.*s", (int)strcspn(line, " ="), line);
 			if (ini_get(cur, sec, key, v, sizeof(v)) && !(prev && !ini_get(prev, sec, key, v, sizeof(v)))) {
 				char add[1400];
-				if (!strcmp(sec, "backup") && !strcmp(key, "autobackup_saves") && !ini_get(cur, "memcard", "backup", v, sizeof(v)))
-					snprintf(line, sizeof(line), "%s = %s", key, v);                 /* was [memcard] backup */
 				snprintf(add, sizeof(add), "%s%s\n", block, line);
 				int r = ini_add(cur, sec, add, tmp, max);
 				if (r < 0) bad = 1;
@@ -456,12 +428,14 @@ static void conf_load(const char *text)
 	B("smb", "guest", smb_guest);
 	B("netbios", "enabled", netbios);
 	B("clock", "sync", clock_sync);
-	B("memcard", "backup", save_backup);                         /* the old name */
 	B("backup", "autobackup_saves", save_backup);
 	B("backup", "cache_roms", rom_cache);
-	if (!ini_get(text, "backup", "save_backups_kept", v, sizeof(v)) && isdigit((unsigned char)v[0])) cfg.save_keep = atoi(v);
+	if (!ini_get(text, "backup", "save_backups_kept", v, sizeof(v))) {
+		if (!strncasecmp(v, "all", 3)) cfg.save_keep = 0;
+		else if (isdigit((unsigned char)v[0]) && atoi(v) > 0) cfg.save_keep = atoi(v);
+	}
 	B("disc", "enabled", disc);
-	if (!ini_get(text, "cards", "sd_sectors", v, sizeof(v))) {
+	if (!ini_get(text, "sdcard", "sectors", v, sizeof(v))) {
 		int n = atoi(v);
 		if (!strcasecmp(v, "auto") || n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;
 	}
@@ -516,13 +490,12 @@ static void conf_init(void)
 	}
 	ST_UNLOCK();
 	int home = data_dev;
-	if (home < 0) { log_info(LS_SETTINGS, "no card, using the defaults"); return; }
+	if (home < 0) { log_info(LS_SETTINGS, "no device, using the defaults"); return; }
 	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].folder);
-	if (launch_dev >= 0 && home == launch_dev) log_info(LS_SETTINGS, "on %s, the card gcremote was started from%s", conf_card, found ? "" : " (new)");
-	else if (launch_dev < 0) log_info(LS_SETTINGS, "gcremote was started without a card name (network, or a loader that gives none), using %s", conf_card);
-	else if (found) log_info(LS_SETTINGS, "on %s, the first card that has them (gcremote was started from %s)", conf_card, devices[launch_dev].folder);
-	else log_info(LS_SETTINGS, "the card gcremote was started from (%s) cannot be used, using %s", devices[launch_dev].folder, conf_card);
-	conf_migrate();
+	if (launch_dev >= 0 && home == launch_dev) log_info(LS_SETTINGS, "on %s, the device gcremote was started from%s", conf_card, found ? "" : " (new)");
+	else if (launch_dev < 0) log_info(LS_SETTINGS, "gcremote was started without a device name (network, or a loader that gives none), using %s", conf_card);
+	else if (found) log_info(LS_SETTINGS, "on %s, the first device that has them (gcremote was started from %s)", conf_card, devices[launch_dev].folder);
+	else log_info(LS_SETTINGS, "the device gcremote was started from (%s) cannot be used, using %s", devices[launch_dev].folder, conf_card);
 	{                                                            /* settings of another card are never used behind the user's back: the log names them */
 		char other[64];
 		ST_LOCK();
@@ -531,6 +504,13 @@ static void conf_init(void)
 			snprintf(other, sizeof(other), "/%s/%s", devices[i].folder, conf_dir);
 			if (x_isdir(other)) log_info(LS_SETTINGS, "%s has settings of its own, they are not used", devices[i].folder);
 		}
+		ST_UNLOCK();
+	}
+	{                                                            /* the data folder is hidden, as the dot says */
+		char dir[64];
+		snprintf(dir, sizeof(dir), "/%s/%s", conf_card, conf_dir);
+		ST_LOCK();
+		if (x_isdir(dir)) hide_dir(dir);
 		ST_UNLOCK();
 	}
 	conf_recover();

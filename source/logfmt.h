@@ -23,7 +23,7 @@
 #define LW_GBC_FULL     "Game Boy Color"
 #define LW_GBA_FULL     "Game Boy Advance"
 #define LW_GBP          "Game Boy Player"
-#define LW_LINK         "GBA link cable"
+#define LW_LINK         "Game Boy Advance cable"
 #define LW_CART         "cartridge"
 #define LW_GBA_CART     LW_GBA_FULL " " LW_CART
 #define LW_GB_CART      LW_GB_FULL " " LW_CART

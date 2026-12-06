@@ -76,7 +76,7 @@ static void di_take_back(void);
 #define LOG_SIZE      16384
 #define RESCAN_MS     1000      /* look for inserted/removed devices at most this often */
 #define SD_CACHE_PAGES 16
-static int sd_page_sectors = 8;  /* sectors per card read; [cards] sd_sectors in config.ini (some adapters fail at 64) */
+static int sd_page_sectors = 8;  /* sectors per card read; [sdcard] sectors in config.ini (some adapters fail at 64) */
 #ifndef IDLE_KICK_MS
 #define IDLE_KICK_MS  30000      /* an idle session this old may be closed to make room */
 #endif
@@ -101,7 +101,7 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int sd_sectors;
 	int disc;
 	int rom_cache;
-	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all */
+	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all ("all" in config.ini) */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
 	int remote_pad;                       /* [security] remote_pad: SITE PAD and the pad command press controller keys; off by default */
 	int margin;                           /* [screen] margin: TV_MARGIN_AUTO (-1, `auto`) = per video mode, else the percent of the picture left empty on EACH side, 0..15 */
@@ -388,7 +388,7 @@ static void dev_order_build(void)
 
 /* gcremote's own folder on a card (settings, SSH key, backups). The dot hides it from
  * listings; SD cards also get the hidden attribute for Windows. */
-static const char *conf_dir = ".gcremote";
+static const char *const conf_dir = ".gcremote";
 
 /* Why device i must not be probed now, or NULL. The GC Loader shares the DVD interface with
  * the FlippyDrive; each slot holds one of SD Gecko, MMCE or memory card, probed in that order. */
@@ -492,7 +492,7 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io, int sectors)
 			continue;
 		}
 		DvmDisc *disc = dvmDiscCreate(io);
-		if (!disc) { log_info(devices[dev].folder, "manual: could not open the card as a disc"); return 0; }
+		if (!disc) { log_info(devices[dev].folder, "manual: could not open the SD card"); return 0; }
 		DvmDisc *cached = dvmDiscCacheCreate(disc, SD_CACHE_PAGES, sectors);
 		if (!cached) { log_info(devices[dev].folder, "manual: could not make the sector cache"); disc->vt->destroy(disc); return 0; }
 		if (dvmMountVolume(devices[dev].name, cached, cand[c], fstype)) {
@@ -604,7 +604,7 @@ static void x_rescan(int force)
 	for (int s = 0; s < 3; s++) {
 		int n = atomic_load(&sd_retried[s]);
 		if (n != retried_shown[s] && (!retried_at || diff_msec(retried_at, now) >= 30000)) {
-			log_info(s == 0 ? DEVN_SDCARD_A : s == 1 ? DEVN_SDCARD_B : DEVN_SDCARD_SP2, "%d card reads or writes worked on a second try", n);
+			log_info(s == 0 ? DEVN_SDCARD_A : s == 1 ? DEVN_SDCARD_B : DEVN_SDCARD_SP2, "%d reads or writes worked on a second try", n);
 			retried_shown[s] = n;
 			retried_at = now;
 		}
@@ -1543,10 +1543,10 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
 		if (v_read(&in, s->buf, n, (u32)off)) {
-			log_c_err(s, LV_COPY " %s failed: card error reading it after %s", from, fmt_size(sz, off));
+			log_c_err(s, LV_COPY " %s failed: device error reading it after %s", from, fmt_size(sz, off));
 			r = FLIPPY_RESULT_DISK_ERR;
 		} else if (v_write(&out, s->buf, n, (u32)off)) {
-			log_c_err(s, LV_COPY " %s failed: card error writing it after %s", to, fmt_size(sz, off));
+			log_c_err(s, LV_COPY " %s failed: device error writing it after %s", to, fmt_size(sz, off));
 			r = FLIPPY_RESULT_DISK_ERR;
 		}
 		xfer_touch(xf);
@@ -1881,8 +1881,8 @@ static const char *reason_text(int r)
 {
 	static char buf[64];
 	switch (r) {
-	case FLIPPY_RESULT_DISK_ERR: return "card error";
-	case FLIPPY_RESULT_NOT_READY: return "card not ready";
+	case FLIPPY_RESULT_DISK_ERR: return "device error";
+	case FLIPPY_RESULT_NOT_READY: return "device not ready";
 	case FLIPPY_RESULT_NO_FILE: return "no such file";
 	case FLIPPY_RESULT_NO_PATH: return "no such folder";
 	case FLIPPY_RESULT_INVALID_NAME: return "invalid name";
@@ -1891,7 +1891,7 @@ static const char *reason_text(int r)
 	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return "out of memory";
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
 	case FLIPPY_RESULT_LOCKED: return "busy";
-	case MC_RESULT_NO_BACKUP: return home_dev() < 0 ? "no writable data card for the backup, so nothing was changed" :
+	case MC_RESULT_NO_BACKUP: return home_dev() < 0 ? "no writable device for the backup, so nothing was changed" :
 	                                                "could not make a backup of the old save, so nothing was changed";
 	case GBA_RESULT_INUSE: return "another transfer is changing this save, try again when it is done";
 	case GBA_RESULT_BUSY: return "the cartridge is being read, try again when that is done";
@@ -1914,11 +1914,11 @@ static const char *upload_reason(int r)
 {
 	const char *t;
 	switch (r) {
-	case FLIPPY_RESULT_INVALID_PARAMETER: t = "not a memory card save (.gci, .gcs, .sav) or card image (.raw)"; break;
+	case FLIPPY_RESULT_INVALID_PARAMETER: t = "not a memory card save (.gci, .gcs, .sav) or memory card image (.raw)"; break;
 	case FLIPPY_RESULT_DENIED: t = "not enough room on the " LW_MEMCARD; break;
 	case MC_RESULT_NO_BACKUP: case GBA_RESULT_INUSE: case GBA_RESULT_BUSY: case GBA_RESULT_SIZE: case GBA_RESULT_LINK: case GBA_RESULT_TYPE: case GBA_RESULT_VERIFY:
 	case GBA_RESULT_WRITE: case GBA_RESULT_HALF: case GBA_RESULT_HALF_LOST: case SAVE_RESULT_STOPPING: t = reason_text(r); break;
-	default: t = "write error on card";
+	default: t = "write error on the device";
 	}
 	return t;
 }
@@ -1934,13 +1934,13 @@ static void transfer_done(session *s, int fail, const char *what, const char *ve
 {
 	u32 ms = diff_msec(t0, gettime());
 	char sz[24], tm[24], sp[24], cm[24];
-	if (fail == 2) log_c_err(s, "%s %s failed: card error after %s", verb, path, fmt_size(sz, bytes));
+	if (fail == 2) log_c_err(s, "%s %s failed: device error after %s", verb, path, fmt_size(sz, bytes));
 	else if (fail) log_c(s, "%s %s cancelled by the client after %s", verb, path, fmt_size(sz, bytes));       /* the client dropped its data connection: its own doing, a plain line (no band, no blink, not counted) */
-	if (fail == 2) reply(s, "451 %s error on card", what);
+	if (fail == 2) reply(s, "451 %s error on the device", what);
 	else if (fail) reply(s, "426 Transfer aborted");
 	else {
 		log_c(s, "%s %s (%s in %s, %s)", verb, path, fmt_size(sz, bytes), fmt_time(tm, ms), fmt_speed(sp, bytes, ms));
-		reply(s, "226 Transfer complete: %s in %s (card %s), %s", fmt_size(sz, bytes), tm, fmt_time(cm, card_ms), sp);
+		reply(s, "226 Transfer complete: %s in %s (device %s), %s", fmt_size(sz, bytes), tm, fmt_time(cm, card_ms), sp);
 	}
 }
 
@@ -2142,7 +2142,7 @@ static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out,
 	for (u32 off = 0; !r && off < len; off += IO_SIZE)
 		if (v_read(&vf, img + off, (len - off) > IO_SIZE ? IO_SIZE : len - off, off)) r = 1;
 	v_close(&vf);
-	if (r) { free(img); return "read error on card"; }
+	if (r) { free(img); return "read error on the device"; }
 	const char *bad = dol_check(img, len);
 	if (bad) { free(img); snprintf(why, sizeof(why), "cannot start it: %s", bad); return why; }
 	if (!request_action_f(ACT_RUN, img, len, path, ef)) { free(img); return "already stopping or restarting"; }
@@ -2234,7 +2234,7 @@ static void site_run(session *s, const char *arg, const exit_force *ef)
 
 
 /* SITE DEVICES (and the shell's devices): what each device answers, for finding out why one is not mounted. */
-static void site_cards(session *s)
+static void site_devices(session *s)
 {
 	reply(s, "211-Devices");
 #ifdef GCREMOTE_HOST
@@ -2321,7 +2321,7 @@ static void site_cards(session *s)
 			}
 			int m = fat_try_mount(i);
 			if (m) devices[i].mounted = 1;
-			reply(s, "   mount attempt now: %s", m ? "worked, the card is available" : "failed");
+			reply(s, "   mount attempt now: %s", m ? "worked, the device is available" : "failed");
 			ST_UNLOCK();
 		}
 	}
@@ -2422,7 +2422,7 @@ static void cmd_site(session *s, char *arg)
 	if (!strcmp(sub, "LOG")) site_log(s);
 	else if (!strcmp(sub, "INFO")) site_info(s);
 	else if (!strcmp(sub, "RESCAN")) { v_rescan(); site_info(s); }
-	else if (!strcmp(sub, "DEVICES") || !strcmp(sub, "CARDS")) site_cards(s);
+	else if (!strcmp(sub, "DEVICES")) site_devices(s);
 	else if (!strcmp(sub, "FORMAT")) site_format(s, rest);
 	else if (!strcmp(sub, "CPFR")) {
 		char r2[PATH_MAX_LEN];
@@ -2719,7 +2719,7 @@ static const menu_item menu_items[] = {
 	{ "DNS", "network", "dns", "Name server address. Empty uses the gateway.", NULL, NULL, MENU_IP, 15 },
 	{ "Password", "security", "password", "Login password for all services. Use a strong password.", NULL, NULL, MENU_SECRET, 63 },
 	{ "Auto backup saves", "backup", "autobackup_saves", "Copy saves to .gcremote/backups before replacement or deletion.", "On: keep a copy. Off: no backup.", RECOMMENDED, MENU_BOOL, 0, &cfg.save_backup },
-	{ "Backups kept", "backup", "save_backups_kept", "Copies to keep per save. Zero keeps all.", NULL, NULL, MENU_NUMBER, 9999, &cfg.save_keep },
+	{ "Backups kept", "backup", "save_backups_kept", "Copies kept of each save, or All.", NULL, NULL, MENU_NUMBER, 9999, &cfg.save_keep },
 	{ "Backup share", "backup", "target", "Also copy backups to \\\\server\\share. Empty disables it.", NULL, NULL, MENU_TEXT, 232 },
 	{ "Backup user", "backup", "user", "Login name for the backup share.", NULL, NULL, MENU_TEXT, 63 },
 	{ "Backup password", "backup", "password", "Login password for the backup share.", NULL, NULL, MENU_SECRET, 63 },
@@ -2728,7 +2728,7 @@ static const menu_item menu_items[] = {
 	{ "Update repo", "update", "repo", "GitHub repository for updates, as owner/repo.", NULL, NULL, MENU_TEXT, 95 },
 	{ "Video mode", "screen", "video", "Auto: 480p on digital out, else 240p.", NULL, NULL, MENU_CHOICE, 0, &cfg.video, video_opts },
 	{ "Screen margin", "screen", "margin", "Auto or 0 to 15 percent on each side. X: test picture.", NULL, NULL, MENU_MARGIN, 0, &cfg.margin },
-	{ "SD read size", "cards", "sd_sectors", "Sectors read at once. Auto tries 64 and can fall back.", NULL, NULL, MENU_CHOICE, 0, &cfg.sd_sectors, sectors_opts },
+	{ "SD read size", "sdcard", "sectors", "Sectors read at once. Auto tries 64 and can fall back.", NULL, NULL, MENU_CHOICE, 0, &cfg.sd_sectors, sectors_opts },
 	{ "Disc drive", "disc", "enabled", "Original disc drive access.", "On: show the drive. Off: leave it alone.", NULL, MENU_BOOL, 0, &cfg.disc },
 	{ "Remote pad", "security", "remote_pad", "Send controller input with SSH pad or FTP SITE PAD.", "On: allow network control. Off: local only.", RECOMMENDED, MENU_BOOL, 0, &cfg.remote_pad },
 };
@@ -2756,7 +2756,7 @@ static int tv_refuse_busy(void)
 }
 static int test_open, test_dirty;               /* the test picture is on the screen / has to be drawn again */
 static const char menu_saved_msg[] = "Saved";   /* shown for 3 seconds after a save that did not restart (the margin is live) */
-static const char menu_no_card[] = "No card for settings";
+static const char menu_no_card[] = "No device for settings";
 #define MENU_SAVED_MS 3000
 /* saving the changes made now restarts gcremote: a changed setting that is not live (the margin works at once) */
 static int menu_changed(int i)
@@ -2991,7 +2991,7 @@ static void menu_key(u32 down, int shown, int total, int sel0)
 			if (m->kind == MENU_MARGIN) tv_margin_text(values[n], sizeof(values[n]), menu_val[i], 0);
 			else if (m->kind == MENU_BOOL) v = menu_val[i] ? "on" : "off";
 			else if (m->kind == MENU_CHOICE) v = menu_option_for(m, menu_val[i], 0)->ini;
-			else if (m->kind == MENU_NUMBER) snprintf(values[n], sizeof(values[n]), "%d", menu_val[i]);
+			else if (m->kind == MENU_NUMBER) { if (menu_val[i]) snprintf(values[n], sizeof(values[n]), "%d", menu_val[i]); else v = "all"; }
 			else v = menu_text[i];
 			changes[n++] = (conf_change){ m->section, m->key, v };
 		}
@@ -3245,7 +3245,7 @@ static void draw_screen(void)
 		st->folders[st->nfolders++] = (tv_folder){ .name = link_name, .state = reading ? TV_DEV_READING : link_state,
 		                                         .free_bytes = -1, .total_bytes = -1,
 		                                         .rom_read = gba_read_bytes, .rom_total = reading ? gba_now.romsize : 0,
-		                                         .note = link_state == TV_DEV_READING ? "Detecting GBA" :
+		                                         .note = link_state == TV_DEV_READING ? "Connecting" :
 		                                                 ready && gba_now.cart && player != PLAYER_READY ? gba_now.name : NULL };
 	}
 	if (player && st->nfolders < TV_MAX_FOLDERS) {
@@ -3317,9 +3317,11 @@ static void draw_screen(void)
 		switch (m->kind) {
 		case MENU_BOOL: break;
 		case MENU_MARGIN: tv_margin_text(values[i], sizeof(values[i]), menu_val[i], 1); st->menu[i].text = values[i]; break;
-		case MENU_NUMBER: snprintf(values[i], sizeof(values[i]), "%d", menu_val[i]); st->menu[i].text = values[i]; break;
+		case MENU_NUMBER: if (menu_val[i]) snprintf(values[i], sizeof(values[i]), "%d", menu_val[i]); else snprintf(values[i], sizeof(values[i]), "All");
+		                  st->menu[i].text = values[i]; break;
 		case MENU_CHOICE: st->menu[i].text = menu_option_for(m, menu_val[i], 0)->label; break;
 		case MENU_SECRET: st->menu[i].text = menu_text[i][0] ? "****" : "Empty"; break;
+		case MENU_ZONE: st->menu[i].text = !strcasecmp(menu_text[i], "auto") ? "Auto" : menu_text[i][0] ? menu_text[i] : "Empty"; break;
 		default: st->menu[i].text = menu_text[i][0] ? menu_text[i] : "Empty"; break;
 		}
 	}
@@ -3689,7 +3691,7 @@ int main(int argc, char **argv)
 	LWP_MutexInit(&aio_lock, false);
 	LWP_MutexInit(&web_lock, false);
 	LWP_SemInit(&aio_wake, 0, 64);
-	{ lwp_t th; start_thread(&th, aio_thread, NULL, 64 * 1024, "the card worker"); }
+	{ lwp_t th; start_thread(&th, aio_thread, NULL, 64 * 1024, "the device worker"); }
 	init_video();
 	log_info(LS_GCREMOTE, "v%s%s (%s) started", VERSION, BUILD_MARK, GIT_HASH);
 	boot_time = gettime();

@@ -47,6 +47,6 @@
 #define DEVL_MMCE_SP2    "MMCE (serial port 2)"
 #define DEVL_GBPLAYER    "Game Boy Player"
 /* A GBA on the link cable: printf format with the controller port number (2 to 4) */
-#define DEVL_GBALINK_FMT "GBA link cable (controller port %d)"
+#define DEVL_GBALINK_FMT "Game Boy Advance cable (controller port %d)"
 
 #endif

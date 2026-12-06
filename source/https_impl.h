@@ -319,7 +319,7 @@ static const char *web_download(const char *url, const char *path, term *t, int 
 	if (!err && w.fill && v_write(&w.vf, w.buf, w.fill, (u32)w.off)) w.bad = 1;
 	if (v_close(&w.vf)) w.bad = 1;
 	if (!quiet) term_puts(t, "\r");
-	if (err || w.bad) { v_delete(path); return w.bad ? "could not write to the card" : err; }
+	if (err || w.bad) { v_delete(path); return w.bad ? "could not write to the device" : err; }
 	*bytes = w.done;
 	return NULL;
 }

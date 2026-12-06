@@ -312,7 +312,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		if (!h) return send_status(c, id, FX_FAILURE, "bad handle");
 		int r = close_handle(c, h);
 		if (r > 0) { char rb[200]; return send_status(c, id, FX_FAILURE, refusal_text(rb, r)); }
-		return send_status(c, id, r ? FX_FAILURE : FX_OK, r ? "write error on card" : "");
+		return send_status(c, id, r ? FX_FAILURE : FX_OK, r ? "write error on the device" : "");
 	}
 
 	case SSH_FXP_READ: {
@@ -327,7 +327,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		o_begin(c, SSH_FXP_DATA, id);
 		o_u32(c, len);
 		if (c->olen + len > SFTP_MAX_PACKET) return send_status(c, id, FX_FAILURE, "too big");
-		if (v_read(&h->vf, c->out + c->olen, len, (u32)off)) return send_status(c, id, FX_FAILURE, "read error on card");
+		if (v_read(&h->vf, c->out + c->olen, len, (u32)off)) return send_status(c, id, FX_FAILURE, "read error on the device");
 		c->olen += len;
 		xfer_touch(h->xfer);
 		return o_send(c);
@@ -340,7 +340,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		const u8 *data = r_bytes(r, &len);
 		if (!h || h->isdir || !h->write || r->bad) return send_status(c, id, FX_FAILURE, "bad handle");
 		if (off > 0xFFFFFFFFULL || len > 0xFFFFFFFFULL - off) return send_status(c, id, FX_FAILURE, "file too big: gcremote writes up to 4 GB");
-		if (len && v_write(&h->vf, data, len, (u32)off)) return send_status(c, id, FX_FAILURE, "write error on card");
+		if (len && v_write(&h->vf, data, len, (u32)off)) return send_status(c, id, FX_FAILURE, "write error on the device");
 		if (off + len > h->vf.size) h->vf.size = off + len;
 		xfer_touch(h->xfer);
 		return send_status(c, id, FX_OK, "");

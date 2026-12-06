@@ -991,7 +991,7 @@ static const char *command_name(const char *n)
 {
 	static const char *pairs[][2] = { {"ll","ls"},{"dir","ls"},{"md","mkdir"},{LV_COPY,"cp"},{LV_MOVE,"mv"},{"ren","mv"},{LV_RENAME,"mv"},
 		{"del","rm"},{LV_DELETE,"rm"},{"xxd","hexdump"},{"md5","md5sum"},{"vim","vi"},{"edit","vi"},{"cls","clear"},
-		{"logout","exit"},{"quit","exit"},{"?","help"},{"cards","devices"},{"status","info"} };
+		{"logout","exit"},{"quit","exit"},{"?","help"},{"status","info"} };
 	for (unsigned i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) if (!strcmp(n, pairs[i][0])) return pairs[i][1];
 	return n;
 }
@@ -1014,8 +1014,8 @@ static int help_one(term *t, const char *name)
 typedef struct { const char *name, *options, *examples, *seealso; } manextra;
 
 static const manextra mantab[] = {
-	{ "ls", "-l\tlong format: date, size (or <dir>) and name.\n-a\talso show hidden names (those starting with a dot, like .gcremote).", "ls\nls -l /" DEVN_SDCARD_B "/GBA\\ ROM\nll /" DEVN_FLIPPY "/Games", "cd, df" },
-	{ "cd", NULL, "cd /" DEVN_SDCARD_B "\ncd ..\ncd \"GBA ROM\"", "pwd, ls" },
+	{ "ls", "-l\tlong format: date, size (or <dir>) and name.\n-a\talso show hidden names (those starting with a dot, like .gcremote).", "ls\nls -l /" DEVN_SDCARD_B "/My\\ Games\nll /" DEVN_FLIPPY "/Games", "cd, df" },
+	{ "cd", NULL, "cd /" DEVN_SDCARD_B "\ncd ..\ncd \"My Games\"", "pwd, ls" },
 	{ "mkdir", "-p\tmake parent folders as needed; no error if the folder exists.", "mkdir -p /" DEVN_SDCARD_B "/saves/gba", "rmdir, rm" },
 	{ "cp", NULL, "cp game.iso /" DEVN_SDCARD_B "/\ncp -r /" DEVN_FLIPPY "/Apps /" DEVN_SDCARD_B "/Apps-copy\ncp /" DEVN_DISC "/*.iso /" DEVN_SDCARD_SP2 "/", "mv, rm" },
 	{ "mv", NULL, "mv old.txt new.txt\nmv /" DEVN_SDCARD_B "/game.iso /" DEVN_FLIPPY "/Games/", "cp, rm" },
@@ -1641,7 +1641,7 @@ static int shell_run_one(term *t, char *line)
 		else term_err(t, "usage: df [-h]\n");
 	}
 	else if (!strcmp(cmd, "find") || !strcmp(cmd, "du")) cmd_walk(&c, cmd[0] == 'd');
-	else if (!strcmp(cmd, "devices")) site_cards(s);
+	else if (!strcmp(cmd, "devices")) site_devices(s);
 	else if (!strcmp(cmd, "rescan")) { v_rescan(); site_info(s); }
 	else if (!strcmp(cmd, "info")) site_info(s);
 	else if (!strcmp(cmd, "log")) cmd_log(&c);

@@ -165,7 +165,7 @@ r6, p6, lf6 = server({}, "")
 g = ftplib.FTP(); g.connect("127.0.0.1", PORT, timeout=60); g.login("a", "b")
 welcome = g.getwelcome()
 info = g.sendcmd("SITE INFO")
-cards_txt = g.sendcmd("SITE CARDS")
+cards_txt = g.sendcmd("SITE DEVICES")
 try: g.retrbinary("RETR /%s/not-there.bin" % D.FLIPPY, lambda b: None); err_open = ""
 except ftplib.error_perm as e: err_open = str(e)
 try: g.mkd("/%s/up.bin/x/y" % D.FLIPPY); err_mkd = ""
@@ -209,7 +209,7 @@ check("Settings lines name full paths", all(("/" in m) for m in m5 if m.startswi
 check("220 banner has the version form", re.fullmatch(r"220 gcremote v[0-9.]+\+? on GameCube", welcome) is not None, welcome)
 check("SITE INFO: version line, build line, no second version line", re.search(r"211-gcremote v[0-9.]+\+? \([0-9a-z]+\)", info) and re.search(r"\n build 20[0-9]{2}-[0-9]{2}-[0-9]{2}[a-z]+", info) and "\n version " not in info, info)
 check("SITE INFO: the launch path is a folder path", re.search(r"\n started from /", info) is not None, info)
-check("SITE CARDS words are lower case", "MOUNTED" not in cards_txt and "FAILED" not in cards_txt and "WORKED" not in cards_txt, cards_txt)
+check("SITE DEVICES words are lower case", "MOUNTED" not in cards_txt and "FAILED" not in cards_txt and "WORKED" not in cards_txt, cards_txt)
 check("an error reply says why, without a result number", err_open.startswith("550 Cannot open file: no such file"), err_open)
 check("no reply ends in a bare number in brackets", not re.search(r"\(-?[0-9]+\)$", err_open + err_mkd), (err_open, err_mkd))
 

@@ -293,6 +293,6 @@ static void cmd_zip(cmdctx *c)
 	if (!r) zw_put(&z, eocd, 22);
 	if (v_close(&z.out)) z.bad = 1;
 	free(z.e);
-	if (r || z.bad) { v_delete(z.self); term_err(c->t, "%s", "zip: failed (a file could not be read, or the card is full)\n"); return; }
+	if (r || z.bad) { v_delete(z.self); term_err(c->t, "%s", "zip: failed (a file could not be read, or the device is full)\n"); return; }
 	{ char sz[24]; term_printf(c->t, "%s: %d entries, %s\n", z.self, z.n, fmt_size(sz, z.pos)); }
 }

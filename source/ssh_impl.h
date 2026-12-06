@@ -49,7 +49,7 @@ static void make_fingerprint(const u8 pub[32])
 
 static int ssh_load_keys(void)
 {
-	if (!conf_card[0]) { log_err(LS_SSH, "no card to keep its key on"); return -1; }
+	if (!conf_card[0]) { log_err(LS_SSH, "no device to keep its key on"); return -1; }
 	WC_RNG rng;
 	if (wc_InitRng(&rng)) { log_err(LS_SSH, "random generator failed"); return -1; }
 
