@@ -334,7 +334,7 @@ static bool sd_retry(int s, int write, sec_t sec, sec_t n, void *buf)
 {
 	DISC_INTERFACE *o = sd_orig[s];
 	for (int i = 0; i < 4; i++) {
-		if (i == 2) { o->shutdown(o); if (!o->startup(o)) return false; sd_sync(s); }
+		if (i == 2) { o->shutdown(o); if (!exig_sd_startup(o)) return false; sd_sync(s); }   /* never the library startup: slot A would try device 2 */
 		else if (i) usleep(2000);
 		if (write ? o->writeSectors(o, sec, n, buf) : o->readSectors(o, sec, n, buf)) {
 			if (i) atomic_fetch_add(&sd_retried[s], 1);
