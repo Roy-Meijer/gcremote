@@ -51,7 +51,7 @@ static void di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-06"
+#define BUILD         "2026-12-08c"
 #define VERSION       "1.0"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -428,6 +428,10 @@ static int xfers_active(void);
 static atomic_int dev_handles[NDEV];
 static void mc_unmount(int dev);
 
+/* A device that did not answer while gcremote started (its probe still hangs on a helper thread): nothing touches it
+ * again until the next start, not even the rescan. Index 0 = the FlippyDrive, also blocks the GC Loader and the disc. */
+static int dev_dead[NDEV];
+
 /* One lock for all card access. The x_ functions expect it to be held;
  * the v_ functions take it. It is recursive so a slip cannot deadlock. */
 static mutex_t st_lock;
@@ -556,6 +560,7 @@ static int fat_try_mount(int dev)
 	return 0;
 }
 
+#ifdef GCREMOTE_HOST                          /* the console uses probe_devices_guarded() (before main) */
 static void probe_devices(void)
 {
 	/* this libdvm starts with no filesystem drivers at all: register both */
@@ -573,6 +578,7 @@ static void probe_devices(void)
 	for (int i = 1; i < NDEV; i++) if (devices[i].kind == DEV_MEMCARD) devices[i].mounted = mc_try_mount(i);
 	last_rescan = gettime();
 }
+#endif
 
 /* Notice SD cards that were inserted or pulled out since the last look. Caller holds st_lock. */
 #define CARD_CHECK_MS 3000
@@ -624,7 +630,7 @@ static void x_rescan(int force)
 	int network_busy = xfers_active() > 0;
 	for (int i = 1; i < NDEV; i++) {
 		if (dev_handles[i] || (network_busy && (i == 1 || i == 4 || !strcmp(devices[i].folder, DEVN_MMCE_A)))) continue;
-		if (devices[i].kind == DEV_GBA || probe_block(i)) continue;
+		if (devices[i].kind == DEV_GBA || probe_block(i) || dev_dead[i]) continue;
 		if (devices[i].kind == DEV_DVD) {
 #ifdef GCREMOTE_HOST
 			devices[i].mounted = cfg.disc && !devices[6].mounted && dvd_hw_present();
@@ -3687,7 +3693,7 @@ static void stop_cards(void)
 {
 	ST_LOCK();                                   /* never released */
 	if (devices[0].mounted && di_flippy_ok()) flippy_closefrom(1);
-	di_to_flippy();                              /* the next program finds the FlippyDrive as usual */
+	if (!dev_dead[0]) di_to_flippy();             /* the next program finds the FlippyDrive as usual */
 	gbpl_stop();
 	for (int i = 1; i < NDEV; i++)
 		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else if (devices[i].kind == DEV_FAT) fat_unmount_all(i); }
@@ -3792,10 +3798,12 @@ static void network_up(char *netmask, char *gateway)
 			r = if_config(localip, netmask, gateway, cfg.dhcp);
 			if (r >= 0) return;
 		}
-		snprintf(status, sizeof(status), "%s, try %d%s", r == -2 ? "No answer from the router (cable?)" : "No network adapter found", attempt,
-		         called && r != -2 ? " (restart gcremote with it plugged in)" : "");
+		/* the one try is made: without an answer nothing more happens until gcremote starts again, so no counter */
+		if (r == -2) snprintf(status, sizeof(status), "No answer from the router (cable?)");
+		else if (called) snprintf(status, sizeof(status), "No network adapter: connect it and start again");
+		else snprintf(status, sizeof(status), "Looking for a network adapter");
 		status_text = status;
-		if (attempt == 1 || attempt % 60 == 0 || fresh) log_warning(WARN_NETWORK, LS_NETWORK, "%s", status);
+		if (attempt == 1 || fresh) log_warning(WARN_NETWORK, LS_NETWORK, "%s", status);
 		draw_screen();
 #ifndef GCREMOTE_HOST
 		if (r == -2) {
@@ -3915,6 +3923,80 @@ static void *background_thread(void *arg)
 	return NULL;
 }
 
+#ifndef GCREMOTE_HOST
+/* The first look at the devices, one device at a time on a helper thread, so a device that never answers cannot stop
+ * the start (a console without a FlippyDrive froze on "Checking storage devices", 8 Dec 2026). The TV names the device
+ * being checked; one that does not answer in time is skipped for this run. B skips the device being checked, START
+ * leaves; B held while gcremote starts checks only the device it was started from. */
+static atomic_int probe_res[NDEV];         /* 0 still checking, 1 found, 2 not found */
+
+static void *probe_one(void *arg)
+{
+	int i = (int)(intptr_t)arg, ok;
+	if (i == 0) { di_take_back(); ok = flippy_init() == FLIPPY_RESULT_OK; }
+	else if (devices[i].kind == DEV_FAT) ok = !probe_block(i) && fat_try_mount(i);
+	else ok = mc_try_mount(i);
+	atomic_store(&probe_res[i], ok ? 1 : 2);
+	return NULL;
+}
+
+/* the EXI channel a device sits on: 0 slot A, 1 slot B, 2 serial port 2, 3 the DVD interface */
+static int probe_bus(int i)
+{
+	return (i == 1 || i == 4 || i == 7) ? 0 : (i == 2 || i == 5 || i == 8) ? 1 : (i == 3 || i == 9) ? 2 : 3;
+}
+
+static void probe_devices_guarded(void)
+{
+	dvmRegisterFsDriver(&g_vfatFsDriver);
+	dvmRegisterFsDriver(&g_exfatFsDriver);
+	PAD_ScanPads();
+	int safe = (PAD_ButtonsHeld(0) & PAD_BUTTON_B) != 0;
+	int bus_dead[4] = { 0 };
+	static char status[48];
+	if (safe) log_info(LS_GCREMOTE, "started with B held, only the start device is checked");
+	for (int pass = 0; pass < 2; pass++)                 /* FlippyDrive and SD cards first, then memory cards (probe_block needs them in that order) */
+		for (int i = 0; i < NDEV; i++) {
+			int kind = devices[i].kind;
+			if (pass == 0 ? !(kind == DEV_FLIPPY || kind == DEV_FAT) : kind != DEV_MEMCARD) continue;
+			if (safe && i != launch_dev) continue;
+			if (bus_dead[probe_bus(i)]) { dev_dead[i] = 1; continue; }
+			if (i != 0 && probe_block(i)) continue;
+			snprintf(status, sizeof(status), "Checking %s  B:skip", devices[i].folder);
+			status_text = status;
+			draw_screen();
+			atomic_store(&probe_res[i], 0);
+			/* its own thread, collected again when it is done: libogc2 has only 16 threads (start_thread's never end) */
+			lwp_t th = LWP_THREAD_NULL;
+			void *stk = memalign(32, 64 * 1024);
+			if (!stk || LWP_CreateThread(&th, probe_one, (void *)(intptr_t)i, stk, 64 * 1024, 50) != 0) {
+				free(stk);
+				stk = NULL;
+				probe_one((void *)(intptr_t)i);
+			}
+			u32 t0 = now_ms(), limit = (i == 0 || i == 6) ? 10000 : 8000;
+			int skipped = 0;
+			while (!atomic_load(&probe_res[i])) {
+				PAD_ScanPads();
+				u32 down = PAD_ButtonsDown(0);
+				if (down & PAD_BUTTON_START) do_action(ACT_EXIT);
+				if ((down & PAD_BUTTON_B) || now_ms() - t0 > limit) { skipped = 1; break; }
+				usleep(10000);
+			}
+			if (!skipped && stk) { LWP_JoinThread(th, NULL); free(stk); }
+			if (skipped) {                                /* its thread and stack stay: the check may still be running */
+				dev_dead[i] = 1;
+				bus_dead[probe_bus(i)] = 1;              /* its check may still hold the bus: leave the other devices on it alone */
+				if (i == 0) dev_dead[6] = 1;
+				log_err(devices[i].folder, "did not answer, skipped until the next start");
+				continue;
+			}
+			devices[i].mounted = atomic_load(&probe_res[i]) == 1;
+		}
+	last_rescan = gettime();
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	dev_order_build();
@@ -3950,7 +4032,11 @@ int main(int argc, char **argv)
 		if (launch_dev >= 0 && plen) snprintf(launch_text, sizeof(launch_text), "/%s%s%s", devices[launch_dev].folder, a0[plen] == '/' ? "" : "/", a0 + plen);
 		else snprintf(launch_text, sizeof(launch_text), "%s", a0);
 	}
+#ifdef GCREMOTE_HOST
 	probe_devices();
+#else
+	probe_devices_guarded();
+#endif
 	{
 		int n = 0;
 		for (int i = 0; i < NDEV; i++)                            /* what the first look found: one line per device, like a card put in later */
@@ -3958,10 +4044,18 @@ int main(int argc, char **argv)
 		if (!n) log_info(LS_GCREMOTE, "no storage device found");
 	};
 
+	status_text = "Reading settings";                   /* every step names itself: a hang shows where (8 Dec 2026) */
+	draw_screen();
 	conf_init();
+	status_text = "Setting the video mode";
+	draw_screen();
 	video_apply(1);
+	status_text = "Checking for updates";
+	draw_screen();
 	update_startup();
-	devices[DVD_DEV].mounted = cfg.disc && !devices[6].mounted && dvd_hw_present();
+	status_text = "Checking the disc drive";
+	draw_screen();
+	devices[DVD_DEV].mounted = cfg.disc && !devices[6].mounted && !dev_dead[0] && !dev_dead[6] && dvd_hw_present();
 	if (devices[DVD_DEV].mounted) dvd_check_media();
 	int read_sectors = cfg.sd_sectors ? cfg.sd_sectors : 64;
 	if (read_sectors != sd_page_sectors) {                 /* mount conservatively before config.ini, then try the requested size */
