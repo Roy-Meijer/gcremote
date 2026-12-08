@@ -2561,6 +2561,7 @@ static void site_devices(session *s)
 			continue;
 		}
 		if (!devices[i].mounted && probe_block(i)) { reply(s, " %s (%s): %s", devices[i].folder, devices[i].label, probe_block(i)); continue; }
+		if (dev_dead[i]) { reply(s, " %s (%s): not looked at, it did not answer when gcremote started", devices[i].folder, devices[i].label); continue; }
 		ST_LOCK();
 		DISC_INTERFACE *io = devices[i].iface();
 		int mounted = devices[i].mounted;
@@ -2612,16 +2613,17 @@ static void site_devices(session *s)
 		}
 		if (!mounted) {
 			static u8 big[64 * 512] ATTRIBUTE_ALIGN(32);
+			int ok_at[6], m;
 			ST_LOCK();
-			for (int n = 2; n <= 64; n *= 2) {
+			for (int n = 2, k = 0; n <= 64; n *= 2, k++) {
 				DCInvalidateRange(big, n * 512);
-				int ok = io->readSectors(io, first_start ? first_start : 0, n, big);
-				reply(s, "   read %d sectors at once: %s", n, ok ? "ok" : "failed");
+				ok_at[k] = io->readSectors(io, first_start ? first_start : 0, n, big);
 			}
-			int m = fat_try_mount(i);
+			m = fat_try_mount(i);
 			if (m) devices[i].mounted = 1;
+			ST_UNLOCK();                                 /* the answers go out after the lock is given back: a client that stops reading cannot hold the devices */
+			for (int n = 2, k = 0; n <= 64; n *= 2, k++) reply(s, "   read %d sectors at once: %s", n, ok_at[k] ? "ok" : "failed");
 			reply(s, "   mount attempt now: %s", m ? "worked, the device is available" : "failed");
-			ST_UNLOCK();
 		}
 	}
 #endif
@@ -4088,6 +4090,13 @@ static void *background_thread(void *arg)
 	while (!quitting) {
 		gba_retry_refresh();
 		dvd_probe_idle();
+		/* Looking for swapped cards and replacing the running file are slow and may stop on a device that does not answer: here, not on the
+		 * main thread, which keeps the TV and the START button going */
+		if (diff_msec(last_rescan, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {
+			x_rescan(0);                         /* swapped cards show up without anyone listing / */
+			ST_UNLOCK();
+		}
+		update_tick();
 		if (cfg.clock_sync && (s32)(now_ms() - next_clock) >= 0)
 			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
 		if (tz_retry_at && (s32)(now_ms() - tz_retry_at) >= 0) tz_retry();      /* the time zone lookup failed: once a minute until it works */
@@ -4315,9 +4324,13 @@ int main(int argc, char **argv)
 	int read_sectors = cfg.sd_sectors ? cfg.sd_sectors : 64;
 	if (read_sectors != sd_page_sectors) {                 /* mount conservatively before config.ini, then try the requested size */
 		sd_page_sectors = read_sectors;
+		static char remount_status[64];
 		ST_LOCK();
 		for (int i = 1; i < NDEV; i++) {
 			if (devices[i].kind != DEV_FAT || !devices[i].mounted) continue;
+			snprintf(remount_status, sizeof(remount_status), "Reading %s with %d sectors at a time", devices[i].folder, read_sectors);   /* a card that fails with the bigger size is tried again: the TV says where it is */
+			status_text = remount_status;
+			draw_screen();
 			fat_unmount_all(i);
 			devices[i].mounted = fat_try_mount(i);
 		}
@@ -4469,7 +4482,6 @@ int main(int argc, char **argv)
 		if (tv_update_ask && now_ms() - tv_update_ask_since >= 10000) { tv_update_ask = 0; draw_screen(); }      /* 10 seconds without the second A cancel the ask */
 		vconfirm_tick();
 #endif
-		update_tick();
 		{
 			static u64 video_checked;
 			if (diff_msec(video_checked, gettime()) >= 250) {     /* the digital AV port plugged in or out */
@@ -4478,10 +4490,6 @@ int main(int argc, char **argv)
 				video_apply(0);
 				if (rmode != was) draw_screen();
 			}
-		}
-		if (diff_msec(last_rescan, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {
-			x_rescan(0);                         /* swapped cards show up without anyone listing / */
-			ST_UNLOCK();
 		}
 		if (pending_action) do_action(pending_action);
 	}

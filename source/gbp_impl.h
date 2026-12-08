@@ -31,27 +31,35 @@ static int gbp_detect(u8 *control_out)
 #endif
 }
 
-/* gbp debug: raw register dumps */
+/* gbp debug: raw register dumps. The registers are read into a buffer under the lock and shown after it is given back: a client that
+ * stops reading cannot hold the devices. */
 static void gbp_debug(term *t)
 {
 #ifdef GCREMOTE_HOST
 	term_puts(t, "not in the test build\n");
 #else
-	static u8 back[32] ATTRIBUTE_ALIGN(32);
+	static u8 back[8][32] ATTRIBUTE_ALIGN(32);
 	static const u8 regs[] = { 0x10, 0x14, 0x15, 0x19, 0x1c, 0x1d, 0x11, 0x18 };
 	ST_LOCK();
+	for (unsigned r = 0; r < sizeof(regs); r++) gbp_dma(0, regs[r], back[r]);
+	ST_UNLOCK();
 	for (unsigned r = 0; r < sizeof(regs); r++) {
-		gbp_dma(0, regs[r], back);
 		term_printf(t, "reg 0x%02x:", regs[r]);
-		for (int i = 0; i < 32; i++) term_printf(t, " %02x", back[i]);
+		for (int i = 0; i < 32; i++) term_printf(t, " %02x", back[r][i]);
 		term_puts(t, "\n");
 	}
-	ST_UNLOCK();
 #endif
+}
+
+/* the cartridge worker is using the Player (a save change, a ROM read): the shell does not touch its registers meanwhile */
+static int gba_worker_busy(void)
+{
+	return gba_dumping || gba_changing || gba_want_dump || atomic_load(&gba_req.state);
 }
 
 static void cmd_gbp(term *t, int argc, char **argv)
 {
+	if (gba_worker_busy()) { term_err(t, "The cartridge reader is busy: try again when it is done.\n"); return; }
 	if (argc > 1 && !strcmp(argv[1], "debug")) { gbp_debug(t); return; }
 	u8 ctl = 0;
 	if (!gbp_detect(&ctl)) { term_err(t, "No Game Boy Player found.\n"); return; }
