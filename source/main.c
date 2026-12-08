@@ -661,18 +661,23 @@ static int fat_card_answers(int dev, DISC_INTERFACE *io)
 #ifndef GCREMOTE_HOST
 static void serial1_check(void);
 #endif
-static void x_rescan(int force)
+/* removed_only: the quick half for the main thread (x_check_removed), which runs while the background thread is busy for minutes
+ * (a PC backup, the disc checks, an update): cards that were taken out or swapped are let go, so nothing is written through the old
+ * card's state onto a new one. Finding and mounting cards, the disc and starting a sick card again stay with the full look. */
+static void x_rescan_mode(int force, int removed_only)
 {
 	u64 now = gettime();
-	if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
-	last_rescan = now;
+	if (!removed_only) {
+		if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
+		last_rescan = now;
+	}
 	if (atomic_load(&late_probes) > 0) return;     /* a check of the start still runs on some device: nothing is mounted or taken away meanwhile */
 #ifndef GCREMOTE_HOST
 	serial1_check();
 #endif
 	static int retried_shown[3];
 	static u64 retried_at;
-	for (int s = 0; s < 3; s++) {
+	for (int s = 0; s < 3 && !removed_only; s++) {
 		int n = atomic_load(&sd_retried[s]);
 		if (n != retried_shown[s] && (!retried_at || diff_msec(retried_at, now) >= 30000)) {
 			log_info(s == 0 ? DEVN_SDCARD_A : s == 1 ? DEVN_SDCARD_B : DEVN_SDCARD_SP2, n == 1 ? "%d read or write worked on a second try" : "%d reads or writes worked on a second try", n);
@@ -685,6 +690,7 @@ static void x_rescan(int force)
 		if (dev_handles[i] || (network_busy && (i == 1 || i == 4 || !strcmp(devices[i].folder, DEVN_MMCE_A)))) continue;
 		if (devices[i].kind == DEV_GBA || probe_block(i) || dev_dead[i]) continue;
 		if (devices[i].kind == DEV_DVD) {
+			if (removed_only) continue;
 #ifdef GCREMOTE_HOST
 			devices[i].mounted = cfg.disc && !devices[6].mounted && dvd_hw_present();
 #endif
@@ -695,7 +701,7 @@ static void x_rescan(int force)
 			int present = CARD_Probe(i == 4 ? 0 : 1) > 0;
 			int swapped = devices[i].mounted && atomic_exchange(&mc_detached[mc_chan(i)], 0);     /* taken out and put back before this look */
 			if (devices[i].mounted && (!present || swapped)) { mc_unmount(i); devices[i].mounted = 0; log_info(devices[i].folder, "removed"); }
-			if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].folder, "found"); }
+			if (!removed_only && !devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].folder, "found"); }
 			continue;
 		}
 		DISC_INTERFACE *io = devices[i].iface();
@@ -713,7 +719,8 @@ static void x_rescan(int force)
 				devices[i].mounted = 0;
 				fat_only8[i] = 0;
 				log_info(devices[i].folder, "removed");
-			} else if (fat_sick[i] || (force && !root_opens(i))) {   /* stuck after an error: start the card again */
+			} else if (removed_only) continue;
+			else if (fat_sick[i] || (force && !root_opens(i))) {   /* stuck after an error: start the card again */
 				fat_unmount_all(i);
 #ifndef GCREMOTE_HOST
 				if (io) io->shutdown(io);
@@ -728,7 +735,7 @@ static void x_rescan(int force)
 				else log_err(devices[i].folder, "error, started again, still not readable");
 			}
 			fat_sick[i] = 0;
-		} else {
+		} else if (!removed_only) {
 			u8 was = fat_unformatted[i];
 			if (!force && was && io && io->isInserted(io)) continue;
 			if (fat_try_mount(i)) {
@@ -738,6 +745,8 @@ static void x_rescan(int force)
 		}
 	}
 }
+static void x_rescan(int force) { x_rescan_mode(force, 0); }
+static void x_check_removed(void) { x_rescan_mode(0, 1); }
 
 /* Split a normalized FTP path ("/sdcard-a/Games/x") into device + device path ("/Games/x").
  * Returns device index, -1 for the root "/", -2 for an unknown/unmounted device. */
@@ -4086,6 +4095,7 @@ static void dvd_probe_idle(void)
 }
 
 /* Names, the clock, backups and idle media checks share one background thread. */
+static int bg_running;                     /* the background thread started: it does the full rescan, the main thread only x_check_removed */
 static void *background_thread(void *arg)
 {
 	s32 nb = cfg.netbios ? udp_open(NBNS_PORT) : -1;
@@ -4403,7 +4413,7 @@ int main(int argc, char **argv)
 	if (cfg.ssh) ssh_start();
 	if (cfg.smb) smb_start();
 	flippy_index_warming = devices[0].mounted;
-	start_thread(&th, background_thread, NULL, 256 * 1024, "the background work");        /* HTTPS (update check and install) needs as much as an SSH worker */
+	bg_running = !start_thread(&th, background_thread, NULL, 256 * 1024, "the background work");        /* HTTPS (update check and install) needs as much as an SSH worker */
 	log_info(LS_SERVICES, "FTP %s, SSH %s, SMB %s", cfg.ftp ? "on" : "off", cfg.ssh ? "on" : "off", cfg.smb ? "on" : "off");
 	if (cfg.remote_pad) log_info(LS_REMOTE_PAD, "on");
 
@@ -4513,6 +4523,17 @@ int main(int argc, char **argv)
 				GXRModeObj *was = rmode;
 				video_apply(0);
 				if (rmode != was) draw_screen();
+			}
+		}
+		{
+			/* Cards taken out or swapped are let go here even while the background thread is busy with something slow; it
+			 * finds and mounts cards. Without that thread the whole look runs here. */
+			static u64 removed_checked;
+			if (diff_msec(removed_checked, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {
+				removed_checked = gettime();
+				if (bg_running) x_check_removed();
+				else x_rescan(0);
+				ST_UNLOCK();
 			}
 		}
 		if (pending_action) do_action(pending_action);
