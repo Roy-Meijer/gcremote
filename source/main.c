@@ -462,10 +462,9 @@ static void mc_unmount(int dev);
 static const char *status_text = "Starting";
 static int dev_dead[NDEV];
 /* Start checks (probe_devices_guarded, console only): a bus where a check was given up and may still hold it is "hung" (nothing is sent over the
- * DVD interface or the EXI channel then), late_probes counts such checks that still run (the rescan mounts nothing meanwhile),
+ * DVD interface or the EXI channel then, and every device on it is dead), late_on_bus counts such checks that still run by bus,
  * probe_incomplete says what the first look found may be less than what is there (no settings are made then, see conf_init). */
 static int bus_hung[5];                    /* by probe_bus: 0 slot A, 1 slot B, 2 serial port 2, 3 the DVD interface */
-static atomic_int late_probes;
 static atomic_int late_on_bus[5];
 static int probe_incomplete;
 
@@ -671,7 +670,7 @@ static void x_rescan_mode(int force, int removed_only)
 		if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
 		last_rescan = now;
 	}
-	if (atomic_load(&late_probes) > 0) return;     /* a check of the start still runs on some device: nothing is mounted or taken away meanwhile */
+	/* a check of the start that still runs holds only its own bus: every device on that bus is dev_dead (probe_mark_bus_dead) and skipped below */
 #ifndef GCREMOTE_HOST
 	serial1_check();
 #endif
@@ -4226,7 +4225,7 @@ static void *background_thread(void *arg)
  *
  * A skipped check may still run: its thread is let go (detached, its stack stays), the device and every other device
  * on the same bus are marked dead (nothing touches them again, not even the rescan), and when the check ends by itself
- * it undoes what it mounted (probe_one). While one still runs the rescan mounts nothing, and the network waits when
+ * it undoes what it mounted (probe_one). While one still runs the rescan leaves its bus alone, and the network waits when
  * the adapter's bus is the one that hangs. */
 static atomic_int probe_res[NDEV];         /* 0 still checking, 1 found, 2 not found, 3 given up by the start (the thread cleans up) */
 static atomic_uint probe_drive_date;       /* what the disc interface answered at start (di_take_back), 0 = nothing */
@@ -4250,7 +4249,14 @@ static void serial1_check(void)
 
 static void probe_mark_bus_dead(int bus)
 {
-	for (int k = 0; k < NDEV; k++) if (probe_bus(k) == bus && bus < 4) dev_dead[k] = 1;
+	for (int k = 0; k < NDEV; k++) {
+		if (probe_bus(k) != bus || bus >= 4) continue;
+		dev_dead[k] = 1;
+		if (devices[k].mounted) {      /* found before the bus hung: its reads would wait on the bus with st_lock held. Let go without touching the bus (no unmount, no flush) */
+			devices[k].mounted = 0;
+			log_warn(devices[k].folder, "not used until the next start, a device on the same bus did not answer");
+		}
+	}
 }
 
 /* a check that was given up and ended by itself: what it mounted is taken away again, the device stays dead */
@@ -4282,7 +4288,6 @@ static void *probe_one(void *arg)
 	if (!atomic_compare_exchange_strong(&probe_res[i], &expect, ok ? 1 : 2)) {     /* the start gave up on this check */
 		if (ok) probe_undo_late(i);
 		atomic_fetch_sub(&late_on_bus[probe_bus(i)], 1);
-		atomic_fetch_sub(&late_probes, 1);
 	}
 	return NULL;
 }
@@ -4356,7 +4361,6 @@ static void probe_devices_guarded(void)
 				} else maybe_draw();
 			}
 			if (skipped) {                                /* its thread and stack stay: the check may still be running */
-				atomic_fetch_add(&late_probes, 1);
 				atomic_fetch_add(&late_on_bus[probe_bus(i)], 1);
 				LWP_DetachThread(th);
 				probe_incomplete = 1;
