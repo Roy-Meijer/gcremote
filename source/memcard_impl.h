@@ -21,8 +21,11 @@ static int mc_inited;
 static int mc_chan(int dev) { return devices[dev].name[2] == 'a' ? 0 : 1; }
 
 /* CARD_Mount waits for ever when the card never finishes (a locked card, a DSP that does not answer): started here
- * and waited for a limited time. A mount that is cut off is undone; the work area stays, the library may still write to it. */
+ * and waited for a limited time. A mount that is cut off is undone; the work area stays, the library may still write to it,
+ * and the slot is left alone until the next start (its callbacks may still run and hold the bus: a second mount would
+ * start on top of them). */
 #define MC_MOUNT_MS 6000
+#define MC_MOUNT_TIMEOUT (-1000)
 /* the library calls this (from the interrupt) when the card is taken out: a swap quicker than the rescan is noticed by it, the
  * slot would still look the same (a card in it, the same size) */
 static void mc_detach_cb(s32 chn, s32 result) { (void)result; if (chn >= 0 && chn < 2) atomic_store(&mc_detached[chn], 1); }
@@ -37,7 +40,7 @@ static int mc_mount_bounded(int chn, void *work)
 	if (r < 0) return r;
 	u32 t0 = now_ms();
 	while ((r = CARD_GetErrorCode(chn)) == CARD_ERROR_BUSY) {
-		if ((u32)(now_ms() - t0) >= MC_MOUNT_MS) { CARD_Unmount(chn); return CARD_ERROR_BUSY; }
+		if ((u32)(now_ms() - t0) >= MC_MOUNT_MS) { CARD_Unmount(chn); return MC_MOUNT_TIMEOUT; }
 		usleep(5000);
 	}
 	return r;
@@ -54,6 +57,11 @@ static int mc_try_mount(int dev)
 	s32 mem = 0, sect = 0;
 	if (CARD_ProbeEx(chn, &mem, &sect) < 0) return 0;
 	int r = mc_mount_bounded(chn, mc_work[chn]);
+	if (r == MC_MOUNT_TIMEOUT) {
+		dev_dead[dev] = 1;
+		{ char tm[24]; log_err(MC_FOLDER(chn), "did not finish mounting in %s, left alone until the next start", fmt_time(tm, MC_MOUNT_MS)); }
+		return 0;
+	}
 	if (r != CARD_ERROR_READY && r != CARD_ERROR_BROKEN && r != CARD_ERROR_ENCODING) return 0;
 	return 1;
 }
