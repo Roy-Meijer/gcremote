@@ -160,6 +160,18 @@ if m.returncode == 0:
 else:
     print("(kernel SMB mount not available here, skipped:", m.stderr.decode().strip()[:100], ")")
 
+# the end of files just under 4 GiB (the 32 bit limit is checked after the read is cut at the end of the file): libsmb2 reads at an offset
+HERE = os.path.dirname(os.path.abspath(__file__))
+PR = os.path.join(W, "smb_pread")
+b = subprocess.run(["gcc", "-O1", "-I", os.path.join(HERE, "..", "lib", "libsmb2", "include"), os.path.join(HERE, "smb_pread.c"), os.path.join(HERE, "libsmb2_host.a"), "-o", PR], capture_output=True)
+check("smb_pread builds", b.returncode == 0, b.stderr)
+for size, off, want in ((2**32 - 1000, 2**32 - 1000 - 300, "300"), (2**32 - 1, 2**32 - 1 - 100, "100"), (2**32 - 1, 2**32 - 300000, "65536")):
+    with open(os.path.join(SDA, "edge4g.bin"), "wb") as fh: fh.truncate(size)      # sparse: no room taken
+    p = subprocess.run([PR, "127.0.0.1:" + PORT, "gamecube", D.SDCARD_A + "/edge4g.bin", str(off), "65536"], capture_output=True, timeout=60)
+    got = p.stdout.decode(errors="replace").strip()
+    check("read near the end of a file of 4 GiB - %d: %s bytes" % (2**32 - size, want), got == want, (got, p.stderr))
+os.remove(os.path.join(SDA, "edge4g.bin"))
+
 # clients that vanish without closing: once the 4 places are full, the longest silent one makes room
 import socket
 ghosts = []

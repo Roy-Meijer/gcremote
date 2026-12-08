@@ -678,8 +678,8 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 	if (req->offset >= h->size) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_END_OF_FILE);
 	u32 len = req->length;
 	if (len > SMB_IO_MAX) len = SMB_IO_MAX;
-	if (req->offset + len > 0x100000000ULL) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INVALID_PARAMETER);   /* the device calls take 32 bit offsets: never read the wrong place */
 	if (req->offset + len > h->size) len = h->size - req->offset;
+	if (req->offset + len > 0x100000000ULL) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INVALID_PARAMETER);   /* the device calls take 32 bit offsets: never read the wrong place */
 	u8 *buf = NULL;
 	if (h->ra_pending && h->ra_off == req->offset && h->ra_len == len) {        /* read ahead already */
 		h->ra_pending = 0;
@@ -694,11 +694,12 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 		if (!buf) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INSUFFICIENT_RESOURCES);
 		if (v_read(&h->vf, buf, len, (u32)req->offset)) { free(buf); return smb_fail(smb2, SMB2_READ, SMB2_STATUS_UNEXPECTED_IO_ERROR); }
 	}
-	u64 next = req->offset + len;
-	if (h->mode == 1 && devices[h->vf.dev].kind != DEV_FLIPPY &&
-	    next < h->size && atomic_load(&smb_ra_active) < SMB_RA_MAX && (h->ra_buf = memalign(32, (len + 31) & ~31))) {
+	u64 next = req->offset + len, ra_len = next + len > h->size ? h->size - next : len;
+	/* no read ahead on a cartridge (its reads are done by the caller, the answer would wait for two) nor past 4 GiB */
+	if (h->mode == 1 && devices[h->vf.dev].kind != DEV_FLIPPY && devices[h->vf.dev].kind != DEV_GBA &&
+	    next < h->size && next + ra_len <= 0x100000000ULL && atomic_load(&smb_ra_active) < SMB_RA_MAX && (h->ra_buf = memalign(32, (len + 31) & ~31))) {
 		h->ra_off = (u32)next;
-		h->ra_len = next + len > h->size ? (u32)(h->size - next) : len;
+		h->ra_len = (u32)ra_len;
 		aio_start(&h->ra, &h->vf, h->ra_buf, h->ra_len, h->ra_off, 0);
 		atomic_fetch_add(&smb_ra_active, 1);
 		h->ra_pending = 1;
