@@ -1344,6 +1344,39 @@ static int vmc_add_folders(const char *path, dirlist *dl)
 	return 0;
 }
 
+/* FTP uploads of a whole file on an SD card or the FlippyDrive go to <name>.gcremote-part next to the target and are only
+ * renamed over it when everything arrived (cmd_stor). The ones being written are kept here (under st_lock); listings never
+ * show such a file, and one that is not being written is left over from an upload that did not finish and is deleted. */
+#define PART_SUFFIX ".gcremote-part"
+#define PART_SLOTS (MAX_SESSIONS + 1)
+static char part_busy[PART_SLOTS][PATH_MAX_LEN];
+
+static int part_is_busy(const char *part)
+{
+	for (int i = 0; i < PART_SLOTS; i++) if (part_busy[i][0] && !strcasecmp(part_busy[i], part)) return 1;
+	return 0;
+}
+
+static int part_leaf(const char *name)
+{
+	size_t n = strlen(name), k = sizeof(PART_SUFFIX) - 1;
+	return n > k && !strcasecmp(name + n - k, PART_SUFFIX);
+}
+
+/* after a listing of path on an SD card or the FlippyDrive: the part files leave the list, the ones nobody writes are deleted */
+static void x_parts_sweep(int dev, const char *path, dirlist *dl)
+{
+	int j = 0;
+	for (int i = 0; i < dl->n; i++) {
+		if (dl->e[i].isdir || dl->e[i].synthetic || !part_leaf(dl->e[i].name)) { dl->e[j++] = dl->e[i]; continue; }
+		char full[PATH_MAX_LEN];
+		if (snprintf(full, sizeof(full), "%s%s%s", path, path[strlen(path) - 1] == '/' ? "" : "/", dl->e[i].name) < (int)sizeof(full) && !part_is_busy(full)
+		    && !x_delete(full))
+			log_info(devices[dev].folder, "deleted %s, left by an upload that did not finish", full);
+	}
+	dl->n = j;
+}
+
 static int x_listdir(const char *path, dirlist *dl)
 {
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
@@ -1380,6 +1413,7 @@ static int x_listdir(const char *path, dirlist *dl)
 
 	if (devices[dev].kind == DEV_FLIPPY) {
 		int r = flippy_list_cached(rest, dl);
+		if (!r) x_parts_sweep(dev, path, dl);
 		return r ? r : vmc_add_folders(path, dl);
 	}
 
@@ -1405,6 +1439,7 @@ static int x_listdir(const char *path, dirlist *dl)
 		if (dirlist_add(dl, de->d_name, isdir, size, y, m, d) < 0) fail = 1;
 	}
 	closedir(dir);
+	if (!fail) x_parts_sweep(dev, path, dl);
 	return fail ? -1 : vmc_add_folders(path, dl);
 }
 
@@ -1883,6 +1918,26 @@ static int path_rename_same_dev(const char *from, const char *to)
 	return r;
 }
 
+/* from takes the name of the file to on the same device: to is put aside first and only deleted when from has its name, so a
+ * failure never loses it (it is put back). to need not exist. 0 or a reason */
+static int path_replace_same_dev(const char *from, const char *to)
+{
+	char aside[PATH_MAX_LEN];
+	int r;
+	if (snprintf(aside, sizeof(aside), "%s.gcremote-replaced", to) >= (int)sizeof(aside)) return FLIPPY_RESULT_INVALID_NAME;
+	ST_LOCK();
+	if (!v_exists(to)) r = path_rename_same_dev(from, to);
+	else {
+		if (v_exists(aside)) v_delete(aside);                               /* what an earlier failure left */
+		if (!(r = path_rename_same_dev(to, aside))) {
+			if ((r = path_rename_same_dev(from, to))) path_rename_same_dev(aside, to);
+			else v_delete(aside);
+		}
+	}
+	ST_UNLOCK();
+	return r;
+}
+
 /* what stops a rename of from to to whatever is at the target (the checks of do_rename that come before it looks at the target) */
 static int rename_refusal(const char *from, const char *to)
 {
@@ -1912,7 +1967,7 @@ static int do_rename_replace(session *s, const char *from, const char *to)
 	if (td < 0 || devices[td].kind > DEV_FAT || v_isdir(to)) return FLIPPY_RESULT_EXIST;
 	const char *base = strrchr(to, '/');
 	if (base && strchr(base, '~')) return FLIPPY_RESULT_EXIST;              /* it may be the short name of the source itself: not touched */
-	char aside[PATH_MAX_LEN + 24];
+	char aside[PATH_MAX_LEN];                                               /* split_path copies its device path into PATH_MAX_LEN */
 	if (snprintf(aside, sizeof(aside), "%s.gcremote-replaced", to) >= (int)sizeof(aside)) return FLIPPY_RESULT_INVALID_NAME;
 	if (v_exists(aside)) v_delete(aside);                                   /* what an earlier failure left */
 	if ((r = path_rename_same_dev(to, aside))) return r;
@@ -2300,24 +2355,40 @@ static void cmd_stor(session *s, const char *arg, int append)
 		if (size > (s64)BIG_LIMIT) r = BIG_RESULT_4GIB;
 		else off = size > 0 ? (u32)size : 0;
 	}
-	/* A file that is replaced on a FAT or FlippyDrive card is emptied when it is opened: the client's data connection is
-	 * waited for first, so a transfer that never starts (a passive port the client cannot reach) leaves the old file as it was.
-	 * Clients connect right after the PASV reply, before they send STOR. */
-	s32 d = -1;
-	if (!r && !append && !off && s->pasv >= 0) {
+	/* A whole file on an SD card or the FlippyDrive is written to <name>.gcremote-part next to it and only renamed over the
+	 * target when all of it arrived: a dropped, idle or refused upload leaves the old file as it was. REST and APPE write into
+	 * the file itself. Memory cards and cartridges have their own buffered upload. */
+	char part[PATH_MAX_LEN];
+	int part_slot = -1;
+	if (!r && !append && !off) {
 		char rest2[PATH_MAX_LEN];
+		ST_LOCK();
 		int dv = split_path(path, rest2);
-		if (dv >= 0 && (devices[dv].kind == DEV_FLIPPY || devices[dv].kind == DEV_FAT) && v_filesize(path) > 0) {
-			d = accept_data(s);
-			if (d < 0) { reply(s, "425 No data connection, the file was not changed"); return; }
+		const char *leaf = strrchr(path, '/');
+		if (dv >= 0 && (devices[dv].kind == DEV_FLIPPY || devices[dv].kind == DEV_FAT) && strcmp(rest2, "/") && !v_is_virtual(path) && !x_isdir(path)
+		    && snprintf(part, sizeof(part), "%s" PART_SUFFIX, path) < (int)sizeof(part) && leaf && strlen(leaf + 1) + sizeof(PART_SUFFIX) - 1 <= 255) {
+			if (part_is_busy(part)) r = FLIPPY_RESULT_LOCKED;              /* the same file is being uploaded by another client */
+			else for (int i = 0; i < PART_SLOTS && part_slot < 0; i++)
+				if (!part_busy[i][0]) { part_slot = i; snprintf(part_busy[i], sizeof(part_busy[i]), "%s", part); }
 		}
+		ST_UNLOCK();
 	}
-	if (!r) r = v_open(path, &vf, s->fi, 1, off);
-	if (r) { if (d >= 0) net_close(d); if (r == GBA_RESULT_INUSE) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); } else reply(s, "550 Cannot create file: %s", reason_text(r)); close_pasv(s); return; }
+	if (!r) r = v_open(part_slot >= 0 ? part : path, &vf, s->fi, 1, off);
+	if (r) {
+		if (part_slot >= 0) { ST_LOCK(); part_busy[part_slot][0] = 0; ST_UNLOCK(); }
+		if (r == GBA_RESULT_INUSE) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); } else reply(s, "550 Cannot create file: %s", reason_text(r));
+		close_pasv(s);
+		return;
+	}
 
 	reply(s, "150 Ready to receive %s", path);
-	if (d < 0) d = accept_data(s);
-	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
+	s32 d = accept_data(s);
+	if (d < 0) {
+		v_close(&vf);
+		if (part_slot >= 0) { v_delete(part); ST_LOCK(); part_busy[part_slot][0] = 0; ST_UNLOCK(); }
+		reply(s, "425 No data connection");
+		return;
+	}
 
 	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
@@ -2370,10 +2441,17 @@ static void cmd_stor(session *s, const char *arg, int append)
 	}
 	c0 = gettime();
 	if (fail && buffered_card_upload(&vf)) vf.virtual_failed = 1;
-	int cr = v_close(&vf);
+	int cr = v_close(&vf), pr = 0;
+	if (part_slot >= 0) {
+		if (fail || cr || (pr = path_replace_same_dev(part, path))) v_delete(part);    /* the old file stays as it was */
+		ST_LOCK();
+		part_busy[part_slot][0] = 0;
+		ST_UNLOCK();
+	}
 	card_ms += diff_msec(c0, gettime());
 	net_close(d);
 	xfer_end(xf);
+	if (pr) { log_c_err(s, "%s %s failed: the new file could not take the old one's place (%s)", LV_UPLOAD, path, reason_text(pr)); reply(s, "451 Could not replace the file: %s", reason_text(pr)); return; }
 	if (cr > 0 && !fail) { char rb[200]; log_c(s, "%s %s failed: %s", LV_UPLOAD, path, upload_reason(cr)); reply(s, "550 %s", refusal_text(rb, cr)); return; }
 	if (cr && !fail) fail = 2;
 	if (too_big) log_c_err(s, "%s %s failed: %s", LV_UPLOAD, path, reason_text(BIG_RESULT_4GIB));

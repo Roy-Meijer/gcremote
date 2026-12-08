@@ -343,6 +343,8 @@ def test_robustness():
     close()
     f = connect()
     check("server alive after abandoned upload", f.voidcmd("NOOP").startswith("200"))
+    t0 = time.time()                          # the file gets its name when the server has taken the end of the upload
+    while not os.path.exists(disk(D.FLIPPY, "t1/abandoned.bin")) and time.time() - t0 < 10: time.sleep(0.1)
     f.delete(("/" + D.FLIPPY + "/t1/abandoned.bin"))
     f.quit()                                  # one client at a time
 
@@ -540,15 +542,68 @@ def test_big_files(f):
             if os.path.exists(p): os.remove(p)
 
 
+PART = ".gcremote-part"
+
+
+def wait_gone(p, secs=10):
+    t0 = time.time()
+    while os.path.exists(p) and time.time() - t0 < secs: time.sleep(0.1)
+    return not os.path.exists(p)
+
+
 def test_stor_without_data_connection(f):
-    """a replaced file is only emptied once the client's data connection is there: a transfer that never starts leaves the old file"""
+    """a replaced file is only changed when the whole upload arrived: a transfer that never starts leaves the old file"""
     path = "/" + D.SDCARD_A + "/keep_me.bin"
     put(f, path, b"the old content")
     f.sendcmd("PASV")                                    # the port is open, nobody connects to it
-    try: f.sendcmd("STOR " + path); check("STOR without a data connection is answered 4xx", False)
+    try:
+        r = f.sendcmd("STOR " + path)
+        if r.startswith("150"): f.getresp()
+        check("STOR without a data connection is answered 4xx", False)
     except ftplib.error_temp as e: check("STOR without a data connection is answered 4xx", str(e).startswith("425"), str(e))
     check("the old file is untouched", disk_bytes("sda", "keep_me.bin") == b"the old content", disk_bytes("sda", "keep_me.bin"))
+    check("no part file is left", not os.path.exists(disk("sda", "keep_me.bin" + PART)))
     f.delete(path)
+
+
+def test_stor_part_file(f):
+    """STOR writes to <name>.gcremote-part and renames it over the target at the end: a dropped upload keeps the old file"""
+    import struct
+    for dev in (D.SDCARD_A, D.FLIPPY):
+        path = "/" + dev + "/replace_me.bin"
+        old = b"the old content " * 1000
+        put(f, path, old)
+        # a client that resets its data connection in the middle
+        s, cmd, close = raw_session()
+        port = pasv_port(cmd("PASV"))
+        check(dev + ": stor 150", cmd("STOR " + path).startswith("150"))
+        d = socket.create_connection((HOST, port), timeout=10)
+        d.sendall(b"n" * 300000)
+        time.sleep(0.5)
+        check(dev + ": the old file is there while the upload runs", disk_bytes(dev, "replace_me.bin") == old)
+        check(dev + ": the part file is not listed while the upload runs", ("replace_me.bin" + PART) not in names(listing(f, "/" + dev)))
+        check(dev + ": the part file is not deleted by the listing while the upload runs", os.path.exists(disk(dev, "replace_me.bin" + PART)))
+        d.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        d.close()
+        r = cmd()
+        close()
+        check(dev + ": a dropped upload is answered 426", r.startswith("426"), r)
+        check(dev + ": a dropped upload leaves the old file", disk_bytes(dev, "replace_me.bin") == old)
+        check(dev + ": a dropped upload leaves no part file", wait_gone(disk(dev, "replace_me.bin" + PART)))
+        # a complete upload replaces it, nothing is left beside it
+        new = rnd.randbytes(150001)
+        put(f, path, new)
+        check(dev + ": a complete upload replaces the file", disk_bytes(dev, "replace_me.bin") == new)
+        left = [n for n in os.listdir(disk(dev)) if n.startswith("replace_me.bin.")]
+        check(dev + ": nothing is left beside the replaced file", left == [], left)
+        # REST still writes into the file itself
+        put(f, path, b"XYZ", rest=3)
+        check(dev + ": REST writes into the file", disk_bytes(dev, "replace_me.bin") == new[:3] + b"XYZ" + new[6:], len(disk_bytes(dev, "replace_me.bin") or b""))
+        f.delete(path)
+        # a part file left by an upload that did not finish is not listed and is deleted when its folder is listed
+        with open(disk(dev, "stale.bin" + PART), "wb") as fh: fh.write(b"half")
+        check(dev + ": a stale part file is not listed", ("stale.bin" + PART) not in names(listing(f, "/" + dev)))
+        check(dev + ": a stale part file is deleted by a listing", wait_gone(disk(dev, "stale.bin" + PART), 2))
 
 
 def test_copy_format(f):
@@ -669,6 +724,7 @@ def main():
     test_copy_format(f)
     test_big_files(f)
     test_stor_without_data_connection(f)
+    test_stor_part_file(f)
     test_hotplug(f)
     f.quit()
     test_sessions()
