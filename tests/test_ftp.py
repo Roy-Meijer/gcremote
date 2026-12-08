@@ -517,6 +517,40 @@ def test_site(f):
     check("alive after refused site commands", f.voidcmd("NOOP").startswith("200"))
 
 
+def test_big_files(f):
+    """files over 4 GiB (device offsets are 32 bit): refused, never read or copied from a wrong place, a move keeps the source"""
+    big = disk("sda", "big5g.bin")
+    with open(big, "wb") as h: h.truncate(5 * 1024 ** 3)
+    try:
+        refused("RETR of a file over 4 GiB is refused", lambda: get(f, ("/" + D.SDCARD_A + "/big5g.bin")))
+        try: f.sendcmd("REST 5000000000"); check("REST beyond 4 GiB is refused", False)
+        except ftplib.error_perm as e: check("REST beyond 4 GiB is refused", str(e).startswith("501"), str(e))
+        check("REST inside 4 GiB is accepted", f.sendcmd("REST 100").startswith("350"))
+        f.sendcmd("REST 0")
+        refused("APPE to a file over 4 GiB is refused", lambda: f.storbinary(("APPE /" + D.SDCARD_A + "/big5g.bin"), io.BytesIO(b"x")))
+        f.sendcmd(("SITE CPFR /" + D.SDCARD_A + "/big5g.bin"))
+        refused("a copy of a file over 4 GiB is refused", lambda: f.sendcmd(("SITE CPTO /" + D.FLIPPY + "/big_copy.bin")))
+        check("no part of it was copied", not os.path.exists(disk(D.FLIPPY, "big_copy.bin")))
+        refused("a move of a file over 4 GiB is refused", lambda: f.rename(("/" + D.SDCARD_A + "/big5g.bin"), ("/" + D.FLIPPY + "/big_moved.bin")))
+        check("the source of the refused move is still there", os.path.getsize(big) == 5 * 1024 ** 3)
+        check("session still works", names(listing(f, ("/" + D.SDCARD_A))) != [])
+    finally:
+        os.remove(big)
+        for p in (disk(D.FLIPPY, "big_copy.bin"), disk(D.FLIPPY, "big_moved.bin")):
+            if os.path.exists(p): os.remove(p)
+
+
+def test_stor_without_data_connection(f):
+    """a replaced file is only emptied once the client's data connection is there: a transfer that never starts leaves the old file"""
+    path = "/" + D.SDCARD_A + "/keep_me.bin"
+    put(f, path, b"the old content")
+    f.sendcmd("PASV")                                    # the port is open, nobody connects to it
+    try: f.sendcmd("STOR " + path); check("STOR without a data connection is answered 4xx", False)
+    except ftplib.error_temp as e: check("STOR without a data connection is answered 4xx", str(e).startswith("425"), str(e))
+    check("the old file is untouched", disk_bytes("sda", "keep_me.bin") == b"the old content", disk_bytes("sda", "keep_me.bin"))
+    f.delete(path)
+
+
 def test_copy_format(f):
     data = rnd.randbytes(150001)
     f.mkd(("/" + D.FLIPPY + "/cp"))
@@ -633,6 +667,8 @@ def main():
     test_moves(f)
     test_many(f)
     test_copy_format(f)
+    test_big_files(f)
+    test_stor_without_data_connection(f)
     test_hotplug(f)
     f.quit()
     test_sessions()

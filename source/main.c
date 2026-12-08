@@ -824,6 +824,19 @@ static int vmc_read(vfile *vf, void *buf, u32 len, u32 off);
 static int vmc_open_write(int dev, const char *raw, const char *name, vfile *vf, u32 offset);
 static int vmc_update(int dev, const char *raw, vfile *upload, const char *remove);
 #define MC_RESULT_NO_BACKUP 90         /* refused: the backup copy could not be made */
+#define BIG_RESULT_4GIB 86             /* refused: the file is over 4 GiB, the offsets of the device calls are 32 bit */
+#define BIG_LIMIT 0xFFFFFFFFULL
+#define UPLOAD_IDLE_S 120               /* an FTP upload that sends nothing for this long is dropped */
+
+/* TCP keepalive for the connections that come in on this listening socket (they inherit it): a client that vanished (cable pulled, device
+ * off) is dropped after a while and its session, open files and disc lock are given back. Not set on the accepted socket: libogc2's
+ * setsockopt dereferences a connection that may be gone by then (see the SMB accept in smb_impl.h). */
+static void listener_keepalive(s32 lsock)
+{
+	u32 on = 1;
+	if (lsock >= 0) net_setsockopt(lsock, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+}
+
 /* save writes in progress (memory cards, GBA and Game Boy cartridges): a stop, restart or update waits for them to end */
 #define SAVE_RESULT_STOPPING 99          /* refused: gcremote is stopping or restarting */
 static int save_write_begin(int kind);
@@ -1676,6 +1689,10 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	int fdev = split_path(from, fr), todev = split_path(to, tr);
 	int r = v_open(from, &in, s->fi, 0, 0);
 	if (r) return r;
+	if (in.size > BIG_LIMIT) {                       /* copied by 32 bit offsets: it would stop at 4 GiB and a move would then delete the source */
+		v_close(&in);
+		return BIG_RESULT_4GIB;
+	}
 	if (fdev >= 0 && todev >= 0 && devices[fdev].kind == DEV_DVD && devices[todev].kind == DEV_FLIPPY) {
 		/* the drive is only reachable while no FlippyDrive file is open: write in 1 MB steps */
 		u8 *big = memalign(32, 1 << 20);
@@ -2050,6 +2067,7 @@ static const char *reason_text(int r)
 	case FLIPPY_RESULT_NOT_ENOUGH_CORE: return "out of memory";
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
 	case FLIPPY_RESULT_LOCKED: return "busy";
+	case BIG_RESULT_4GIB: return "files over 4 GiB are not supported";
 	case MC_RESULT_NO_BACKUP: return home_dev() < 0 ? "no writable device for the backup, so nothing was changed" :
 	                                                "could not make a backup of the old save, so nothing was changed";
 	case GBA_RESULT_INUSE: return "another transfer is changing this save, try again when it is done";
@@ -2112,6 +2130,7 @@ static void cmd_retr(session *s, const char *arg)
 	s->rest = 0;
 	int r = join_path(s->cwd, arg, path) < 0 ? FLIPPY_RESULT_INVALID_NAME : v_open(path, &vf, s->fi, 0, 0);
 	if (r) { reply(s, "550 Cannot open file: %s", reason_text(r)); close_pasv(s); return; }
+	if (vf.size > BIG_LIMIT || off > BIG_LIMIT) { v_close(&vf); reply(s, "550 Cannot read file: %s", reason_text(BIG_RESULT_4GIB)); close_pasv(s); return; }
 
 	{ char sz[24]; reply(s, "150 Sending %s (%s)", path, fmt_size(sz, vf.size)); }
 	s32 d = accept_data(s);
@@ -2171,18 +2190,32 @@ static void cmd_stor(session *s, const char *arg, int append)
 	int r = join_path(s->cwd, arg, path) < 0 ? FLIPPY_RESULT_INVALID_NAME : 0;
 	if (!r && append) {                     /* APPE: continue at the current end of the file */
 		s64 size = v_filesize(path);
-		off = size > 0 ? (u32)size : 0;
+		if (size > (s64)BIG_LIMIT) r = BIG_RESULT_4GIB;
+		else off = size > 0 ? (u32)size : 0;
+	}
+	/* A file that is replaced on a FAT or FlippyDrive card is emptied when it is opened: the client's data connection is
+	 * waited for first, so a transfer that never starts (a passive port the client cannot reach) leaves the old file as it was.
+	 * Clients connect right after the PASV reply, before they send STOR. */
+	s32 d = -1;
+	if (!r && !append && !off && s->pasv >= 0) {
+		char rest2[PATH_MAX_LEN];
+		int dv = split_path(path, rest2);
+		if (dv >= 0 && (devices[dv].kind == DEV_FLIPPY || devices[dv].kind == DEV_FAT) && v_filesize(path) > 0) {
+			d = accept_data(s);
+			if (d < 0) { reply(s, "425 No data connection, the file was not changed"); return; }
+		}
 	}
 	if (!r) r = v_open(path, &vf, s->fi, 1, off);
-	if (r) { if (r == GBA_RESULT_INUSE) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); } else reply(s, "550 Cannot create file: %s", reason_text(r)); close_pasv(s); return; }
+	if (r) { if (d >= 0) net_close(d); if (r == GBA_RESULT_INUSE) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); } else reply(s, "550 Cannot create file: %s", reason_text(r)); close_pasv(s); return; }
 
 	reply(s, "150 Ready to receive %s", path);
-	s32 d = accept_data(s);
+	if (d < 0) d = accept_data(s);
 	if (d < 0) { v_close(&vf); reply(s, "425 No data connection"); return; }
 
 	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u32 fill = 0, start = off, card_ms = 0, done_to = off;
+	int too_big = 0;
 	u64 t0 = gettime(), c0;
 	u8 *b[2] = { s->buf, s->buf2 };
 	aio_req rq;
@@ -2193,6 +2226,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 		net_count_rx((unsigned)n);
 		xfer_touch(xf);
 		fill += n;
+		if ((u64)off + fill > BIG_LIMIT) { too_big = fail = 2; break; }   /* the offsets are 32 bit: never wrap round */
 		if (fill == IO_SIZE) {                      /* written while the next block arrives */
 			if (pending) {
 				c0 = gettime();
@@ -2230,6 +2264,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 	xfer_end(xf);
 	if (cr > 0 && !fail) { char rb[200]; log_c(s, "%s %s failed: %s", LV_UPLOAD, path, upload_reason(cr)); reply(s, "550 %s", refusal_text(rb, cr)); return; }
 	if (cr && !fail) fail = 2;
+	if (too_big) log_c_err(s, "%s %s failed: %s", LV_UPLOAD, path, reason_text(BIG_RESULT_4GIB));
 	transfer_done(s, fail, "Write", LV_UPLOAD, path, off - start, t0, card_ms);
 }
 
@@ -2716,7 +2751,11 @@ static void handle_session(session *s)
 		else if (!strcmp(line, "ALLO")) reply(s, "202 Not needed");
 		else if (!strcmp(line, "HELP")) reply(s, "214 gcremote: passive mode FTP, plus SITE HELP");
 		else if (!strcmp(line, "SITE")) cmd_site(s, arg);
-		else if (!strcmp(line, "REST")) { s->rest = strtoul(arg, NULL, 10); reply(s, "350 Restarting at %u", s->rest); }
+		else if (!strcmp(line, "REST")) {
+			unsigned long long at = strtoull(arg, NULL, 10);
+			if (at > BIG_LIMIT) reply(s, "501 %s", "Files over 4 GiB are not supported");
+			else { s->rest = (u32)at; reply(s, "350 Restarting at %u", s->rest); }
+		}
 		else if (!strcmp(line, "SIZE")) {
 			s64 size = join_path(s->cwd, arg, path) == 0 ? v_filesize(path) : -1;
 			if (size >= 0) reply(s, "213 %llu", (unsigned long long)size);

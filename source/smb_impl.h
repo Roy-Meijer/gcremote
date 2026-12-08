@@ -676,6 +676,7 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 	if (req->offset >= h->size) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_END_OF_FILE);
 	u32 len = req->length;
 	if (len > SMB_IO_MAX) len = SMB_IO_MAX;
+	if (req->offset + len > 0x100000000ULL) return smb_fail(smb2, SMB2_READ, SMB2_STATUS_INVALID_PARAMETER);   /* the device calls take 32 bit offsets: never read the wrong place */
 	if (req->offset + len > h->size) len = h->size - req->offset;
 	u8 *buf = NULL;
 	if (h->ra_pending && h->ra_off == req->offset && h->ra_len == len) {        /* read ahead already */
