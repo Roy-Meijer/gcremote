@@ -451,14 +451,21 @@ static u32 di_take_back(void)
 {
 	u32 date = di_inquiry_date();
 	if (di_date_is_drive(date)) {
-		/* a plain drive calls this command an error and keeps it until it is asked: read, so cleared (an error left
-		 * standing sends libogc2's next command into its fatal error handling, which stops the motor) */
-		if (di_imm(0xDC000000, 0xE3F72BAB, 0x72648977, NULL, 1000) > 0) di_error();
+		int failed = di_imm(0xDC000000, 0xE3F72BAB, 0x72648977, NULL, 1000) > 0;
+		/* a FlippyDrive that was taken back switches over within about 20 ms and answers as itself: nothing is sent
+		 * to the bus before that */
 		usleep(20000);
-		for (int k = 0; k < 3; k++) {                       /* a FlippyDrive that was taken back answers as itself within a moment */
+		for (int k = 0; k < 3; k++) {
 			date = di_inquiry_date();
-			if (!di_date_is_drive(date)) break;
+			if (date && !di_date_is_drive(date)) break;
 			usleep(100000);
+		}
+		/* a plain drive calls the command an error and keeps it until it is asked: read, so cleared (an error left
+		 * standing sends libogc2's next command into its fatal error handling, which stops the motor). Only asked
+		 * when no FlippyDrive answers by now. */
+		if (failed && (!date || di_date_is_drive(date))) {
+			di_error();
+			if (!date) date = di_inquiry_date();
 		}
 	}
 	di_reg[DI_SR] = DI_INTS;
