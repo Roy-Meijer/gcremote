@@ -11,6 +11,7 @@
 #define MC_RAW_NAME   "card.raw"
 #define MC_RAW_MAX    (2048 * MC_BLOCK)
 #define MC_DIRLEN     127
+#define MC_KEEP_MAX   (2u << 20)            /* the most of replaced saves a raw import keeps in memory for putting them back */
 
 static u8 *mc_work[2];                         /* CARD_Mount work areas, 32-byte aligned */
 static int mc_inited;
@@ -1020,7 +1021,8 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 	r = mc_write_checked(dev, h, n, nm);
 	if (r) {
 		int r2 = mc_write_checked(dev, old.mem, (u32)old.size, nm);
-		(r2 ? log_err : log_warn)(MC_FOLDER(chn), "save %s not written: replacing failed, %s", nm, r2 ? "the old save could not be put back, it is in the " LW_BACKUPS : "the old save is back");
+		(r2 ? log_err : log_warn)(MC_FOLDER(chn), "save %s not written: replacing failed, %s", nm, !r2 ? "the old save is back" :
+		                          cfg.save_backup ? "the old save could not be put back, it is in the " LW_BACKUPS : "the old save could not be put back and no backup was made (backups are off)");
 	} else log_info(MC_FOLDER(chn), "save %s written%s", nm, cfg.save_backup ? ", old save in the " LW_BACKUPS : "");
 	free(old.mem);
 	return r;
@@ -1068,8 +1070,24 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 		return FLIPPY_RESULT_DENIED;
 	}
 
+	/* Saves this import replaces are read first (up to MC_KEEP_MAX bytes): if the import stops, they are put back as they were, not only the new ones taken off. */
+	u8 *kept[MC_DIRLEN] = { 0 };
+	u32 kept_len[MC_DIRLEN] = { 0 }, kept_total = 0;
+	for (int i = 0; i < MC_DIRLEN; i++) {
+		const u8 *e = dir + i * 64;
+		if (get32(e) == 0xFFFFFFFF) continue;
+		char nm[80];
+		memset(&cd, 0, sizeof(cd));
+		memcpy(cd.gamecode, e, 4);
+		memcpy(cd.company, e + 4, 2);
+		memcpy(cd.filename, e + 8, CARD_FILENAMELEN);
+		mc_name(&cd, nm, sizeof(nm));
+		if (mc_find(dev, nm, &ex) || kept_total + 64 + ex.filelen > MC_KEEP_MAX) continue;
+		if (!mc_read_save(chn, &ex, &kept[i], &kept_len[i])) kept_total += kept_len[i];
+		else kept[i] = NULL;
+	}
 	/* import; on a failure, take off the saves this import added */
-	u8 added[MC_DIRLEN] = { 0 };
+	u8 added[MC_DIRLEN] = { 0 }, replaced[MC_DIRLEN] = { 0 };
 	int r = 0, done = 0;
 	for (int i = 0; i < MC_DIRLEN && !r; i++) {
 		const u8 *e = dir + i * 64;
@@ -1089,12 +1107,13 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 		added[i] = mc_find(dev, nm, &ex) != 0;
 		r = mc_import_gci(dev, g, 64 + nb * MC_BLOCK);
 		if (r) added[i] = 0;
-		else done++;
+		else { done++; if (!added[i]) replaced[i] = 1; }
 		free(g);
 	}
 	if (r) {
+		int lost = 0, back = 0;
 		for (int i = 0; i < MC_DIRLEN; i++) {
-			if (!added[i]) continue;
+			if (!added[i] && !replaced[i]) continue;
 			char nm[80];
 			const u8 *e = dir + i * 64;
 			memset(&cd, 0, sizeof(cd));
@@ -1103,10 +1122,16 @@ static int mc_raw_import(int dev, const u8 *img, u32 size)
 			memcpy(cd.filename, e + 8, CARD_FILENAMELEN);
 			mc_name(&cd, nm, sizeof(nm));
 			if (!mc_find(dev, nm, &ex)) CARD_DeleteEntry(chn, &ex);
+			if (!replaced[i]) continue;
+			if (kept[i] && !mc_write_checked(dev, kept[i], kept_len[i], nm)) back++;
+			else lost++;
 		}
-		log_warn(MC_FOLDER(chn), "raw import stopped, the saves it added were taken off again");
+		for (int i = 0; i < MC_DIRLEN; i++) free(kept[i]);
+		log_warn(MC_FOLDER(chn), "raw import stopped, the saves it added were taken off again%s", back ? " and the saves it replaced were put back" : "");
+		if (lost) log_err(MC_FOLDER(chn), "%d replaced save%s could not be put back%s", lost, lost == 1 ? "" : "s", cfg.save_backup ? ", the old one is in the " LW_BACKUPS : " and no backup was made (backups are off)");
 		return r;
 	}
+	for (int i = 0; i < MC_DIRLEN; i++) free(kept[i]);
 	log_info(MC_FOLDER(chn), "%d save%s written from a raw image", done, done == 1 ? "" : "s");
 	return 0;
 }
