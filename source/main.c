@@ -1745,6 +1745,16 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	return r;
 }
 
+/* A failed download or unpacked file is taken away again, except on a memory card or a cartridge: the file of the same name
+ * there is the save that was in place, and deleting it would remove that save (a failed write is never committed, see virtual_failed). */
+static void drop_failed_output(const char *path)
+{
+	char rest[PATH_MAX_LEN];
+	int dev = split_path(path, rest);
+	if (dev >= 0 && (devices[dev].kind == DEV_MEMCARD || devices[dev].kind == DEV_GBA)) return;
+	v_delete(path);
+}
+
 static int copy_file(session *s, const char *from, const char *to)
 {
 	int xf = xfer_begin();                         /* one copy, whatever way out copy_file_run takes */

@@ -340,9 +340,10 @@ static const char *web_download(const char *url, const char *path, term *t, int 
 	if (v_open(path, &w.vf, fi, 1, 0)) return "cannot create the file";
 	const char *err = http_get(url, NULL, wget_sink, &w);
 	if (!err && w.fill && v_write(&w.vf, w.buf, w.fill, (u32)w.off)) w.bad = 1;
+	if ((err || w.bad) && buffered_card_upload(&w.vf)) w.vf.virtual_failed = 1;     /* a save is only written whole */
 	if (v_close(&w.vf)) w.bad = 1;
 	if (!quiet) term_puts(t, "\r");
-	if (err || w.bad) { v_delete(path); return w.bad ? "could not write to the device" : err; }
+	if (err || w.bad) { drop_failed_output(path); return w.bad ? "could not write to the device" : err; }
 	*bytes = w.done;
 	return NULL;
 }

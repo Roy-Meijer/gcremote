@@ -74,10 +74,11 @@ static const char *zip_extract(vfile *in, u32 data, u32 csize, u32 usize, int me
 		}
 	}
 	if (method == 8) inflateEnd(&zs);
+	if (!err && (outpos != usize || sum != crc)) err = "checksum does not match";
+	if (err && buffered_card_upload(&o)) o.virtual_failed = 1;          /* a save is only written whole */
 	if (v_close(&o) && !err) err = "write error";
 	free(obuf);
-	if (!err && (outpos != usize || sum != crc)) err = "checksum does not match";
-	if (err) v_delete(out);
+	if (err) drop_failed_output(out);
 	return err;
 }
 
@@ -293,6 +294,6 @@ static void cmd_zip(cmdctx *c)
 	if (!r) zw_put(&z, eocd, 22);
 	if (v_close(&z.out)) z.bad = 1;
 	free(z.e);
-	if (r || z.bad) { v_delete(z.self); term_err(c->t, "%s", "zip: failed (a file could not be read, or the device is full)\n"); return; }
+	if (r || z.bad) { drop_failed_output(z.self); term_err(c->t, "%s", "zip: failed (a file could not be read, or the device is full)\n"); return; }
 	{ char sz[24]; term_printf(c->t, "%s: %d entr%s, %s\n", z.self, z.n, z.n == 1 ? "y" : "ies", fmt_size(sz, z.pos)); }
 }
