@@ -73,18 +73,28 @@ static void mc_name(const card_dir *d, char *out, int max)
 	snprintf(out, max, "%.2s-%.4s-%s.gci", d->company, d->gamecode, fn);
 }
 
-/* finds a save by its .gci name; 0 when found */
+/* finds a save by its .gci name; 0 when found. The name is made from the card's name with characters a file name cannot have turned
+ * into _ (mc_name), so two saves can have the same one, or differ only in letter case: the exact name wins, and when it is still not
+ * clear which save is meant none is found, so nothing is replaced or deleted by a name that fits two saves. */
 static int mc_find(int dev, const char *name, card_dir *out)
 {
-	card_dir d;
-	int chn = mc_chan(dev);
+	card_dir d, first, exact;
+	int chn = mc_chan(dev), hits = 0, exact_hits = 0;
+	memset(&first, 0, sizeof(first));
+	memset(&exact, 0, sizeof(exact));
 	int r = CARD_FindFirst(chn, &d, true);
 	while (r == CARD_ERROR_READY) {
 		char n[80];
 		mc_name(&d, n, sizeof(n));
-		if (!strcasecmp(n, name)) { *out = d; return 0; }
+		if (!strcasecmp(n, name)) {
+			if (!hits++) first = d;
+			if (!strcmp(n, name) && !exact_hits++) exact = d;
+		}
 		r = CARD_FindNext(&d);
 	}
+	if (exact_hits == 1) { *out = exact; return 0; }
+	if (!exact_hits && hits == 1) { *out = first; return 0; }
+	if (hits > 1) log_warn(MC_FOLDER(chn), "more than one save is called %s, it is not touched", name);
 	return -1;
 }
 
