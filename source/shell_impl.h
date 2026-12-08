@@ -1649,7 +1649,8 @@ static int shell_run_one(term *t, char *line)
 	else if (!strcmp(cmd, "log")) cmd_log(&c);
 	else if (!strcmp(cmd, "format")) {
 		char arg[64] = "";
-		for (int i = 1; i < argc; i++) { if (i > 1) strcat(arg, " "); strncat(arg, argv[i], 20); }
+		for (int i = 1, used = 0; i < argc && used < (int)sizeof(arg) - 1; i++)       /* never past the buffer, however many words a client types */
+			used += snprintf(arg + used, sizeof(arg) - used, "%s%.20s", i > 1 ? " " : "", argv[i]);
 		site_format(s, arg);
 	}
 	else if (!strcmp(cmd, "run")) {

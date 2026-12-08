@@ -2268,9 +2268,9 @@ static int digital_port_used(void) { return *(vu16 *)0xCC00206E & 1; }
 
 static void site_info(session *s)
 {
-	char cards[64] = "";
-	for (int k = 0; k < NDEV; k++)
-		if (devices[dev_order[k]].mounted) { strcat(cards, " "); strcat(cards, devices[dev_order[k]].folder); }
+	char cards[NDEV * 20 + 1] = "";                 /* a folder name is at most 18 characters (devnames.h), and a space */
+	for (int k = 0, used = 0; k < NDEV; k++)
+		if (devices[dev_order[k]].mounted && used < (int)sizeof(cards)) used += snprintf(cards + used, sizeof(cards) - used, " %s", devices[dev_order[k]].folder);
 	int n = 0;
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active;
 	reply(s, "211-gcremote v%s%s (%s)", VERSION, BUILD_MARK, GIT_HASH);
