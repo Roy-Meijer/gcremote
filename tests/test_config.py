@@ -110,6 +110,8 @@ f.storbinary(("STOR /" + D.MEMCARD_B + "/b.gci"), io.BytesIO(gci(b"GCFG", b"cfgs
 saved = io.BytesIO()
 f.retrbinary("RETR /" + D.MEMCARD_B + "/01-GCFG-cfgsave.gci", saved.write)
 check("old replace = off is ignored", saved.getvalue()[64:] == gci(b"GCFG", b"cfgsave", 1, 2)[64:])
+left = [n for n in os.listdir(os.path.join(s.run, "flippyroot", ".gcremote")) if n.startswith("replacing-")]
+check("autobackup_saves = off: the temporary copy of the replaced save is gone again", left == [], left)
 rc, out = ssh("df")
 mc_line = next((line for line in out.splitlines() if line.startswith(D.MEMCARD_B)), "")
 check("df reports memory-card space in blocks", rc == 0 and mc_line.split()[1:] == ["251", "blocks", "1", "block", "250", "blocks"], out)

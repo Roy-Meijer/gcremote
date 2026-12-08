@@ -1021,7 +1021,31 @@ static int mc_backup(int dev, const char *nm, const vfile *cur)
 	return backup_save(mc_chan(dev) ? DEVN_MEMCARD_B : DEVN_MEMCARD_A, nm, cur->mem, (u32)cur->size);
 }
 
-/* imports one .gci; a save with the same name is replaced after a backup */
+/* with backups off: a copy of the save that is replaced, on the settings card in its hidden folder, kept only until the new save
+ * is written (the save was lost when neither the new nor the old one could be written). 0 and its path in out, or -1: then the
+ * save is not replaced */
+static int mc_temp_copy(const char *nm, const vfile *cur, char *out, int outsz)
+{
+	int b = home_dev();
+	if (b < 0) return -1;
+	char dir[96];
+	snprintf(dir, sizeof(dir), "/%s/%s", devices[b].folder, conf_dir);
+	int fresh = !x_isdir(dir);
+	if (bk_mkdir(dir)) return -1;
+	if (fresh) hide_dir(dir);
+	if (snprintf(out, outsz, "%s/replacing-%s", dir, nm) >= outsz) return -1;
+	vfile vf;
+	if (x_open(out, &vf, &bk_fi, 1, 0)) return -1;
+	int r = 0;
+	for (u32 off = 0; off < cur->size && !r; off += 65536)
+		r = x_write(&vf, cur->mem + off, cur->size - off > 65536 ? 65536 : (u32)(cur->size - off), off);
+	if (x_close(&vf)) r = -1;
+	if (!r && x_filesize(out) != (s64)cur->size) r = -1;
+	if (r) { x_delete(out); out[0] = 0; return -1; }
+	return 0;
+}
+
+/* imports one .gci; a save with the same name is replaced after a backup (with backups off: after a temporary copy) */
 static int mc_import_gci(int dev, const u8 *h, u32 n)
 {
 	int chn = mc_chan(dev);
@@ -1050,15 +1074,25 @@ static int mc_import_gci(int dev, const u8 *h, u32 n)
 		free(old.mem);
 		return 0;
 	}
-	if (mc_backup(dev, nm, &old)) { free(old.mem); return MC_RESULT_NO_BACKUP; }
+	char tmp[PATH_MAX_LEN] = "";
+	if (cfg.save_backup ? mc_backup(dev, nm, &old) : mc_temp_copy(nm, &old, tmp, sizeof(tmp))) { free(old.mem); return MC_RESULT_NO_BACKUP; }
 	r = CARD_DeleteEntry(chn, &existing);
-	if (r != CARD_ERROR_READY) { free(old.mem); return r == CARD_ERROR_NOPERM ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_DISK_ERR; }
+	if (r != CARD_ERROR_READY) {
+		if (tmp[0]) x_delete(tmp);
+		free(old.mem);
+		return r == CARD_ERROR_NOPERM ? FLIPPY_RESULT_DENIED : FLIPPY_RESULT_DISK_ERR;
+	}
 	r = mc_write_checked(dev, h, n, nm);
 	if (r) {
 		int r2 = mc_write_checked(dev, old.mem, (u32)old.size, nm);
-		(r2 ? log_err : log_warn)(MC_FOLDER(chn), "save %s not written: replacing failed, %s", nm, !r2 ? "the old save is back" :
-		                          cfg.save_backup ? "the old save could not be put back, it is in the " LW_BACKUPS : "the old save could not be put back and no backup was made (backups are off)");
-	} else log_info(MC_FOLDER(chn), "save %s written%s", nm, cfg.save_backup ? ", old save in the " LW_BACKUPS : "");
+		if (!r2) log_warn(MC_FOLDER(chn), "save %s not written: replacing failed, the old save is back", nm);
+		else if (cfg.save_backup) log_err(MC_FOLDER(chn), "save %s not written: replacing failed, the old save could not be put back, it is in the " LW_BACKUPS, nm);
+		else log_err(MC_FOLDER(chn), "save %s not written: replacing failed, the old save could not be put back, a copy is in %s", nm, tmp);
+		if (!r2 && tmp[0]) x_delete(tmp);
+	} else {
+		log_info(MC_FOLDER(chn), "save %s written%s", nm, cfg.save_backup ? ", old save in the " LW_BACKUPS : "");
+		if (tmp[0]) x_delete(tmp);
+	}
 	free(old.mem);
 	return r;
 }
