@@ -430,19 +430,50 @@ static int dvd_start(void)
 	return dvd_ready ? 0 : -1;
 }
 
-/* at start, before the FlippyDrive is looked for: one that an earlier program left handing the
- * bus to the real drive is taken back. Nothing is sent unless a Nintendo drive answers. */
-static void di_take_back(void)
+/* the release date the drive on the bus gives as its inquiry answer (0x20220426 FlippyDrive, 0x2001xxxx and 0x2002xxxx the
+ * console's own drives, 0x20196c64 GC Loader), 0 when nothing answered. Polled with a limit, never libogc2's inquiry. */
+static u32 di_inquiry_date(void)
 {
 	static u8 info[32] ATTRIBUTE_ALIGN(32);
-	int r = di_dma(0x12000000, 0, 0x20, info, 0x20, 1000);
-	u32 year = info[4] << 8 | info[5];
-	if (!r && (year == 0x2001 || year == 0x2002)) {
-		di_imm(0xDC000000, 0xE3F72BAB, 0x72648977, NULL, 1000);   /* a plain drive calls this an error and carries on */
+	if (di_dma(0x12000000, 0, 0x20, info, 0x20, 1000)) return 0;
+	return (u32)info[4] << 24 | (u32)info[5] << 16 | (u32)info[6] << 8 | info[7];
+}
+
+#define DI_DATE_FLIPPY  0x20220426u
+#define DI_DATE_GCLOADER 0x20196c64u
+static int di_date_is_drive(u32 date) { return (date >> 16) == 0x2001 || (date >> 16) == 0x2002; }
+
+/* at start, before the FlippyDrive is looked for: one that an earlier program left handing the
+ * bus to the real drive is taken back. Nothing is sent unless a Nintendo drive answers. Returns the date the
+ * drive on the bus gives afterwards (di_inquiry_date), so the start knows what is there without libogc2's inquiry,
+ * which waits 10 s for a bus without a FlippyDrive. */
+static u32 di_take_back(void)
+{
+	u32 date = di_inquiry_date();
+	if (di_date_is_drive(date)) {
+		/* a plain drive calls this command an error and keeps it until it is asked: read, so cleared (an error left
+		 * standing sends libogc2's next command into its fatal error handling, which stops the motor) */
+		if (di_imm(0xDC000000, 0xE3F72BAB, 0x72648977, NULL, 1000) > 0) di_error();
 		usleep(20000);
+		for (int k = 0; k < 3; k++) {                       /* a FlippyDrive that was taken back answers as itself within a moment */
+			date = di_inquiry_date();
+			if (!di_date_is_drive(date)) break;
+			usleep(100000);
+		}
 	}
 	di_reg[DI_SR] = DI_INTS;
 	dvd_dead = 0;
+	return date;
+}
+
+/* Leaving while a start check still runs on the bus: its command is given up, so no transfer is under way when the
+ * next program starts. */
+static void di_abort(void)
+{
+	if (!(di_reg[DI_CR] & 1)) return;
+	di_reg[DI_SR] = 1;
+	for (int i = 0; i < 1000 && (di_reg[DI_CR] & 1); i++) usleep(1000);
+	di_reg[DI_SR] = DI_INTS;
 }
 
 static int dvd_hw_present(void)

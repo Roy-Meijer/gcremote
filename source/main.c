@@ -37,7 +37,7 @@ static int di_flippy_ok(void);
 static int disc_has_bus(void);
 static int disc_free(void);
 #ifndef GCREMOTE_HOST
-static void di_take_back(void);
+static u32 di_take_back(void);
 #endif
 #define flippy_open(...)      (di_flippy_ok() ? flippy_open(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
 #define flippy_close(...)     (di_flippy_ok() ? flippy_close(__VA_ARGS__) : FLIPPY_RESULT_LOCKED)
@@ -458,7 +458,15 @@ static void mc_unmount(int dev);
 
 /* A device that did not answer while gcremote started (its probe still hangs on a helper thread): nothing touches it
  * again until the next start, not even the rescan. Index 0 = the FlippyDrive, also blocks the GC Loader and the disc. */
+static const char *status_text = "Starting";
 static int dev_dead[NDEV];
+/* Start checks (probe_devices_guarded, console only): a bus where a check was given up and may still hold it is "hung" (nothing is sent over the
+ * DVD interface or the EXI channel then), late_probes counts such checks that still run (the rescan mounts nothing meanwhile),
+ * probe_incomplete says what the first look found may be less than what is there (no settings are made then, see conf_init). */
+static int bus_hung[5];                    /* by probe_bus: 0 slot A, 1 slot B, 2 serial port 2, 3 the DVD interface */
+static atomic_int late_probes;
+static atomic_int late_on_bus[5];
+static int probe_incomplete;
 
 /* One lock for all card access. The x_ functions expect it to be held;
  * the v_ functions take it. It is recursive so a slip cannot deadlock. */
@@ -504,13 +512,12 @@ static u32 le32at(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3
 /* Fallback when the library's own detection gives up (it rejects partition tables
  * with leftover bytes in unused entries, which Windows and Swiss accept):
  * read the table ourselves and mount the first FAT or exFAT volume. */
-static int fat_mount_manual(int dev, DISC_INTERFACE *io, int sectors)
+static int fat_mount_manual_buf(int dev, DISC_INTERFACE *io, int sectors, u8 *sec)
 {
-	static u8 sec[512] ATTRIBUTE_ALIGN(32);
 	sec_t cand[5];
 	int n = 0;
 
-	DCInvalidateRange(sec, sizeof(sec));
+	DCInvalidateRange(sec, 512);
 	if (!io->readSectors(io, 0, 1, sec)) { log_info(devices[dev].folder, "manual: read sector 0 failed"); return 0; }
 	if (sec[510] != 0x55 || sec[511] != 0xAA) { fat_found_fs[dev] = ""; log_info(devices[dev].folder, "manual: no boot signature"); return 0; }
 	if (sec[0] == 0xEB || sec[0] == 0xE9) cand[n++] = 0;           /* no partition table, volume starts at 0 */
@@ -523,7 +530,7 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io, int sectors)
 			cand[n++] = start;
 	}
 	for (int c = 0; c < n; c++) {
-		DCInvalidateRange(sec, sizeof(sec));
+		DCInvalidateRange(sec, 512);
 		if (!io->readSectors(io, cand[c], 1, sec) || sec[510] != 0x55 || sec[511] != 0xAA) {
 			log_info(devices[dev].folder, "manual: sector %u unreadable or unsigned", (u32)cand[c]);
 			continue;
@@ -552,6 +559,16 @@ static int fat_mount_manual(int dev, DISC_INTERFACE *io, int sectors)
 		}
 	}
 	return 0;
+}
+
+/* its own sector buffer each time: a start check that was given up may still run while the rescan mounts another card */
+static int fat_mount_manual(int dev, DISC_INTERFACE *io, int sectors)
+{
+	u8 *sec = memalign(32, 512);
+	if (!sec) return 0;
+	int r = fat_mount_manual_buf(dev, io, sectors, sec);
+	free(sec);
+	return r;
 }
 #endif
 
@@ -631,7 +648,7 @@ static int fat_card_answers(int dev, DISC_INTERFACE *io)
 	card_checked[dev] = now;
 	static u8 sec[512] ATTRIBUTE_ALIGN(32);
 	for (int tries = 0; tries < 2; tries++) {
-		DCInvalidateRange(sec, sizeof(sec));
+		DCInvalidateRange(sec, 512);
 		if (io->readSectors(io, 0, 1, sec)) return 1;
 		usleep(50000);
 	}
@@ -645,6 +662,7 @@ static void x_rescan(int force)
 	u64 now = gettime();
 	if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
 	last_rescan = now;
+	if (atomic_load(&late_probes) > 0) return;     /* a check of the start still runs on some device: nothing is mounted or taken away meanwhile */
 	static int retried_shown[3];
 	static u64 retried_at;
 	for (int s = 0; s < 3; s++) {
@@ -1452,7 +1470,6 @@ static mutex_t sess_lock;
 static int pasv_next;
 static atomic_int quitting;
 static atomic_int network_ready;
-static const char *status_text = "Starting";
 
 /* What the main thread should do next; set by SITE commands or the START button. */
 enum { ACT_NONE, ACT_EXIT, ACT_REBOOT, ACT_RUN };
@@ -2431,7 +2448,7 @@ static void site_devices(session *s)
 			bps = io->bytesPerSector;
 			if (ins) {
 				memset(sec, 0, sizeof(sec));
-				DCInvalidateRange(sec, sizeof(sec));
+				DCInvalidateRange(sec, 512);
 				rd = io->readSectors(io, 0, 1, sec);
 			}
 		}
@@ -2455,7 +2472,7 @@ static void site_devices(session *s)
 		if (first_start && first_start < nsec) {
 			ST_LOCK();
 			memset(sec, 0, sizeof(sec));
-			DCInvalidateRange(sec, sizeof(sec));
+			DCInvalidateRange(sec, 512);
 			rd = io->readSectors(io, first_start, 1, sec);
 			ST_UNLOCK();
 			if (!rd) reply(s, "   reading sector %u failed", first_start);
@@ -3721,7 +3738,7 @@ static void stop_cards(void)
 {
 	ST_LOCK();                                   /* never released */
 	if (devices[0].mounted && di_flippy_ok()) flippy_closefrom(1);
-	if (!dev_dead[0]) di_to_flippy();             /* the next program finds the FlippyDrive as usual */
+	if (!bus_hung[3]) di_to_flippy();             /* the next program finds the FlippyDrive as usual */
 	gbpl_stop();
 	for (int i = 1; i < NDEV; i++)
 		if (devices[i].mounted) { if (devices[i].kind == DEV_MEMCARD) mc_unmount(i); else if (devices[i].kind == DEV_FAT) fat_unmount_all(i); }
@@ -3817,6 +3834,12 @@ static void network_up(char *netmask, char *gateway)
 {
 	static char status[96];
 	int called = 0;
+	if (atomic_load(&late_on_bus[0]) > 0) {                         /* the Broadband Adapter shares the EXI channel of slot A, whose start check was given up and still runs */
+		log_warning(WARN_NETWORK, LS_NETWORK, "waiting for slot A to answer, the adapter shares its bus");
+		status_text = "Waiting for slot A to answer";
+		draw_screen();
+		while (atomic_load(&late_on_bus[0]) > 0) wait_or_leave(500);
+	}
 	for (int attempt = 1;; attempt++) {
 		s32 r = -1;
 		int fresh = 0;
@@ -3954,24 +3977,69 @@ static void *background_thread(void *arg)
 #ifndef GCREMOTE_HOST
 /* The first look at the devices, one device at a time on a helper thread, so a device that never answers cannot stop
  * the start (a console without a FlippyDrive froze on "Checking storage devices", 8 Dec 2026). The TV names the device
- * being checked; one that does not answer in time is skipped for this run. B skips the device being checked, START
- * leaves; B held while gcremote starts checks only the device it was started from. */
-static atomic_int probe_res[NDEV];         /* 0 still checking, 1 found, 2 not found */
+ * being checked and keeps drawing; one that does not answer in time is skipped for this run. B skips the device being
+ * checked, START leaves; B held while gcremote starts checks only the device it was started from.
+ *
+ * A skipped check may still run: its thread is let go (detached, its stack stays), the device and every other device
+ * on the same bus are marked dead (nothing touches them again, not even the rescan), and when the check ends by itself
+ * it undoes what it mounted (probe_one). While one still runs the rescan mounts nothing, and the network waits when
+ * the adapter's bus is the one that hangs. */
+static atomic_int probe_res[NDEV];         /* 0 still checking, 1 found, 2 not found, 3 given up by the start (the thread cleans up) */
+static atomic_uint probe_drive_date;       /* what the disc interface answered at start (di_take_back), 0 = nothing */
+
+/* the EXI channel a device sits on: 0 slot A, 1 slot B, 2 serial port 2, 3 the DVD interface, 4 none */
+static int probe_bus(int i)
+{
+	return (i == 1 || i == 4 || i == 7) ? 0 : (i == 2 || i == 5 || i == 8) ? 1 : (i == 3 || i == 9) ? 2 : (i == 0 || i == 6 || devices[i].kind == DEV_DVD) ? 3 : 4;
+}
+
+static void probe_mark_bus_dead(int bus)
+{
+	for (int k = 0; k < NDEV; k++) if (probe_bus(k) == bus && bus < 4) dev_dead[k] = 1;
+}
+
+/* a check that was given up and ended by itself: what it mounted is taken away again, the device stays dead */
+static void probe_undo_late(int i)
+{
+	ST_LOCK();
+	if (devices[i].kind == DEV_FAT) {
+		DISC_INTERFACE *io = devices[i].iface();
+		fat_unmount_all(i);
+		if (io) io->shutdown(io);
+	} else if (devices[i].kind == DEV_MEMCARD) mc_unmount(i);
+	devices[i].mounted = 0;
+	ST_UNLOCK();
+}
 
 static void *probe_one(void *arg)
 {
 	int i = (int)(intptr_t)arg, ok;
-	if (i == 0) { di_take_back(); ok = flippy_init() == FLIPPY_RESULT_OK; }
+	if (i == 0) {
+		u32 date = di_take_back();
+		atomic_store(&probe_drive_date, date);
+		if (date && date != DI_DATE_FLIPPY) { DVD_Init(); ok = 0; }          /* a drive that is not a FlippyDrive: libogc2's own inquiry (10 s, then a reset) is not needed */
+		else ok = flippy_init() == FLIPPY_RESULT_OK;
+	}
+	else if (i == 6 && atomic_load(&probe_drive_date) && atomic_load(&probe_drive_date) != DI_DATE_GCLOADER) ok = 0;   /* its startup would wait for a drive that is not there */
 	else if (devices[i].kind == DEV_FAT) ok = !probe_block(i) && fat_try_mount(i);
 	else ok = mc_try_mount(i);
-	atomic_store(&probe_res[i], ok ? 1 : 2);
+	int expect = 0;
+	if (!atomic_compare_exchange_strong(&probe_res[i], &expect, ok ? 1 : 2)) {     /* the start gave up on this check */
+		if (ok) probe_undo_late(i);
+		atomic_fetch_sub(&late_on_bus[probe_bus(i)], 1);
+		atomic_fetch_sub(&late_probes, 1);
+	}
 	return NULL;
 }
 
-/* the EXI channel a device sits on: 0 slot A, 1 slot B, 2 serial port 2, 3 the DVD interface */
-static int probe_bus(int i)
+/* START while a check runs: it gets a moment to end, then a command it has on the DVD interface is given up, so no
+ * transfer is in flight when gcremote leaves */
+static void probe_leave(int i)
 {
-	return (i == 1 || i == 4 || i == 7) ? 0 : (i == 2 || i == 5 || i == 8) ? 1 : (i == 3 || i == 9) ? 2 : 3;
+	u32 t0 = now_ms();
+	while (atomic_load(&probe_res[i]) == 0 && now_ms() - t0 < 3000) usleep(10000);
+	if (atomic_load(&probe_res[i]) == 0 && probe_bus(i) == 3) di_abort();
+	do_action(ACT_EXIT);
 }
 
 static void probe_devices_guarded(void)
@@ -3980,15 +4048,20 @@ static void probe_devices_guarded(void)
 	dvmRegisterFsDriver(&g_exfatFsDriver);
 	PAD_ScanPads();
 	int safe = (PAD_ButtonsHeld(0) & PAD_BUTTON_B) != 0;
-	int bus_dead[4] = { 0 };
-	static char status[48];
-	if (safe) log_info(LS_GCREMOTE, "started with B held, only the start device is checked");
+	int bus_dead[5] = { 0 };
+	static char status[64];
+	if (safe) {
+		log_info(LS_GCREMOTE, "started with B held, only the start device is checked");
+		probe_incomplete = 1;
+		for (int i = 0; i < NDEV; i++)                    /* what is not checked is not touched later either */
+			if (i != launch_dev && devices[i].kind != DEV_GBA && devices[i].kind != DEV_DVD) dev_dead[i] = 1;
+	}
 	for (int pass = 0; pass < 2; pass++)                 /* FlippyDrive and SD cards first, then memory cards (probe_block needs them in that order) */
 		for (int i = 0; i < NDEV; i++) {
 			int kind = devices[i].kind;
 			if (pass == 0 ? !(kind == DEV_FLIPPY || kind == DEV_FAT) : kind != DEV_MEMCARD) continue;
 			if (safe && i != launch_dev) continue;
-			if (bus_dead[probe_bus(i)]) { dev_dead[i] = 1; continue; }
+			if (bus_dead[probe_bus(i)]) { dev_dead[i] = 1; probe_incomplete = 1; continue; }
 			if (i != 0 && probe_block(i)) continue;
 			snprintf(status, sizeof(status), "Checking %s  B:skip", devices[i].folder);
 			status_text = status;
@@ -3997,28 +4070,47 @@ static void probe_devices_guarded(void)
 			/* its own thread, collected again when it is done: libogc2 has only 16 threads (start_thread's never end) */
 			lwp_t th = LWP_THREAD_NULL;
 			void *stk = memalign(32, 64 * 1024);
-			if (!stk || LWP_CreateThread(&th, probe_one, (void *)(intptr_t)i, stk, 64 * 1024, 50) != 0) {
+			int made = stk && LWP_CreateThread(&th, probe_one, (void *)(intptr_t)i, stk, 64 * 1024, 50) == 0;
+			if (!made) {                                  /* never run the check here: it is the one that may not return */
 				free(stk);
-				stk = NULL;
-				probe_one((void *)(intptr_t)i);
+				log_err(devices[i].folder, "could not start the check, skipped until the next start");
+				dev_dead[i] = 1;
+				probe_incomplete = 1;
+				continue;
 			}
-			u32 t0 = now_ms(), limit = (i == 0 || i == 6) ? 10000 : 8000;
+			u32 t0 = now_ms(), limit = (i == 0 || i == 6) ? 18000 : 8000;      /* a missing drive takes libogc2's inquiry about 14 s */
+			u32 shown = 0;
 			int skipped = 0;
 			while (!atomic_load(&probe_res[i])) {
+				VIDEO_WaitVSync();
 				PAD_ScanPads();
 				u32 down = PAD_ButtonsDown(0);
-				if (down & PAD_BUTTON_START) do_action(ACT_EXIT);
-				if ((down & PAD_BUTTON_B) || now_ms() - t0 > limit) { skipped = 1; break; }
-				usleep(10000);
+				if (down & PAD_BUTTON_START) probe_leave(i);
+				u32 el = now_ms() - t0;
+				if ((down & PAD_BUTTON_B) || el > limit) {
+					int expect = 0;
+					if (atomic_compare_exchange_strong(&probe_res[i], &expect, 3)) { skipped = 1; break; }
+					break;                                /* it ended just now */
+				}
+				if (el / 1000 != shown) {
+					shown = el / 1000;
+					snprintf(status, sizeof(status), "Checking %s %us  B:skip", devices[i].folder, (unsigned)shown);
+					draw_screen();
+				} else maybe_draw();
 			}
-			if (!skipped && stk) { LWP_JoinThread(th, NULL); free(stk); }
 			if (skipped) {                                /* its thread and stack stay: the check may still be running */
-				dev_dead[i] = 1;
+				atomic_fetch_add(&late_probes, 1);
+				atomic_fetch_add(&late_on_bus[probe_bus(i)], 1);
+				LWP_DetachThread(th);
+				probe_incomplete = 1;
+				bus_hung[probe_bus(i)] = 1;
 				bus_dead[probe_bus(i)] = 1;              /* its check may still hold the bus: leave the other devices on it alone */
-				if (i == 0) dev_dead[6] = 1;
+				probe_mark_bus_dead(probe_bus(i));         /* also the ones checked before it: the rescan would look at them */
 				log_err(devices[i].folder, "did not answer, skipped until the next start");
 				continue;
 			}
+			LWP_JoinThread(th, NULL);
+			free(stk);
 			devices[i].mounted = atomic_load(&probe_res[i]) == 1;
 		}
 	last_rescan = gettime();
@@ -4086,7 +4178,7 @@ int main(int argc, char **argv)
 	update_startup();
 	status_text = "Checking the disc drive";
 	draw_screen();
-	devices[DVD_DEV].mounted = cfg.disc && !devices[6].mounted && !dev_dead[0] && !dev_dead[6] && dvd_hw_present();
+	devices[DVD_DEV].mounted = cfg.disc && !devices[6].mounted && !bus_hung[3] && dvd_hw_present();
 	if (devices[DVD_DEV].mounted) dvd_check_media();
 	int read_sectors = cfg.sd_sectors ? cfg.sd_sectors : 64;
 	if (read_sectors != sd_page_sectors) {                 /* mount conservatively before config.ini, then try the requested size */
