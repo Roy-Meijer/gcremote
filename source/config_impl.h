@@ -458,10 +458,29 @@ static void conf_load(const char *text)
 	ini_get(text, "security", "password", ssh_password, sizeof(ssh_password));
 }
 
+/* can files be made on this device: a write test folder is made and removed */
+static int conf_card_writable(int i)
+{
+	char folder[64], probe[96];
+	snprintf(folder, sizeof(folder), "/%s/%s", devices[i].folder, conf_dir);
+	if (!x_isdir(folder)) snprintf(folder, sizeof(folder), "/%s", devices[i].folder);
+	snprintf(probe, sizeof(probe), "%s/.gc-test-%08x", folder, (unsigned)gettime());
+	if (x_mkdir(probe)) return 0;
+	if (!x_delete(probe)) return 1;
+	log_warn(LS_SETTINGS, "could not remove the write test folder on %s", devices[i].folder);
+	return 0;
+}
+
+/* existing: settings that are there already (a card that only reads is fine, they are loaded and not changed);
+ * else a card that a new settings folder can be made on */
 static int conf_data_candidate(int i, int existing)
 {
 	if (!devices[i].mounted || devices[i].kind > DEV_FAT) return 0;
-	char folder[64], probe[96];
+	static char looking[64];                                      /* a full card can make the first folder slow (the free clusters are counted): the TV says where it is */
+	snprintf(looking, sizeof(looking), "Looking for settings on %s", devices[i].folder);
+	status_text = looking;
+	draw_screen();
+	char folder[64];
 	snprintf(folder, sizeof(folder), "/%s/%s", devices[i].folder, conf_dir);
 	int has_data = x_isdir(folder);
 	if (existing && !has_data) {                                   /* settings from before the folder was hidden count too */
@@ -470,12 +489,15 @@ static int conf_data_candidate(int i, int existing)
 		if (!x_isdir(old)) return 0;
 	}
 	if (!existing && !has_data && x_exists(folder)) return 0;
-	if (!has_data) snprintf(folder, sizeof(folder), "/%s", devices[i].folder);
-	snprintf(probe, sizeof(probe), "%s/.gc-test-%08x", folder, (unsigned)gettime());
-	if (x_mkdir(probe)) return 0;
-	if (!x_delete(probe)) return 1;
-	log_warn(LS_SETTINGS, "could not remove the write test folder on %s", devices[i].folder);
-	return 0;
+	return existing ? 1 : conf_card_writable(i);
+}
+
+/* No settings are made while the first look at the devices was not complete (a check was skipped, or B was held): the
+ * settings may be on a device that was not looked at, and a new set (no password) on another card would win from then on. */
+static void conf_defaults_in_memory(const char *why)
+{
+	cfg.rom_cache = 0;
+	log_warn(LS_SETTINGS, "%s: using the defaults for now, nothing is saved (start gcremote again)", why);
 }
 
 /* Picks the settings card, moves older settings into config.ini and loads it. Before the network. */
@@ -488,16 +510,19 @@ static void conf_init(void)
 	if (launch_dev >= 0 && conf_data_candidate(launch_dev, 1)) data_dev = launch_dev, found = 1;
 	for (int k = 0; k < NDEV && data_dev < 0; k++)
 		if (dev_order[k] != launch_dev && conf_data_candidate(dev_order[k], 1)) data_dev = dev_order[k], found = 1;
-	if (data_dev < 0 && launch_dev >= 0 && conf_data_candidate(launch_dev, 0)) data_dev = launch_dev;
-	for (int k = 0; k < NDEV && data_dev < 0; k++) {
-		int i = dev_order[k];
-		if (i != launch_dev && (devices[i].kind == DEV_FAT || devices[i].kind == DEV_FLIPPY) && conf_data_candidate(i, 0)) data_dev = i;
+	if (!probe_incomplete) {
+		if (data_dev < 0 && launch_dev >= 0 && conf_data_candidate(launch_dev, 0)) data_dev = launch_dev;
+		for (int k = 0; k < NDEV && data_dev < 0; k++) {
+			int i = dev_order[k];
+			if (i != launch_dev && (devices[i].kind == DEV_FAT || devices[i].kind == DEV_FLIPPY) && conf_data_candidate(i, 0)) data_dev = i;
+		}
 	}
 	ST_UNLOCK();
 	int home = data_dev;
 	if (home < 0) {
 		cfg.rom_cache = 0;
-		log_info(LS_SETTINGS, "no device, using the defaults without ROM caching");
+		if (probe_incomplete) conf_defaults_in_memory("a device did not answer at the start and no settings were found on the others");
+		else log_info(LS_SETTINGS, "no device, using the defaults without ROM caching");
 		return;
 	}
 	snprintf(conf_card, sizeof(conf_card), "%s", devices[home].folder);
@@ -505,6 +530,12 @@ static void conf_init(void)
 	else if (launch_dev < 0) log_info(LS_SETTINGS, "gcremote was started without a device name (network, or a loader that gives none), using %s", conf_card);
 	else if (found) log_info(LS_SETTINGS, "on %s, the first device that has them (gcremote was started from %s)", conf_card, devices[launch_dev].folder);
 	else log_info(LS_SETTINGS, "the device gcremote was started from (%s) cannot be used, using %s", devices[launch_dev].folder, conf_card);
+	if (found) {
+		ST_LOCK();
+		int writable = conf_card_writable(home);
+		ST_UNLOCK();
+		if (!writable) log_warn(LS_SETTINGS, "%s cannot be written: the settings are read, changes cannot be saved", conf_card);
+	}
 	{                                                            /* settings of another card are never used behind the user's back: the log names them */
 		char other[64];
 		ST_LOCK();
@@ -525,7 +556,25 @@ static void conf_init(void)
 	conf_recover();
 	char *text = malloc(CONF_MAX);
 	if (!text) return;
-	if (conf_text(text, CONF_MAX) < 0) {
+	int rerr = 0, rn = conf_read_ex("config.ini", (u8 *)text, CONF_MAX - 1, &rerr);
+	if (rn >= 0) text[rn] = 0;
+	if (rn < 0 && rerr != CONF_MISSING) {
+		/* the file is there (or the card is in trouble) but cannot be read: that is not a first start, and a new default
+		 * file (no password) over a good one must never happen. Defaults for now, nothing is written. */
+		snprintf(text, CONF_MAX, "%s", conf_default);
+		log_err(LS_SETTINGS, "config.ini on %s cannot be read: using the defaults for now, nothing is saved (check the device, start again)", conf_card);
+		conf_load(text);
+		free(text);
+		return;
+	}
+	if (rn < 0 && probe_incomplete) {                            /* missing, but a device was not looked at: the file may be on that one */
+		snprintf(text, CONF_MAX, "%s", conf_default);
+		conf_load(text);
+		free(text);
+		conf_defaults_in_memory("config.ini is missing and a device did not answer at the start");
+		return;
+	}
+	if (rn < 0) {
 		/* first start, or settings from an older build: config.txt and ssh_password */
 		char *out = malloc(CONF_MAX + 256), old[256], v[64];
 		snprintf(text, CONF_MAX, "%s", conf_default);
