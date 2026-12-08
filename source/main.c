@@ -124,6 +124,7 @@ static settings cfg = {
 };
 
 #define SOCKET_LIMIT 15            /* lwIP has 16 sockets; one stays free for clock and name queries */
+static atomic_int bg_sockets;     /* sockets of the background work (clock, names, downloads, PC backup) while they are open */
 static atomic_int smb_conns;
 static atomic_uint smb_last_op;           /* when an SMB client last started or finished an open, close, read or write (ms since start; 0 = never) */
 static atomic_int smb_ops;                /* SMB opens, closes, reads and writes running right now */
@@ -1629,6 +1630,7 @@ typedef struct aio_req {
 	void *buf;
 	u32 len, off;
 	int write, result;
+	int no_sem;               /* no semaphore could be made (libogc2 has 64, the network stack uses them too): the request failed, nothing was queued */
 	sem_t done;
 	struct aio_req *next;
 } aio_req;
@@ -1655,7 +1657,13 @@ static void *aio_thread(void *arg)
 static void aio_start(aio_req *r, vfile *vf, void *buf, u32 len, u32 off, int write)
 {
 	r->vf = vf; r->buf = buf; r->len = len; r->off = off; r->write = write; r->next = NULL;
-	LWP_SemInit(&r->done, 0, 1);
+	r->no_sem = 0;
+	if (devices[vf->dev].kind == DEV_GBA) {          /* a cartridge read can wait for minutes (the ROM is dumped first): done by the caller, so the one worker keeps serving the other transfers */
+		r->no_sem = 1;
+		r->result = r->write ? v_write(vf, buf, len, off) : v_read(vf, buf, len, off);
+		return;
+	}
+	if (LWP_SemInit(&r->done, 0, 1) != 0) { r->no_sem = 1; r->result = FLIPPY_RESULT_DISK_ERR; return; }
 	LWP_MutexLock(aio_lock);
 	if (aio_tail) aio_tail->next = r; else aio_head = r;
 	aio_tail = r;
@@ -1665,6 +1673,7 @@ static void aio_start(aio_req *r, vfile *vf, void *buf, u32 len, u32 off, int wr
 
 static int aio_finish(aio_req *r)
 {
+	if (r->no_sem) return r->result;
 	LWP_SemWait(r->done);
 	LWP_SemDestroy(r->done);
 	return r->result;
@@ -2893,7 +2902,7 @@ static void *session_thread(void *arg)
 /* sockets open now: listeners, the name service, sessions (FTP counts its data socket too) */
 static int sockets_in_use(void)
 {
-	int n = cfg.ftp + cfg.ssh + cfg.smb + cfg.netbios + smb_conns;
+	int n = cfg.ftp + cfg.ssh + cfg.smb + cfg.netbios + smb_conns + atomic_load(&bg_sockets);
 	for (int i = 0; i < MAX_SESSIONS; i++) n += sessions[i].active ? 2 : 0;
 	for (int i = 0; i < MAX_SSH; i++) n += sshs[i].active;
 	return n;

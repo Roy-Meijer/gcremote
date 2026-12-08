@@ -231,9 +231,11 @@ static void smb_file_id(const smb_open *h, smb2_file_id id)
 }
 
 /* closes the card file behind a handle; the result of a memory card import shows here */
+#define SMB_RA_MAX 6                          /* every read ahead holds one of libogc2's 64 semaphores, which the network stack shares */
+static atomic_int smb_ra_active;
 static void smb_ra_drop(smb_open *h)
 {
-	if (h->ra_pending) aio_finish(&h->ra);
+	if (h->ra_pending) { aio_finish(&h->ra); atomic_fetch_sub(&smb_ra_active, 1); }
 	h->ra_pending = 0;
 	free(h->ra_buf);
 	h->ra_buf = NULL;
@@ -681,7 +683,9 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 	u8 *buf = NULL;
 	if (h->ra_pending && h->ra_off == req->offset && h->ra_len == len) {        /* read ahead already */
 		h->ra_pending = 0;
-		if (!aio_finish(&h->ra)) buf = h->ra_buf;
+		int ra_bad = aio_finish(&h->ra);
+		atomic_fetch_sub(&smb_ra_active, 1);
+		if (!ra_bad) buf = h->ra_buf;
 		else free(h->ra_buf);
 		h->ra_buf = NULL;
 	} else smb_ra_drop(h);
@@ -692,10 +696,11 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 	}
 	u64 next = req->offset + len;
 	if (h->mode == 1 && devices[h->vf.dev].kind != DEV_FLIPPY &&
-	    next < h->size && (h->ra_buf = memalign(32, (len + 31) & ~31))) {
+	    next < h->size && atomic_load(&smb_ra_active) < SMB_RA_MAX && (h->ra_buf = memalign(32, (len + 31) & ~31))) {
 		h->ra_off = (u32)next;
 		h->ra_len = next + len > h->size ? (u32)(h->size - next) : len;
 		aio_start(&h->ra, &h->vf, h->ra_buf, h->ra_len, h->ra_off, 0);
+		atomic_fetch_add(&smb_ra_active, 1);
 		h->ra_pending = 1;
 	}
 	rep->data = buf;

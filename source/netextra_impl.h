@@ -121,8 +121,14 @@ static s32 udp_open(u16 port)
 		a.sin_port = htons(port);
 		a.sin_addr.s_addr = INADDR_ANY;
 		if (net_bind(s, (struct sockaddr *)&a, sizeof(a))) { net_close(s); return -1; }
-	}
+	} else atomic_fetch_add(&bg_sockets, 1);                           /* a short lived one of the background work: counted until udp_close_bg */
 	return s;
+}
+
+static void udp_close_bg(s32 s)
+{
+	net_close(s);
+	atomic_fetch_sub(&bg_sockets, 1);
 }
 
 /* send, then wait up to ms for one reply from that address; returns its length or -1 */
@@ -175,7 +181,7 @@ static u32 dns_lookup(const char *name)
 	int r = -1;
 	for (int t = 0; t < 3 && (r < 12 || a[0] != q[0] || a[1] != q[1]); t++)   /* a router drops a query now and then or is slow on a name it */
 		r = udp_ask(s, dns_server, 53, q, n, a, sizeof(a), 2000);              /* has to look up itself: asked three times, 2 s each */
-	net_close(s);
+	udp_close_bg(s);
 	if (r < 12 || a[0] != q[0] || a[1] != q[1] || (a[3] & 15)) return 0;
 	int answers = a[6] << 8 | a[7], i = n;                           /* the question comes back first */
 	for (int k = 0; k < answers && i + 12 <= r; k++) {
@@ -198,7 +204,7 @@ static int ntp_query(u32 ip, u16 port, u32 *utc)
 	s32 s = udp_open(0);
 	if (s < 0) return -1;
 	int n = udp_ask(s, ip, port, q, sizeof(q), a, sizeof(a), 2500);
-	net_close(s);
+	udp_close_bg(s);
 	if (n < 48 || (a[0] & 7) != 4) return -1;                         /* mode 4 = server */
 	u32 secs = (u32)a[40] << 24 | a[41] << 16 | a[42] << 8 | a[43];
 	if (secs < DIFF_1900_1970 + DIFF_1970_2000) return -1;            /* nonsense */

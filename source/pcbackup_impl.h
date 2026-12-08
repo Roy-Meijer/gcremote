@@ -74,7 +74,7 @@ static u32 nb_lookup(const char *name)
 			if (n >= 62 && a[0] == q[0] && a[1] == q[1] && (a[2] & 0x80) && a[7] >= 1) memcpy(&ip, a + 58, 4);
 		}
 	}
-	net_close(s);
+	udp_close_bg(s);
 	return ip;
 }
 

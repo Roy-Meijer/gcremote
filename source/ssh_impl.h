@@ -326,6 +326,7 @@ static void *ssh_accept_thread(void *arg)
 		if (cs < 0) continue;
 		gcremote_entropy_add((u32)gettime() ^ c.sin_addr.s_addr ^ c.sin_port);
 		if (quitting) { net_close(cs); continue; }
+		if (sockets_in_use() + 1 > SOCKET_LIMIT) { close_gently(cs); continue; }       /* lwIP has 16 sockets: one stays free for the clock and names */
 		session *slot = NULL;
 		/* both busy: a session may just be closing, so wait up to 5 s for one */
 		for (int wait = 0; wait < 50 && !slot && !quitting; wait++) {

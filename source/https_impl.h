@@ -105,7 +105,7 @@ typedef struct {
 static void web_close(web_conn *c)
 {
 	if (c->ssl) { wolfSSL_shutdown(c->ssl); wolfSSL_free(c->ssl); }
-	if (c->sock >= 0) net_close(c->sock);
+	if (c->sock >= 0) { net_close(c->sock); atomic_fetch_sub(&bg_sockets, 1); }
 	c->ssl = NULL;
 	c->sock = -1;
 }
@@ -190,6 +190,7 @@ static const char *web_connect(web_conn *c, const web_url *u)
 	if (sockets_in_use() + 1 > SOCKET_LIMIT) return "the console has no free network socket right now";
 	c->sock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
 	if (c->sock < 0) return "no socket";
+	atomic_fetch_add(&bg_sockets, 1);
 	struct sockaddr_in a;
 	memset(&a, 0, sizeof(a));
 	a.sin_family = AF_INET;
