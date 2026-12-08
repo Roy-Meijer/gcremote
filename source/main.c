@@ -686,8 +686,9 @@ static void x_rescan(int force)
 		}
 		if (devices[i].kind == DEV_MEMCARD) {
 			int present = CARD_Probe(i == 4 ? 0 : 1) > 0;
-			if (devices[i].mounted && !present) { mc_unmount(i); devices[i].mounted = 0; log_info(devices[i].folder, "removed"); }
-			else if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].folder, "found"); }
+			int swapped = devices[i].mounted && atomic_exchange(&mc_detached[mc_chan(i)], 0);     /* taken out and put back before this look */
+			if (devices[i].mounted && (!present || swapped)) { mc_unmount(i); devices[i].mounted = 0; log_info(devices[i].folder, "removed"); }
+			if (!devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].folder, "found"); }
 			continue;
 		}
 		DISC_INTERFACE *io = devices[i].iface();
