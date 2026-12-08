@@ -28,6 +28,9 @@
 #include <ogc/dvd.h>
 #include <ogc/mmce.h>
 #include "flippy.h"
+#ifndef GCREMOTE_HOST
+#include "exiguard.h"
+#endif
 
 /* FlippyDrive takes the bus only for actual I/O, and cannot preempt an open disc file. */
 static int di_flippy_ok(void);
@@ -289,9 +292,10 @@ typedef struct {
 } device;
 
 static DISC_INTERFACE *get_io_gcl(void) { return &__io_gcode; }
-static DISC_INTERFACE *get_io_mmca(void) { return &__io_mmcea; }
-static DISC_INTERFACE *get_io_mmcb(void) { return &__io_mmceb; }
-static DISC_INTERFACE *get_io_mmc2(void) { return &__io_mmce2; }
+static DISC_INTERFACE *mmce_wrapped(int s, DISC_INTERFACE *o);
+static DISC_INTERFACE *get_io_mmca(void) { return mmce_wrapped(0, &__io_mmcea); }
+static DISC_INTERFACE *get_io_mmcb(void) { return mmce_wrapped(1, &__io_mmceb); }
+static DISC_INTERFACE *get_io_mmc2(void) { return mmce_wrapped(2, &__io_mmce2); }
 
 /* The SD adapters in the memory card slots and SP2, with failed sector reads and writes tried again.
  * Slot A shares EXI channel 0 with the Broadband Adapter: during network traffic a few transfers fail
@@ -318,8 +322,9 @@ static DISC_INTERFACE *sd_orig[3];
 
 static int sd_slot(DISC_INTERFACE *d) { return (disc_rw *)d - sd_wrap; }
 static void sd_sync(int s) { sd_wrap[s].numberOfSectors = sd_orig[s]->numberOfSectors; sd_wrap[s].sectorsPerBlock = sd_orig[s]->sectorsPerBlock; sd_wrap[s].bytesPerSector = sd_orig[s]->bytesPerSector; }
-static bool sd_w_startup(DISC_INTERFACE *d) { int s = sd_slot(d); bool r = sd_orig[s]->startup(sd_orig[s]); sd_sync(s); return r; }
-static bool sd_w_inserted(DISC_INTERFACE *d) { int s = sd_slot(d); return sd_orig[s]->isInserted(sd_orig[s]); }
+/* startup and isInserted go through exiguard.c: slot A never uses device 2 (the Broadband Adapter) and nothing waits without end */
+static bool sd_w_startup(DISC_INTERFACE *d) { int s = sd_slot(d); bool r = exig_sd_startup(sd_orig[s]); sd_sync(s); return r; }
+static bool sd_w_inserted(DISC_INTERFACE *d) { int s = sd_slot(d); return exig_sd_inserted(sd_orig[s]); }
 static bool sd_w_flush(DISC_INTERFACE *d) { int s = sd_slot(d); return !sd_orig[s]->flush || sd_orig[s]->flush(sd_orig[s]); }
 static bool sd_w_shutdown(DISC_INTERFACE *d) { int s = sd_slot(d); return sd_orig[s]->shutdown(sd_orig[s]); }
 static bool sd_w_erase(DISC_INTERFACE *d, sec_t sec, sec_t n) { int s = sd_slot(d); return sd_orig[s]->eraseSectors && sd_orig[s]->eraseSectors(sd_orig[s], sec, n); }
@@ -355,8 +360,29 @@ static DISC_INTERFACE *sd_wrapped(int s, DISC_INTERFACE *o)
 	}
 	return (DISC_INTERFACE *)&sd_wrap[s];
 }
+
+/* MMCE adapters: the same interface with a startup that first looks, with a limit, whether the device settles (the library waits for ever) */
+static disc_rw mm_wrap[3];
+static DISC_INTERFACE *mm_orig[3];
+static bool mm_w_startup(DISC_INTERFACE *d)
+{
+	int s = (disc_rw *)d - mm_wrap;
+	bool r = exig_mmce_startup(mm_orig[s]);
+	memcpy(&mm_wrap[s].features, &mm_orig[s]->features, sizeof(mm_wrap[s].features));   /* write access is decided by the startup */
+	return r;
+}
+static DISC_INTERFACE *mmce_wrapped(int s, DISC_INTERFACE *o)
+{
+	if (!mm_orig[s]) {
+		memcpy(&mm_wrap[s], o, sizeof(mm_wrap[s]));
+		mm_wrap[s].startup = mm_w_startup;
+		mm_orig[s] = o;
+	}
+	return (DISC_INTERFACE *)&mm_wrap[s];
+}
 #else
 static DISC_INTERFACE *sd_wrapped(int s, DISC_INTERFACE *o) { (void)s; return o; }
+static DISC_INTERFACE *mmce_wrapped(int s, DISC_INTERFACE *o) { (void)s; return o; }
 #endif
 static DISC_INTERFACE *get_io_sda(void) { return sd_wrapped(0, get_io_gcsda()); }
 static DISC_INTERFACE *get_io_sdb(void) { return sd_wrapped(1, get_io_gcsdb()); }
@@ -421,6 +447,8 @@ static const char *probe_block(int i)
 /* memory cards (memcard_impl.h, included after the listing code) */
 #define DIFF_SEC_1970_2000_MC 946684800u
 static int mc_try_mount(int dev);
+static int mc_chan(int dev);
+static atomic_int mc_detached[2];           /* set when a memory card was taken out (memcard_impl.h) */
 static int dvd_hw_present(void);
 static void dvd_check_media(void);
 static void dvd_request_probe(void);
@@ -4012,6 +4040,9 @@ int main(int argc, char **argv)
 	boot_time = gettime();
 	status_text = "Checking storage devices";
 	draw_screen();
+#ifndef GCREMOTE_HOST
+	exig_quiet_serial_port1();                   /* before any probe: a Broadband Adapter that holds its interrupt froze the start (8 Dec 2026) */
+#endif
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);
 		/* gcremote's own folder and short names ("sdcard-a:/..."), then Swiss' (sdc: = SD2SP2, fldrv:,

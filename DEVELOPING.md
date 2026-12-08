@@ -42,6 +42,16 @@ summary and publish that draft as a normal release, rather than creating a new o
 offered by `update`. If a release is published without either binary, Actions attaches the missing files from the
 successful tag run without rebuilding.
 
+## Start
+
+The first look at the devices (`probe_devices_guarded` in `source/main.c`) must never stop the start, and never leave a bus half used:
+
+- Before any device is touched, `exig_quiet_serial_port1` (`source/exiguard.c`) silences a Broadband Adapter in serial port 1: its interrupt line is shared with the memory card slot A, and an adapter that holds it made the console freeze.
+- libogc2 waits without end in a few places (`__card_check` of the SD driver, the MMCE startup, `CARD_Mount`). The library is pinned and not changed, so gcremote looks first with a limit (`exig_wait_present`), SD in slot A is only looked for on device 0 (device 2 of that channel is the adapter), and the memory card mount is started and waited for with a limit (`mc_mount_bounded`).
+- The disc interface is asked with gcremote's own polled inquiry (`di_take_back`): a console with its own drive, a GC Loader and a FlippyDrive are told apart by the date it answers with, so libogc2's inquiry (10 s without a FlippyDrive) only runs when nothing answered.
+- Every device is checked on its own thread with a time limit. A check that is given up is let go (its thread and stack stay), every device on the same bus is marked dead, the rescan mounts nothing while it runs, and when it ends by itself it takes away what it mounted. If it holds the adapter's bus, the network waits (the TV says so).
+- While the first look was not complete (a check was skipped, or B was held) no settings are made: an existing `config.ini` is used, else the defaults stay in memory.
+
 ## Device names
 
 `source/devnames.h` is the single place with the device folder names (`disc`, `gcloader`, `flippy`, `memcard-a`, `sdcard-a`, ...),
