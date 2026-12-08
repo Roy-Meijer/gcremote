@@ -658,12 +658,18 @@ static int fat_card_answers(int dev, DISC_INTERFACE *io)
 #endif
 }
 
+#ifndef GCREMOTE_HOST
+static void serial1_check(void);
+#endif
 static void x_rescan(int force)
 {
 	u64 now = gettime();
 	if (!force && diff_msec(last_rescan, now) < RESCAN_MS) return;
 	last_rescan = now;
 	if (atomic_load(&late_probes) > 0) return;     /* a check of the start still runs on some device: nothing is mounted or taken away meanwhile */
+#ifndef GCREMOTE_HOST
+	serial1_check();
+#endif
 	static int retried_shown[3];
 	static u64 retried_at;
 	for (int s = 0; s < 3; s++) {
@@ -4134,6 +4140,17 @@ static int probe_bus(int i)
 	return (i == 1 || i == 4 || i == 7) ? 0 : (i == 2 || i == 5 || i == 8) ? 1 : (i == 3 || i == 9) ? 2 : (i == 0 || i == 6 || devices[i].kind == DEV_DVD) ? 3 : 4;
 }
 
+/* the adapter in serial port 1 kept interrupting (exiguard.c): the devices in slot A that would unmask its line again
+ * are not started (memory card and MMCE register an EXI callback for channel 0, the SD driver does not) */
+static void serial1_check(void)
+{
+	static int done;
+	if (done || !exig_serial_port1_noisy()) return;
+	done = 1;
+	dev_dead[4] = dev_dead[7] = 1;
+	log_warn(LS_NETWORK, "serial port 1 adapter keeps interrupting, %s and %s are not used until the next start", DEVN_MEMCARD_A, DEVN_MMCE_A);
+}
+
 static void probe_mark_bus_dead(int bus)
 {
 	for (int k = 0; k < NDEV; k++) if (probe_bus(k) == bus && bus < 4) dev_dead[k] = 1;
@@ -4203,6 +4220,8 @@ static void probe_devices_guarded(void)
 			if (pass == 0 ? !(kind == DEV_FLIPPY || kind == DEV_FAT) : kind != DEV_MEMCARD) continue;
 			if (safe && i != launch_dev) continue;
 			if (bus_dead[probe_bus(i)]) { dev_dead[i] = 1; probe_incomplete = 1; continue; }
+			serial1_check();
+			if (dev_dead[i]) { probe_incomplete = 1; continue; }   /* serial port 1 keeps interrupting (serial1_check) */
 			if (i != 0 && probe_block(i)) continue;
 			snprintf(status, sizeof(status), "Checking %s  B:skip", devices[i].folder);
 			status_text = status;
@@ -4274,7 +4293,12 @@ int main(int argc, char **argv)
 	status_text = "Checking storage devices";
 	draw_screen();
 #ifndef GCREMOTE_HOST
-	exig_quiet_serial_port1();                   /* before any probe: a Broadband Adapter that holds its interrupt froze the start (8 Dec 2026) */
+	{
+		u32 sp1 = exig_quiet_serial_port1();     /* before any probe: a Broadband Adapter that holds its interrupt froze the start (8 Dec 2026) */
+		if (sp1 && sp1 != 0xFFFFFFFFu) { char hx[12]; log_info(LS_NETWORK, "serial port 1 holds a device with ID %s", fmt_hex(hx, sp1, 8)); }
+		usleep(20000);                           /* an adapter that keeps interrupting shows within this */
+		serial1_check();
+	}
 #endif
 	if (argc > 0 && argv && argv[0]) {
 		snprintf(launch_path, sizeof(launch_path), "%s", argv[0]);

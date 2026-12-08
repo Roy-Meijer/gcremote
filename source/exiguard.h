@@ -11,8 +11,14 @@
 #include <ogc/disc_io.h>
 
 /* Quiets a Broadband Adapter (or a clone) in serial port 1 before any other device is looked at: its interrupt
- * line is shared with the memory card slot A callback, an adapter that holds it asserted froze the console. */
-void exig_quiet_serial_port1(void);
+ * line is shared with the memory card slot A callback, an adapter that holds it asserted froze the console.
+ * Returns the EXI ID of what is in serial port 1 (0 = nothing answered); only a Broadband Adapter's ID is quieted. */
+u32 exig_quiet_serial_port1(void);
+
+/* 1 when the adapter in serial port 1 kept interrupting although it was quieted: its handler was taken away again.
+ * Nothing in slot A that registers an EXI callback (memory card, MMCE) may be started then: that would unmask the
+ * shared line again with no one to answer it. */
+int exig_serial_port1_noisy(void);
 
 /* Waits at most ms for the device in EXI channel chan (0 slot A, 1 slot B, 2 serial port 2) to be present and settled.
  * 1 = ready, 0 = nothing there, or still not settled when the time ran out. */

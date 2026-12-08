@@ -64,25 +64,44 @@ static void bba_silence(void)
 }
 
 /* If the adapter raises its interrupt before the network is started there is no handler for it, and the line stays
- * asserted. This one answers it the way libogc's driver would, and is replaced by that driver when the network starts. */
+ * asserted. This one answers it the way libogc's driver would, and is replaced by that driver when the network starts.
+ * An adapter that ignores the writes (a clone) keeps the line asserted and this would be called without end: after
+ * STORM_CALLS calls within STORM_MS it takes itself away again, which masks the line while nothing else in channel 0
+ * has a callback (exig_serial_port1_noisy). */
+#define STORM_CALLS 64
+#define STORM_MS    100
+static volatile int bba_noisy;
+static u32 storm_t0, storm_n;
+
 static s32 bba_quiet_handler(s32 chn, s32 dev)
 {
+	u32 now = ms_now();
+	if (!storm_n || (u32)(now - storm_t0) > STORM_MS) { storm_t0 = now; storm_n = 0; }
+	if (++storm_n >= STORM_CALLS) {
+		bba_noisy = 1;
+		EXI_RegisterEXICallback(EXI_CHANNEL_2, NULL);
+		return 1;
+	}
 	if (!EXI_Lock(EXI_CHANNEL_0, EXI_DEVICE_2, bba_quiet_handler)) return 1;   /* called again when the channel is free */
 	bba_silence();
 	EXI_Unlock(EXI_CHANNEL_0);
 	return 1;
 }
 
-void exig_quiet_serial_port1(void)
+u32 exig_quiet_serial_port1(void)
 {
 	u32 id = 0;
-	if (!EXI_GetID(EXI_CHANNEL_0, EXI_DEVICE_2, &id) || (id & BBA_ID_MASK) != BBA_ID) return;
+	if (!EXI_GetID(EXI_CHANNEL_0, EXI_DEVICE_2, &id)) return 0;
+	if ((id & BBA_ID_MASK) != BBA_ID) return id;
 	if (EXI_Lock(EXI_CHANNEL_0, EXI_DEVICE_2, NULL)) {
 		bba_silence();
 		EXI_Unlock(EXI_CHANNEL_0);
 	}
 	EXI_RegisterEXICallback(EXI_CHANNEL_2, bba_quiet_handler);
+	return id;
 }
+
+int exig_serial_port1_noisy(void) { return bba_noisy; }
 
 /* ---------- limits ---------- */
 
