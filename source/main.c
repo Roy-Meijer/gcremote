@@ -2000,7 +2000,7 @@ static int open_pasv(session *s, u16 *port_out)
 	close_pasv(s);
 	for (int tries = 0; tries < PASV_RANGE; tries++) {
 		LWP_MutexLock(sess_lock);
-		u16 port = PASV_BASE + (pasv_next++ % PASV_RANGE);
+		u16 port = PASV_BASE + ((pasv_next++ * 37u + (u32)gettime()) % PASV_RANGE);     /* not the next port in line: a second client cannot guess it */
 		LWP_MutexUnlock(sess_lock);
 		s32 sock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
 		if (sock < 0) return -1;
@@ -2019,23 +2019,36 @@ static int open_pasv(session *s, u16 *port_out)
 	return -1;
 }
 
-static s32 accept_data(session *s)
+/* The data connection of a passive transfer: only the client that is logged in on the control connection (its address) is let in
+ * (a stranger who got to the port first used to be handed the transfer), for ms milliseconds in all. keep: when nobody came
+ * the port stays open for a later call. */
+static s32 accept_data_ms(session *s, s32 ms, int keep)
 {
 	if (s->pasv < 0) return -1;
-	fd_set rf;
-	FD_ZERO(&rf);
-	FD_SET(s->pasv, &rf);
-	struct timeval tv = {15, 0};
-	if (net_select(s->pasv + 1, &rf, NULL, NULL, &tv) <= 0) {
-		close_pasv(s);
-		return -1;
+	u64 t0 = gettime();
+	for (;;) {
+		s32 left = ms - (s32)diff_msec(t0, gettime());
+		if (left <= 0) break;
+		fd_set rf;
+		FD_ZERO(&rf);
+		FD_SET(s->pasv, &rf);
+		struct timeval tv = { left / 1000, (left % 1000) * 1000 };
+		if (net_select(s->pasv + 1, &rf, NULL, NULL, &tv) <= 0) break;
+		struct sockaddr_in c;
+		u32 clen = sizeof(c);
+		s32 d = net_accept(s->pasv, (struct sockaddr *)&c, &clen);
+		if (d < 0) break;
+		char ip[20];
+		inet_ntoa_r(c.sin_addr, ip, sizeof(ip));
+		if (!strcmp(ip, s->peer)) { close_pasv(s); return d; }
+		net_close(d);
+		log_c_warn(s, "refused a data connection from %s, it is not this client", ip);
 	}
-	struct sockaddr_in c;
-	u32 clen = sizeof(c);
-	s32 d = net_accept(s->pasv, (struct sockaddr *)&c, &clen);
-	close_pasv(s);
-	return d;
+	if (!keep) close_pasv(s);
+	return -1;
 }
+
+static s32 accept_data(session *s) { return accept_data_ms(s, 15000, 0); }
 
 static int join_path(const char *cwd, const char *arg, char *out)
 {
