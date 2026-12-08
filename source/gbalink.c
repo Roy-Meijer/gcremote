@@ -34,16 +34,17 @@ static void type_cb(s32 chan, u32 val) { type_val[chan] = val | 0x80000000; }
 /* One exchange. SI_Transfer refuses it while the port has another one waiting: PAD_ScanPads asks every port without a
  * controller for its type once it was quiet for 50 ms (console, 6 Dec: half of the save changes over the cable failed
  * at their first exchange). A refused exchange, or one the GBA did not answer, did not reach it: it is tried again */
+#define XFER_PATIENCE_MS 300   /* was 100: the worker runs below the network threads (priority 20 against 50), a long encryption step made the exchange give up (needs a console test) */
 static int xfer(int chn, int out, int in)
 {
 	u64 t0 = gettime();
 	for (;;) {
 		done = 0;
 		if (SI_Transfer(chn, cmd, out, res, in, xfer_cb, SI_DELAY)) {
-			while (!done) if (ms_since(t0) > 100) GIVE_UP("no answer on the controller port");
+			while (!done) if (ms_since(t0) > XFER_PATIENCE_MS) GIVE_UP("no answer on the controller port");
 			if (!(err & SI_ERROR_NO_RESPONSE)) break;
 		}
-		if (ms_since(t0) > 100) GIVE_UP(done ? "no answer on the controller port" : "the controller port stayed busy");
+		if (ms_since(t0) > XFER_PATIENCE_MS) GIVE_UP(done ? "no answer on the controller port" : "the controller port stayed busy");
 	}
 	if (err) GIVE_UP("transfer error 0x%X", (unsigned)err);
 	return 0;
