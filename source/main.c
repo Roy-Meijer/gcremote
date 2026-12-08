@@ -801,7 +801,10 @@ static int mem_grow(vfile *vf, u64 need)
 	while (n < need) n = n > vf->mcap / 2 ? vf->mcap : n * 2;
 	u8 *p = big_alloc(n);
 	if (!p) return -1;
-	if (vf->mem) { memcpy(p, vf->mem, vf->size); free(vf->mem); }
+	u32 keep = vf->mem && vf->size < n ? (u32)vf->size : 0;
+	if (keep) memcpy(p, vf->mem, keep);
+	memset(p + keep, 0, n - keep);                       /* never what the memory held before */
+	free(vf->mem);
 	vf->mem = p;
 	vf->mlen = n;
 	return 0;
@@ -1122,7 +1125,8 @@ static int x_read(vfile *vf, void *buf, u32 len, u32 off)
 static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 {
 	if (!vf->mwrite) return -1;
-	if (buffered_card_upload(vf) && (off > vf->size || (u64)off + len > vf->mcap)) {
+	int whole_save = buffered_card_upload(vf) || devices[vf->dev].kind == DEV_MEMCARD || devices[vf->dev].kind == DEV_GBA;
+	if (whole_save && (off > vf->size || (u64)off + len > vf->mcap)) {     /* a save is one piece: no gap that would hold what was left in memory */
 		vf->virtual_failed = 1;
 		return -1;
 	}
