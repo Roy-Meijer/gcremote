@@ -415,7 +415,7 @@ static void sftp_serve(term *t)
 		}
 	}
 	for (int i = 0; i < SFTP_MAX_HANDLES; i++) {
-		if (buffered_card_upload(&c->h[i].vf)) c->h[i].vf.virtual_failed = 1;
+		if (whole_save_upload(&c->h[i].vf)) c->h[i].vf.virtual_failed = 1;
 		close_handle(c, &c->h[i]);
 	}
 	free(c->in);

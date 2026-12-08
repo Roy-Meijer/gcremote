@@ -287,7 +287,7 @@ static int smb_release(smb_open *h, int abort)
 	int virtual = h->mode == 2 && (buffered_card_upload(&h->vf) || h->copy_save_key || cart);
 	int dolphin_delete = h->delete_on_close && v_dolphin_save(h->path);
 	if (cart && h->size != h->vf.size) h->vf.virtual_failed = 1;
-	if (virtual && abort) h->vf.virtual_failed = 1;
+	if ((virtual || whole_save_upload(&h->vf)) && h->mode == 2 && abort) h->vf.virtual_failed = 1;   /* a memory card save too */
 	if (h->mode == 2 && h->vf.dolphin_upload && h->size != h->vf.size) h->vf.virtual_failed = 1;
 	int r = smb_io_close(h, !abort);
 	if (virtual) smb_dc_forget();

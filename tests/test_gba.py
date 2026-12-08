@@ -149,6 +149,21 @@ try: get(f, "/gbalink-2/TESTGAME [ATSE01].gba"); stopped = False
 except ftplib.Error: stopped = True
 check("four failed checks in a row stop the copy, the log says why", stopped and "a part did not arrive intact in 4 tries" in server_text(), server_text()[-600:])
 check("the next copy reads it again and is right", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom)
+# an upload whose connection is reset after all of the save arrived (two whole blocks, both already written): dropped
+import socket, struct
+os.remove(os.path.join(run, "gba.rom")); time.sleep(3.5)
+big_save = bytes((i * 11 + 3) & 0xFF for i in range(0x20000))
+Path(run, "gba.sav").write_bytes(big_save)
+open(os.path.join(run, "gba.rom"), "wb").write(rom); time.sleep(3.5)
+check("128 KiB save read", get(f, "/gbalink-2/TESTGAME [ATSE01].sav") == big_save)
+f.voidcmd("TYPE I")
+dc = f.transfercmd("STOR /gbalink-2/TESTGAME [ATSE01].sav")
+dc.sendall(bytes(0x20000)); time.sleep(1.5)
+dc.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); dc.close()
+try: resp = f.getresp()
+except ftplib.Error as e: resp = str(e)
+check("GBA: an upload whose connection was reset is an error", not resp.startswith("2"), resp)
+check("GBA: a reset upload leaves the cartridge's save as it was", Path(run, "gba.sav").read_bytes() == big_save)
 gc = os.path.join(run, "flippyroot", ".gcremote")
 left = [os.path.join(d, n) for d, _, ns in os.walk(gc) for n in ns if n.endswith((".gba", ".part", ".bin"))] if os.path.isdir(gc) else []
 check("cache off: no ROM, part or BIOS file on the card", not left, left)

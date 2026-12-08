@@ -92,7 +92,7 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 	while (off < size) {
 		u32 n = size - off > IO_SIZE ? IO_SIZE : (u32)(size - off);
 		if (scp_read(t, c->buf, n)) {                         /* the connection dropped: a save is not written from part of its data */
-			if (buffered_card_upload(&vf)) vf.virtual_failed = 1;
+			if (whole_save_upload(&vf)) vf.virtual_failed = 1;
 			v_close(&vf);
 			xfer_end(xf);
 			return -1;
@@ -101,7 +101,7 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 		if (!bad && v_write(&vf, c->buf, n, (u32)off)) bad = 1;
 		off += n;
 	}
-	if (bad && buffered_card_upload(&vf)) vf.virtual_failed = 1;
+	if (bad && whole_save_upload(&vf)) vf.virtual_failed = 1;
 	r = v_close(&vf);
 	xfer_end(xf);
 	if (scp_byte(t) != 0) return -1;                     /* the 0 behind the data */

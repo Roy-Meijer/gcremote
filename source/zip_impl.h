@@ -75,7 +75,7 @@ static const char *zip_extract(vfile *in, u32 data, u32 csize, u32 usize, int me
 	}
 	if (method == 8) inflateEnd(&zs);
 	if (!err && (outpos != usize || sum != crc)) err = "checksum does not match";
-	if (err && buffered_card_upload(&o)) o.virtual_failed = 1;          /* a save is only written whole */
+	if (err && whole_save_upload(&o)) o.virtual_failed = 1;          /* a save is only written whole */
 	if (v_close(&o) && !err) err = "write error";
 	free(obuf);
 	if (err) drop_failed_output(out);

@@ -799,6 +799,15 @@ static int buffered_card_upload(const vfile *vf)
 	return vf->virtual_upload || vf->dolphin_upload;
 }
 
+/* an upload that is only kept when all of it arrived: a save into a memory card image or a Dolphin folder, a memory card save,
+ * a cartridge save. Every failure path marks these virtual_failed, so the close does not write part of the data. */
+static int whole_save_upload(const vfile *vf)
+{
+	if (!vf->mwrite) return 0;
+	if (buffered_card_upload(vf)) return 1;
+	return vf->dev >= 0 && vf->dev < NDEV && (devices[vf->dev].kind == DEV_MEMCARD || devices[vf->dev].kind == DEV_GBA);
+}
+
 static void ram_release(void);           /* gba_impl.h: drops ROM copies kept in RAM */
 
 /* memalign that first gives up RAM caches when memory is short: a save always wins over a cache */
@@ -1149,7 +1158,7 @@ static int x_write(vfile *vf, const void *buf, u32 len, u32 off)
 	}
 	if (vf->virtual_upload || devices[vf->dev].kind == DEV_MEMCARD || devices[vf->dev].kind == DEV_GBA) {
 		if (mem_grow(vf, (u64)off + len)) {
-			if (buffered_card_upload(vf)) vf->virtual_failed = 1;
+			if (whole_save_upload(vf)) vf->virtual_failed = 1;
 			return -1;
 		}
 		memcpy(vf->mem + off, buf, len);
@@ -1797,7 +1806,7 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	}
 	v_close(&in);
 	int virtual_upload = buffered_card_upload(&out);
-	if (r && virtual_upload) out.virtual_failed = 1;
+	if (r && whole_save_upload(&out)) out.virtual_failed = 1;
 	int cr = v_close(&out);
 	if (cr && !r) r = cr > 0 ? cr : FLIPPY_RESULT_DISK_ERR;
 	if (shown) shell_copy_meter(s->t, from, off, in.size, r ? -1 : 1);
@@ -2440,7 +2449,7 @@ static void cmd_stor(session *s, const char *arg, int append)
 		card_ms += diff_msec(c0, gettime());
 	}
 	c0 = gettime();
-	if (fail && buffered_card_upload(&vf)) vf.virtual_failed = 1;
+	if (fail && whole_save_upload(&vf)) vf.virtual_failed = 1;
 	int cr = v_close(&vf), pr = 0;
 	if (part_slot >= 0) {
 		if (fail || cr || (pr = path_replace_same_dev(part, path))) v_delete(part);    /* the old file stays as it was */
