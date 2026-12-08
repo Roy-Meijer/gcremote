@@ -266,6 +266,19 @@ static int bk_same(const char *path, const u8 *data, u32 n)
 	return same;
 }
 
+/* the time in the first 15 characters of a backup's name ("YYYYMMDD-HHMMSS"), as seconds like gmtime_r gives them */
+static time_t bk_stamp_time(const char *e)
+{
+	int v[6], pos[6] = { 0, 4, 6, 9, 11, 13 }, len[6] = { 4, 2, 2, 2, 2, 2 };
+	for (int i = 0; i < 6; i++) {
+		v[i] = 0;
+		for (int k = 0; k < len[i]; k++) v[i] = v[i] * 10 + (e[pos[i] + k] - '0');
+	}
+	int y = v[0] - (v[1] <= 2), era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+	int doy = (153 * (v[1] + (v[1] > 2 ? -3 : 9)) + 2) / 5 + v[2] - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return (time_t)(era * 146097 + doe - 719468) * 86400 + v[3] * 3600 + v[4] * 60 + v[5];
+}
+
 static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 {
 	int b = home_dev();
@@ -286,6 +299,10 @@ static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 		if (bk_same(path, data, n)) { log_info(LS_BACKUP, "%s unchanged, no new copy (same as %s)", name, old.e[old.n - 1].name); free(old.e); return 0; }
 	}
 	time_t now = time(NULL);                     /* the console's clock runs on local time */
+	if (old.n) {                                  /* a clock that went back (battery, a wrong time that was corrected) must not make a new backup look older than the ones before: the names sort the backups, and the oldest are deleted */
+		time_t newest = bk_stamp_time(old.e[old.n - 1].name);
+		if (now < newest) now = newest + 1;
+	}
 	struct tm tmv;
 	gmtime_r(&now, &tmv);
 	for (int k = 1; ; k++) {

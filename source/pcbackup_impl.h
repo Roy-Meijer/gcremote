@@ -139,6 +139,7 @@ static int pcb_run(void)
 	else if (sockets_in_use() + 1 > SOCKET_LIMIT) err = "no free network socket";
 	else if (!(smb2 = smb2_init_context())) err = "out of memory";
 	else {
+		smb2_set_timeout(smb2, 20);                         /* a PC that stops answering must not hold this thread (names, clock, updates) for ever */
 		smb2_set_security_mode(smb2, SMB2_NEGOTIATE_SIGNING_ENABLED);
 		if (t.password[0]) smb2_set_password(smb2, t.password);
 		if (smb2_connect_share(smb2, server, t.share, t.user[0] ? t.user : "gamecube") < 0) {
@@ -147,20 +148,44 @@ static int pcb_run(void)
 			err = why;
 		}
 	}
-	char *keep = malloc(CONF_MAX);
-	int k = 0, waiting = 0, done = 0;
-	for (char *line = strtok(list, "\n"); line && keep; line = strtok(NULL, "\n")) {
+	/* what was finished (copied, or its file is gone for good) goes into fin as "\nline\n"; the list is rewritten at the end from what is in
+	 * the file by then, minus those: an entry added by a backup while the copies ran stays */
+	char *fin = malloc(CONF_MAX + 2);
+	int f = 0, waiting = 0, done = 0;
+	if (fin) fin[f++] = '\n';
+	for (char *line = strtok(list, "\n"); line && fin; line = strtok(NULL, "\n")) {
 		const char *e = err ? err : pcb_copy(smb2, &t, line);
-		if (e) { k += snprintf(keep + k, CONF_MAX - k, "%s\n", line); waiting++; if (!err) log_warn(LS_PCBACKUP, "%s failed: %s", line, e); }
-		else done++;
-		if (k >= CONF_MAX - 300) break;
+		int gone = e && (!strcmp(e, "not a backup") || (!strcmp(e, "cannot read the backup") && !v_exists(line)));
+		if (e && !gone) { waiting++; if (!err) log_warn(LS_PCBACKUP, "%s failed: %s", line, e); }
+		else {
+			if (gone) log_warn(LS_PCBACKUP, "%s is not there any more, taken off the list", line);
+			else done++;
+			if (f + (int)strlen(line) + 2 < CONF_MAX) f += snprintf(fin + f, CONF_MAX + 2 - f, "%s\n", line);
+		}
 	}
 	if (smb2) { smb2_disconnect_share(smb2); smb2_destroy_context(smb2); }
-	if (keep) {
-		if (k) conf_write(PCB_PENDING, (const u8 *)keep, k);
-		else conf_remove(PCB_PENDING);
+	if (fin) {
+		ST_LOCK();
+		char *cur = malloc(CONF_MAX), *keep = malloc(CONF_MAX);
+		int cn = cur ? conf_read(PCB_PENDING, (u8 *)cur, CONF_MAX - 1) : -1, k = 0;
+		if (keep && cn >= 0) {
+			cur[cn] = 0;
+			waiting = 0;
+			for (char *line = strtok(cur, "\n"); line; line = strtok(NULL, "\n")) {
+				char probe[PATH_MAX_LEN + 4];
+				snprintf(probe, sizeof(probe), "\n%s\n", line);
+				if (strstr(fin, probe)) continue;
+				k += snprintf(keep + k, CONF_MAX - k, "%s\n", line);
+				waiting++;
+			}
+			if (k) conf_write(PCB_PENDING, (const u8 *)keep, k);
+			else conf_remove(PCB_PENDING);
+		}
+		free(cur);
+		free(keep);
+		ST_UNLOCK();
 	}
-	free(keep);
+	free(fin);
 	free(list);
 	if (err) snprintf(pcb_last, sizeof(pcb_last), "%.60s: %d waiting", err, waiting);
 	else snprintf(pcb_last, sizeof(pcb_last), "copied %d%s", done, waiting ? ", some failed" : "");
@@ -168,17 +193,35 @@ static int pcb_run(void)
 	return waiting;
 }
 
-/* backup_save() calls this for every new backup */
+/* backup_save() calls this for every new backup. The list is read, extended and written back under st_lock, as pcb_run does at its end. */
 static void pcb_queue(const char *card_path)
 {
 	pcb_target t;
 	if (pcb_config(&t)) return;
 	char *list = malloc(CONF_MAX);
 	if (!list) return;
+	ST_LOCK();
 	int n = conf_read(PCB_PENDING, (u8 *)list, CONF_MAX - 300);
 	if (n < 0) n = 0;
+	list[n] = 0;
+	size_t add = strlen(card_path) + 1;
+	if ((size_t)n + add >= CONF_MAX - 16) {                       /* full: what is gone from the card goes first */
+		char *pruned = malloc(CONF_MAX);
+		int k = 0;
+		for (char *line = strtok(list, "\n"); pruned && line; line = strtok(NULL, "\n"))
+			if (v_exists(line)) k += snprintf(pruned + k, CONF_MAX - k, "%s\n", line);
+		if (pruned) { memcpy(list, pruned, k); n = k; list[n] = 0; }
+		free(pruned);
+	}
+	if ((size_t)n + add >= CONF_MAX - 16) {
+		ST_UNLOCK();
+		log_warn(LS_PCBACKUP, "the list of backups that wait for the PC is full, %s is not on it", card_path);
+		free(list);
+		return;
+	}
 	n += snprintf(list + n, CONF_MAX - n, "%s\n", card_path);
 	conf_write(PCB_PENDING, (const u8 *)list, n);
+	ST_UNLOCK();
 	free(list);
 	pcb_due = 1;
 }
