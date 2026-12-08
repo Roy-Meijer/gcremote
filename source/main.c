@@ -2312,6 +2312,11 @@ static void cmd_stor(session *s, const char *arg, int append)
 	u8 *b[2] = { s->buf, s->buf2 };
 	aio_req rq;
 	for (;;) {
+		fd_set rf;                                  /* a client that went quiet in the middle of an upload does not hold the file, the device and the session for ever */
+		FD_ZERO(&rf);
+		FD_SET(d, &rf);
+		struct timeval idle = { UPLOAD_IDLE_S, 0 };
+		if (net_select(d + 1, &rf, NULL, NULL, &idle) <= 0) { fail = 1; break; }
 		int n = net_recv(d, b[cur] + fill, IO_SIZE - fill, 0);
 		if (n < 0) { fail = 1; break; }
 		if (n == 0) break;
@@ -2911,6 +2916,7 @@ static int sockets_in_use(void)
 static void *accept_thread(void *arg)
 {
 	s32 lsock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+	listener_keepalive(lsock);
 	struct sockaddr_in a;
 	memset(&a, 0, sizeof(a));
 	a.sin_family = AF_INET;

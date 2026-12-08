@@ -310,6 +310,7 @@ static void *ssh_thread(void *arg)
 static void *ssh_accept_thread(void *arg)
 {
 	s32 lsock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+	listener_keepalive(lsock);
 	struct sockaddr_in a;
 	memset(&a, 0, sizeof(a));
 	a.sin_family = AF_INET;
