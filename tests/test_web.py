@@ -177,6 +177,21 @@ s.stop()
 s2 = Server((D.FLIPPY + ":/apps/gcremote/default-next.dol"), run=s.run, env={"GCREMOTE_TEST_PROMOTE_MS": "1500"})
 time.sleep(3)
 check("the new build replaces the old file after running a while", rd("apps", "gcremote", "default.dol") == newdol and not os.path.exists(fl(".gcremote", "update")))
+check("no .new or .old file is left after the replacement", rd("apps", "gcremote", "default.dol.new") is None and rd("apps", "gcremote", "default.dol.old") is None)
+s2.stop()
+# a file that is not gcremote is never overwritten: the running build is the "next" one, the target is a foreign program
+alien = dol.replace(b"gcremote", b"swissboo")
+open(fl("apps", "gcremote", "default.dol"), "wb").write(alien)
+open(fl(".gcremote", "update"), "w").write("/" + D.FLIPPY + "/apps/gcremote/default-next.dol\n/" + D.FLIPPY + "/apps/gcremote/default.dol\n")
+s2 = Server((D.FLIPPY + ":/apps/gcremote/default-next.dol"), run=s.run, env={"GCREMOTE_TEST_PROMOTE_MS": "1500"})
+time.sleep(3)
+check("a file that is not gcremote is not replaced", rd("apps", "gcremote", "default.dol") == alien and rd("apps", "gcremote", "default.dol.new") is None
+      and "it is not a gcremote build" in open(os.path.join(s.run, "server.log"), errors="replace").read())
+s2.stop()
+# started without a name (a loader that gives none): the update cannot know its file and does not guess one
+s2 = Server("gcremote", run=s.run)
+out = ssh("update install -f")
+check("without a start name nothing is installed or guessed", "does not know which file it was started from" in out and rd("apps", "gcremote", "default.dol") == alien, out)
 s2.stop()
 
 # ---- [update] mode: off never looks, prompt asks at an SSH login, auto installs by itself ----

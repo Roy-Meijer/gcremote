@@ -1827,6 +1827,61 @@ static int do_rename(session *s, const char *from, const char *to)
 	return r;
 }
 
+/* a file renamed inside one device, the target may exist already (the target is taken away first by the caller): 0 or a reason */
+static int path_rename_same_dev(const char *from, const char *to)
+{
+	char r1[PATH_MAX_LEN], r2[PATH_MAX_LEN], f1[PATH_MAX_LEN + 8], f2[PATH_MAX_LEN + 8];
+	int d1 = split_path(from, r1), d2 = split_path(to, r2), r;
+	if (d1 < 0 || d1 != d2 || devices[d1].kind > DEV_FAT) return FLIPPY_RESULT_DENIED;
+	ST_LOCK();
+	if (devices[d1].kind == DEV_FLIPPY) r = flippy_rename_cached(r1, r2);
+	else {
+		fat_path(d1, r1, f1, sizeof(f1));
+		fat_path(d2, r2, f2, sizeof(f2));
+		r = rename(f1, f2) == 0 ? 0 : 100 + errno;
+	}
+	ST_UNLOCK();
+	return r;
+}
+
+/* what stops a rename of from to to whatever is at the target (the checks of do_rename that come before it looks at the target) */
+static int rename_refusal(const char *from, const char *to)
+{
+	char r1[PATH_MAX_LEN], r2[PATH_MAX_LEN];
+	int d1 = split_path(from, r1), d2 = split_path(to, r2);
+	if (d1 < 0 || d2 < 0 || !strcmp(r1, "/") || !strcmp(r2, "/")) return FLIPPY_RESULT_DENIED;
+	size_t fl = strlen(from);
+	if (!strncasecmp(to, from, fl) && to[fl] == '/') return FLIPPY_RESULT_DENIED;
+	if (v_is_virtual(from) || v_is_virtual(to)) return FLIPPY_RESULT_WRITE_PROTECTED;
+	if (devices[d1].kind == DEV_GBA || devices[d2].kind == DEV_GBA) return FLIPPY_RESULT_DENIED;
+	if (d1 == d2 && devices[d1].kind == DEV_MEMCARD) return FLIPPY_RESULT_DENIED;
+	if (devices[d2].kind == DEV_MEMCARD) return FLIPPY_RESULT_DENIED;       /* a save is never replaced by a rename */
+	if (d1 == d2 && devices[d1].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
+	return 0;
+}
+
+/* A rename that replaces a file (SMB): everything is checked first, and the file at the target is put aside, not deleted, until the
+ * rename has worked (a refused rename used to leave the target gone, and a target that is only another name of the source
+ * (8.3 name) would have deleted the source). */
+static int do_rename_replace(session *s, const char *from, const char *to)
+{
+	if (!strcasecmp(from, to) || !v_exists(to)) return do_rename(s, from, to);
+	int r = rename_refusal(from, to);
+	if (r) return r;
+	char tr[PATH_MAX_LEN];
+	int td = split_path(to, tr);
+	if (td < 0 || devices[td].kind > DEV_FAT || v_isdir(to)) return FLIPPY_RESULT_EXIST;
+	const char *base = strrchr(to, '/');
+	if (base && strchr(base, '~')) return FLIPPY_RESULT_EXIST;              /* it may be the short name of the source itself: not touched */
+	char aside[PATH_MAX_LEN + 24];
+	if (snprintf(aside, sizeof(aside), "%s.gcremote-replaced", to) >= (int)sizeof(aside)) return FLIPPY_RESULT_INVALID_NAME;
+	if (v_exists(aside)) v_delete(aside);                                   /* what an earlier failure left */
+	if ((r = path_rename_same_dev(to, aside))) return r;
+	if ((r = do_rename(s, from, to))) { path_rename_same_dev(aside, to); return r; }
+	v_delete(aside);
+	return 0;
+}
+
 /* ---------- socket helpers ---------- */
 
 static int send_all(s32 sock, const void *data, int len)
@@ -2359,21 +2414,14 @@ static const char *start_dol(const char *path, flippyfileinfo *fi, u32 *len_out,
 	return NULL;
 }
 
-/* gcremote's own file, from the name it was started with ("sdb:/apps/gcremote/default.dol") */
+/* gcremote's own file, from the name it was started with ("sdb:/apps/gcremote/default.dol"). Only a name that points into a
+ * mounted device counts: a console started by a loader that gives none does not know its file, and gcremote never guesses
+ * (it could replace or start another program, a Swiss boot.dol for instance). */
 static int own_path(char *out)
 {
 	const char *c = strchr(launch_path, ':');
-	if (launch_dev >= 0 && c && devices[launch_dev].mounted)
+	if (launch_dev >= 0 && c && c[1] && devices[launch_dev].mounted)
 		return snprintf(out, PATH_MAX_LEN, "/%s%s%s", devices[launch_dev].folder, c[1] == '/' ? "" : "/", c + 1) < PATH_MAX_LEN ? 0 : -1;
-	/* started without a name (some loaders pass none): the usual places */
-	static const char *const where[] = { "/apps/gcremote/default.dol", "/Apps/gcremote.dol", "/gcremote.dol", "/boot.dol" };
-	for (int i = 0; i < NDEV; i++) {
-		if (!devices[i].mounted || devices[i].kind > DEV_FAT) continue;
-		for (int k = 0; k < 4; k++) {
-			snprintf(out, PATH_MAX_LEN, "/%s%s", devices[i].folder, where[k]);
-			if (v_exists(out)) return 0;
-		}
-	}
 	return -1;
 }
 

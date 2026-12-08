@@ -766,6 +766,26 @@ static void update_startup(void)
 	else { conf_remove("update"); log_warn(LS_UPDATE, "the new build was not started, the old one stays"); }
 }
 
+/* does the file image hold the word (the check that a file is gcremote: every build has its own name in it) */
+static int image_has(const u8 *img, u32 len, const char *word)
+{
+	size_t n = strlen(word);
+	for (u32 i = 0; i + n <= len; i++) if (img[i] == (u8)word[0] && !memcmp(img + i, word, n)) return 1;
+	return 0;
+}
+
+static int sha256_same(const u8 *a, u32 alen, const u8 *b, u32 blen)
+{
+	u8 ha[32], hb[32];
+	if (alen != blen) return 0;
+	wc_Sha256Hash(a, alen, ha);
+	wc_Sha256Hash(b, blen, hb);
+	return !memcmp(ha, hb, sizeof(ha));
+}
+
+/* The build that update started copies itself over the old file once it has run for a minute. The old file stays until a
+ * complete copy next to it was read back and has the same sha256; then the two renames: old to .old, new to its name (a
+ * power cut between them leaves both files, and gcremote-next.dol still runs). */
 static void update_tick(void)
 {
 	u32 wait = 60000;
@@ -773,16 +793,39 @@ static void update_tick(void)
 	if (getenv("GCREMOTE_TEST_PROMOTE_MS")) wait = atoi(getenv("GCREMOTE_TEST_PROMOTE_MS"));
 #endif
 	if (!update_target[0] || !network_ready || now_ms() < wait) return;
-	char me[PATH_MAX_LEN];
-	u32 len;
-	u8 *img = own_path(me) ? NULL : web_slurp(me, MAX_DOL_SIZE, &len);
+	char me[PATH_MAX_LEN], part[PATH_MAX_LEN + 8], keep[PATH_MAX_LEN + 8];
+	u32 len = 0, olen = 0, clen = 0;
+	u8 *img = NULL, *old = NULL, *chk = NULL;
+	const char *err = NULL;
 	static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
 	vfile vf;
-	int r = !img || v_open(update_target, &vf, &fi, 1, 0);
-	for (u32 off = 0; !r && off < len; off += IO_SIZE) r = v_write(&vf, img + off, len - off > IO_SIZE ? IO_SIZE : len - off, off);
-	if (img && !r && v_close(&vf)) r = 1;
+	if (own_path(me)) err = "gcremote does not know which file it started from";
+	else if (!(img = web_slurp(me, MAX_DOL_SIZE, &len)) || dol_check(img, len)) err = "its own file cannot be read";
+	else if (snprintf(part, sizeof(part), "%s.new", update_target) >= (int)sizeof(part) || snprintf(keep, sizeof(keep), "%s.old", update_target) >= (int)sizeof(keep)) err = "the name is too long";
+	else if ((old = web_slurp(update_target, MAX_DOL_SIZE, &olen)) && (dol_check(old, olen) || !image_has(old, olen, "gcremote"))) err = "it is not a gcremote build";
+	if (!err) {
+		if (v_exists(part)) v_delete(part);
+		int r = v_open(part, &vf, &fi, 1, 0);
+		for (u32 off = 0; !r && off < len; off += IO_SIZE) r = v_write(&vf, img + off, len - off > IO_SIZE ? IO_SIZE : len - off, off);
+		if (!r && v_close(&vf)) r = 1;
+		if (r) err = "the new copy could not be written";
+		else if (!(chk = web_slurp(part, MAX_DOL_SIZE, &clen)) || !sha256_same(img, len, chk, clen)) err = "the new copy did not read back right";
+	}
+	if (!err) {
+		int had = v_exists(update_target);
+		if (had && v_exists(keep)) v_delete(keep);
+		if (had && path_rename_same_dev(update_target, keep)) err = "the old file could not be moved aside";
+		else if (path_rename_same_dev(part, update_target)) {
+			if (had) path_rename_same_dev(keep, update_target);       /* the old one back */
+			err = "the new file could not take the name";
+		} else if (v_filesize(update_target) != (s64)len) err = "the new file has the wrong size";
+		else if (had) v_delete(keep);
+	}
+	if (err && part[0] && v_exists(part)) v_delete(part);
 	free(img);
-	if (!r && v_filesize(update_target) == (s64)len) { conf_remove("update"); log_info(LS_UPDATE, "installed %s", update_target); }
-	else log_err(LS_UPDATE, "could not replace %s, try again later", update_target);
+	free(old);
+	free(chk);
+	if (!err) { conf_remove("update"); log_info(LS_UPDATE, "installed %s", update_target); }
+	else log_err(LS_UPDATE, "could not replace %s: %s, try again later", update_target, err);
 	update_target[0] = 0;
 }
