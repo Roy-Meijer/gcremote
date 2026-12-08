@@ -1050,13 +1050,9 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		if (h->copy_save_key || v_is_virtual(h->path) || v_is_virtual(to))
 			return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_ACCESS_DENIED);
 		smb_io_close(h, 0);
-		if (strcasecmp(to, h->path) && v_exists(to)) {
-			if (!in[0] || v_isdir(to)) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_OBJECT_NAME_COLLISION);
-			int d = v_delete(to);
-			if (d) return smb_fail(smb2, SMB2_SET_INFO, smb_status(d));
-		}
+		if (strcasecmp(to, h->path) && v_exists(to) && (!in[0] || v_isdir(to))) return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_OBJECT_NAME_COLLISION);
 		smb_dc_forget();
-		int r = do_rename(&smb_sess, h->path, to);
+		int r = in[0] ? do_rename_replace(&smb_sess, h->path, to) : do_rename(&smb_sess, h->path, to);
 		if (r) log_info(LS_SMB, LV_RENAME " %s -> %s failed: %s", h->path, to, reason_text(r));
 		else log_info(LS_SMB, LV_RENAME " %s -> %s", h->path, to);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));

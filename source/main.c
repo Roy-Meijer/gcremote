@@ -1809,7 +1809,7 @@ static int do_rename(session *s, const char *from, const char *to)
 	size_t fl = strlen(from);
 	if (!strncasecmp(to, from, fl) && to[fl] == '/') return FLIPPY_RESULT_DENIED;   /* folder into itself */
 	if (v_is_virtual(from) || v_is_virtual(to)) return FLIPPY_RESULT_WRITE_PROTECTED;
-	if (v_exists(to)) return FLIPPY_RESULT_EXIST;    /* a rename or move never overwrites */
+	if (v_exists(to) && (d1 != d2 || strcmp(from, to) == 0 || strcasecmp(from, to))) return FLIPPY_RESULT_EXIST;    /* a rename or move never overwrites; only a change of letter case is a rename to a name that "exists" */
 	if (devices[d1].kind == DEV_GBA || devices[d2].kind == DEV_GBA) return FLIPPY_RESULT_DENIED;   /* a cartridge is copied, never moved */
 	if (d1 != d2) return copy_tree(s, from, to, 0, 1);  /* across cards: copy, then delete */
 
