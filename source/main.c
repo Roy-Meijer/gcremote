@@ -2628,6 +2628,8 @@ static void site_format(session *s, char *arg)
 	if (devices[dev].kind == DEV_FLIPPY) { reply(s, "550 The FlippyDrive cannot be formatted from here"); return; }
 	if (devices[dev].kind != DEV_FAT) { reply(s, "550 Only SD cards can be formatted (" DEVN_FORMAT_LIST ")"); return; }
 	if (dev == launch_dev) { reply(s, "550 gcremote was started from this device (%s)", launch_text); return; }
+	if (dev == data_dev) { reply(s, "550 %s holds gcremote's settings and backups", devices[dev].label); return; }
+	if (dev_handles[dev] > 0) { reply(s, "550 %s is in use: a file on it is open", devices[dev].label); return; }
 	if (strcmp(a, b)) { reply(s, "501 Type the slot name twice to confirm: SITE FORMAT %s %s", a, a); return; }
 #ifdef GCREMOTE_HOST
 	reply(s, "502 Not available in the test build");
