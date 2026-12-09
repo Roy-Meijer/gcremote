@@ -40,6 +40,7 @@ typedef struct {
 	u32 copy_media;
 	int copy_dev;
 	int copy_logged;
+	int made;                 /* its CREATE made the file or emptied it: a dropped connection deletes what arrived */
 	int staged;               /* 1 the target of a disc to FlippyDrive copy, 2 a write kept on an SD card while the disc is read (stage_impl.h): its close starts the move */
 	u64 copy_save_key;       /* buffered save imports must receive the whole file, in order */
 	u32 copy_save_size;
@@ -347,6 +348,13 @@ static int smb_release(smb_open *h, int abort)
 	if (h->staged && stage_end(h->path, !abort && !h->delete_on_close && !r, 0)) smb_dc_forget();   /* the background thread moves it to the FlippyDrive */
 	if (virtual) smb_dc_forget();
 	if (r > 0 && (virtual || devices[h->vf.dev].kind == DEV_MEMCARD)) log_info(LS_SMB, "%s not imported: %s", h->path, upload_reason(r));
+	if (abort && h->made && !h->isdir && !h->delete_on_close && h->staged != 2 && !virtual && leftover_deletable(h->path)) {
+		int d = leftover_delete(h->path, (s64)h->size);       /* the connection dropped before the client closed it */
+		char sz[24];
+		if (d == FLIPPY_RESULT_LOCKED) log_info(LS_SMB, "%s %s broken off after %s, deleted when the FlippyDrive is free", LV_UPLOAD, h->path, fmt_size(sz, h->size));
+		else if (d) log_info(LS_SMB, "%s %s broken off after %s, could not delete it: %s", LV_UPLOAD, h->path, fmt_size(sz, h->size), reason_text(d));
+		else log_info(LS_SMB, "%s %s broken off after %s, deleted", LV_UPLOAD, h->path, fmt_size(sz, h->size));
+	}
 	if (h->delete_on_close && h->staged == 2) log_info(LS_SMB, LV_DELETE " %s", h->path);   /* only the temp file was there (stage_end dropped it) */
 	else if (h->delete_on_close && (!dolphin_delete || (!abort && !r))) {
 		smb_dc_forget();
@@ -684,6 +692,7 @@ static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, st
 	}
 	if (opts & SMB2_FILE_DELETE_ON_CLOSE) h->delete_on_close = 1;
 	if (action != SMB_OPENED) smb_dc_forget();
+	h->made = action != SMB_OPENED && !h->isdir;
 	h->mtime = action == SMB_OPENED ? smb_mtime(path) : time(NULL);
 
 	u64 now = smb2_timeval_to_win(&(struct smb2_timeval){ h->mtime, 0 });
@@ -1338,6 +1347,7 @@ static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_req
 		dst->size = src->size;
 	}
 	smb_ra_drop(src);
+	u32 checked = now_ms();
 	for (; done < count; done++) {
 		const u8 *chunk = in + 32 + done * 24;
 		u32 off = (u32)smb_le64(chunk);
@@ -1358,6 +1368,17 @@ static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_req
 			xfer_touch(src->xfer);
 			xfer_touch(dst->xfer);
 			smb_wait_tick();
+			/* a batch from the disc can take several seconds: a client whose connection reset (or that closed it
+			 * after the interim answer, which then brings a reset) ends the copy here, not at the next request */
+			if (now_ms() - checked >= 500) {
+				checked = now_ms();
+				if (conn_broken(smb2_get_fd(ctx))) {
+					log_smb(ctx, LV_COPY " %s -> %s cancelled: %s", src->path, dst->path, reason_text(COPY_RESULT_GONE));
+					if (save) dst->vf.virtual_failed = 1;
+					status = SMB2_STATUS_CANCELLED;
+					goto reply;
+				}
+			}
 		}
 		part = 0;
 	}

@@ -95,6 +95,12 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 			if (whole_save_upload(&vf)) vf.virtual_failed = 1;
 			v_close(&vf);
 			xfer_end(xf);
+			if (leftover_deletable(path)) {                   /* nor is a half file kept under the name */
+				char sz[24];
+				int d = leftover_delete(path, bad ? -1 : (s64)off);
+				log_c(t->s, "%s %s broken off after %s, %s", LV_UPLOAD, path, fmt_size(sz, off),
+				      d == FLIPPY_RESULT_LOCKED ? "deleted when the FlippyDrive is free" : d ? "could not delete it" : "deleted");
+			}
 			return -1;
 		}
 		xfer_touch(xf);

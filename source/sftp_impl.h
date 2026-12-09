@@ -22,6 +22,7 @@ enum { ATTR_SIZE = 1, ATTR_PERMISSIONS = 4, ATTR_ACMODTIME = 8 };
 
 typedef struct {
 	int used, isdir, write;
+	int fresh;                   /* opened for writing from empty: if the session ends before the client closes it, it is deleted */
 	int xfer;                    /* its slot in the transfer table (xfer_begin), file handles only */
 	vfile vf;
 	flippyfileinfo *fi;          /* 32-byte aligned, one per handle */
@@ -302,6 +303,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		h->used = 1;
 		h->xfer = xfer_begin();                                     /* a file handle is a transfer until it is closed; a folder handle is not */
 		h->write = write;
+		h->fresh = truncate;
 		snprintf(h->path, sizeof(h->path), "%s", path);
 		
 		return send_handle(c, id, i);
@@ -414,9 +416,21 @@ static void sftp_serve(term *t)
 			if (res < 0) break;
 		}
 	}
-	for (int i = 0; i < SFTP_MAX_HANDLES; i++) {
-		if (whole_save_upload(&c->h[i].vf)) c->h[i].vf.virtual_failed = 1;
-		close_handle(c, &c->h[i]);
+	for (int i = 0; i < SFTP_MAX_HANDLES; i++) {                /* the session ended with these still open: the uploads broke off */
+		sftp_handle *h = &c->h[i];
+		if (whole_save_upload(&h->vf)) h->vf.virtual_failed = 1;
+		int drop = h->used && h->write && h->fresh && !buffered_card_upload(&h->vf) && leftover_deletable(h->path);
+		char path[PATH_MAX_LEN];
+		u64 size = h->vf.size;
+		snprintf(path, sizeof(path), "%s", h->path);
+		if (drop) h->write = 0;                                    /* no "upload" line for it */
+		close_handle(c, h);
+		if (drop) {
+			char sz[24];
+			int d = leftover_delete(path, (s64)size);
+			log_c(c->s, "%s %s broken off after %s, %s", LV_UPLOAD, path, fmt_size(sz, size),
+			      d == FLIPPY_RESULT_LOCKED ? "deleted when the FlippyDrive is free" : d ? "could not delete it" : "deleted");
+		}
 	}
 	free(c->in);
 	free(c->out);

@@ -52,6 +52,7 @@ FTP_PORT=$PORT python3 "$HERE/test_gb.py" "$HERE/gcremote_host" "$PARENT" || RC=
 FTP_PORT=$PORT python3 "$HERE/test_logstyle.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_dvd.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_hotplug.py" "$HERE/gcremote_host" "$PARENT" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_drop.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_dolphin.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_exit_force.py" "$HERE/gcremote_host" "$PARENT" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_config.py" "$HERE/gcremote_host" "$PARENT" "$HERE/../gcremote.dol" || RC=1

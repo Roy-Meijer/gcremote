@@ -28,6 +28,7 @@ typedef struct term {
 	int ssh_odd;                 /* unexpected read results in a row */
 	int ssh_peer_closed, ssh_io_error;
 	int io_wait;                 /* used by the ssh socket callback */
+	int probe_eof;               /* rawrecv: the end of the client's input answers -2, not -1 (shell_client_gone) */
 	/* decoded bytes waiting to be read */
 	u8 in[512];
 	int inlen, inpos;
@@ -204,6 +205,20 @@ static int term_interrupted(term *t)
 	return 0;
 }
 
+/* a copy runs on the session's thread (copy_client_gone, main.c): has the SSH channel closed? Ctrl-C on a terminal
+ * counts as well. Typed input is kept for afterwards. */
+static int shell_client_gone(term *t)
+{
+	if (t->closed) return 1;
+	if (t->crlf) return term_interrupted(t);
+	if (t->inpos < t->inlen) return 0;                   /* input not read yet: nothing more is looked at */
+	t->probe_eof = 1;                                    /* ssh -c "cp ..." < /dev/null: the end of the input is not the end of the client */
+	int r = t->rawrecv(t, t->in, (int)sizeof(t->in), 0);
+	t->probe_eof = 0;
+	if (r > 0) { t->inpos = 0; t->inlen = r; return 0; }
+	if (r == -1) { t->closed = 1; return 1; }
+	return 0;
+}
 
 /* ---------- small helpers ---------- */
 

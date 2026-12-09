@@ -169,6 +169,22 @@ static int ssh_rawrecv(term *t, u8 *buf, int n, int ms)
 	if (r == 0) return 0;
 	int err = r == WS_FATAL_ERROR ? wolfSSH_get_error((WOLFSSH *)t->ssh) : r;
 	if (err == WS_WANT_READ || err == WS_CHAN_RXD || err == WS_WINDOW_FULL || err == WS_SUCCESS) return 0;
+	if (err == WS_EOF && t->probe_eof) {
+		/* the input ended, and every further read says so without looking at the socket: whether the client
+		 * itself is still there shows on the connection (closed, reset, or a channel close it sent) */
+		if (conn_broken(t->sock)) return -1;
+		fd_set rf;
+		FD_ZERO(&rf);
+		FD_SET(t->sock, &rf);
+		struct timeval tv = { 0, 0 };
+		if (net_select(t->sock + 1, &rf, NULL, NULL, &tv) <= 0) return -2;
+		t->io_wait = 0;
+		int w = wolfSSH_worker((WOLFSSH *)t->ssh, NULL);
+		int we = w == WS_FATAL_ERROR ? wolfSSH_get_error((WOLFSSH *)t->ssh) : w;
+		if (t->ssh_peer_closed || t->ssh_io_error || we == WS_CHANNEL_CLOSED || we == WS_SOCKET_ERROR_E
+		    || (w == WS_FATAL_ERROR && we != WS_WANT_READ && we != WS_EOF)) return -1;
+		return -2;
+	}
 	if (err == WS_EOF || err == WS_CHANNEL_CLOSED || err == WS_SOCKET_ERROR_E) return -1;
 	if (++t->ssh_odd > 50) return -1;             /* something else, again and again: give up */
 	return 0;

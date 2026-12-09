@@ -109,6 +109,14 @@ and moved when the disc read ends. Until then it shows in its folder with the si
 room for a whole disc on the SD card. Other ways of writing (SFTP, SCP, the shell) answer "busy" while the disc
 is being read, as do all writes when Disc copy staging is off.
 
+When the PC goes away during a copy (the program is closed, the network drops), gcremote notices within a few
+seconds, stops the copy and frees the disc, the SD card and the FlippyDrive. This holds for copies started with
+FTP (SITE CPFR and CPTO), with `cp` in the shell and with an SMB copy (Windows Explorer, the Mac Finder). An
+upload that breaks off (SMB, FTP, SCP, SFTP) is handled the same way. Nothing half done is kept: the temporary
+file and the unfinished target file are deleted. When the FlippyDrive is busy at that moment, the target is
+deleted as soon as it is free. An SMB copy whose connection closes cleanly in the middle (not reset) is
+stopped at its next part, at most 16 MiB further.
+
 ### Game Boy Player
 
 You can read a Game Boy, Game Boy Color or Game Boy Advance cartridge in a Game Boy Player. You do not need

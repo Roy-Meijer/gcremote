@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09g"
+#define BUILD         "2026-12-09h"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -902,6 +902,7 @@ static int vmc_read(vfile *vf, void *buf, u32 len, u32 off);
 static int vmc_open_write(int dev, const char *raw, const char *name, vfile *vf, u32 offset);
 static int vmc_update(int dev, const char *raw, vfile *upload, const char *remove);
 #define MC_RESULT_NO_BACKUP 90         /* refused: the backup copy could not be made */
+#define COPY_RESULT_GONE 82            /* a copy broken off: the client that asked for it went away */
 #define STAGE_RESULT_OFF 83            /* refused: a disc to FlippyDrive copy with [disc] copy_staging off */
 #define STAGE_RESULT_ROOM 84           /* refused: no SD card (or not the chosen one) with room for the disc (stage_why says which) */
 #define STAGE_RESULT_BUSY 85           /* refused: another disc to FlippyDrive copy runs */
@@ -1563,6 +1564,59 @@ static int v_read(vfile *vf, void *buf, u32 len, u32 off) { ST_LOCK(); int r = x
 static int v_write(vfile *vf, const void *buf, u32 len, u32 off) { ST_LOCK(); int r = x_write(vf, buf, len, off); ST_UNLOCK(); return r; }
 static int v_close(vfile *vf) { ST_LOCK(); int r = x_close(vf); ST_UNLOCK(); return r; }
 
+/* An upload that broke off (the connection dropped before the client closed the file): what arrived is deleted, so no
+ * empty or half file stays under the name. Only on an SD card or the FlippyDrive: a memory card or cartridge save is
+ * only written when it is complete, and deleting there would remove the save that was there before. */
+static int leftover_deletable(const char *path)
+{
+	char rest[PATH_MAX_LEN];
+	ST_LOCK();
+	int dev = split_path(path, rest);
+	int r = dev >= 0 && strcmp(rest, "/") && (devices[dev].kind == DEV_FLIPPY || devices[dev].kind == DEV_FAT) && !v_is_virtual(path);
+	ST_UNLOCK();
+	return r;
+}
+#define LEFTOVER_LATER 4
+static struct { char path[PATH_MAX_LEN]; s64 size; u32 since; } leftover_later[LEFTOVER_LATER];   /* under st_lock */
+/* deletes the file a broken upload left (size: what it holds, -1 not known). The FlippyDrive answers "busy" while the
+ * disc holds the bus: then the background thread tries again (leftover_tick). 0, the result, or FLIPPY_RESULT_LOCKED when later. */
+static int leftover_delete(const char *path, s64 size)
+{
+	int r = v_delete(path);
+	if (r != FLIPPY_RESULT_LOCKED) return r == FLIPPY_RESULT_NO_FILE ? 0 : r;
+	ST_LOCK();
+	for (int i = 0; i < LEFTOVER_LATER; i++)
+		if (!leftover_later[i].path[0]) {
+			snprintf(leftover_later[i].path, sizeof(leftover_later[i].path), "%s", path);
+			leftover_later[i].size = size;
+			leftover_later[i].since = now_ms();
+			break;
+		}
+	ST_UNLOCK();
+	return r;
+}
+/* the background thread: the leftovers that waited for the FlippyDrive. One that changed size meanwhile (a new upload
+ * under the same name) is left alone, and after 10 minutes one is given up. */
+static void leftover_tick(void)
+{
+	for (int i = 0; i < LEFTOVER_LATER; i++) {
+		char path[PATH_MAX_LEN];
+		ST_LOCK();
+		snprintf(path, sizeof(path), "%s", leftover_later[i].path);
+		s64 size = leftover_later[i].size;
+		int old = path[0] && now_ms() - leftover_later[i].since > 600000;
+		ST_UNLOCK();
+		if (!path[0]) continue;
+		s64 now = v_filesize(path);
+		int r = old || now < 0 || (size >= 0 && now != size) ? FLIPPY_RESULT_NO_FILE : v_delete(path);
+		if (r == FLIPPY_RESULT_LOCKED) continue;
+		if (!r) log_info(DEVN_FLIPPY, "deleted %s, left by an upload that did not finish", path);
+		ST_LOCK();
+		leftover_later[i].path[0] = 0;
+		ST_UNLOCK();
+	}
+}
+
 static void pcb_queue(const char *card_path);
 #include "memcard_impl.h"
 #include "dvd_impl.h"
@@ -1844,6 +1898,38 @@ static void copy_report(session *s, int xf, const char *from, u64 done, u64 tota
 	}
 }
 
+/* A long copy (FTP SITE CPTO, the shell's cp and mv) runs on the session's own thread, which then reads nothing from
+ * the client: a client that went away would leave the disc, the SD card and the FlippyDrive busy until the copy ends
+ * (35 minutes for a disc). So between two blocks, at most twice a second, the copy looks whether the client is still
+ * there. FTP: the control connection closed or reset (a command sent meanwhile is kept in rbuf for read_cmd). Shell:
+ * the SSH channel closed. */
+static int conn_broken(s32 sock);
+static int shell_client_gone(struct term *t);
+static int copy_client_gone(void *arg)
+{
+	session *s = arg;
+	if (s->t) return shell_client_gone(s->t);
+	if (s->ctrl < 0) return 0;
+	if (conn_broken(s->ctrl)) return 1;
+	fd_set rf;
+	FD_ZERO(&rf);
+	FD_SET(s->ctrl, &rf);
+	struct timeval tv = { 0, 0 };
+	if (net_select(s->ctrl + 1, &rf, NULL, NULL, &tv) <= 0 || s->rlen >= (int)sizeof(s->rbuf) - 1) return 0;
+	int r = net_recv(s->ctrl, s->rbuf + s->rlen, sizeof(s->rbuf) - 1 - s->rlen, 0);
+	if (r <= 0) return 1;
+	net_count_rx((unsigned)r);
+	s->rlen += r;
+	return 0;
+}
+static int copy_gone_check(session *s, u32 *checked)
+{
+	u32 now = now_ms();
+	if (now - *checked < 500) return 0;
+	*checked = now;
+	return copy_client_gone(s);
+}
+
 static int copy_file_run(session *s, const char *from, const char *to, int xf)
 {
 	vfile in, out;
@@ -1874,8 +1960,10 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	r = v_open(to, &out, s->fi2, 1, 0);
 	if (r) { v_close(&in); if (staged) stage_end(to, 0, 1); return r; }
 	u64 off = 0;
+	u32 checked = now_ms();
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
+		if (copy_gone_check(s, &checked)) { r = COPY_RESULT_GONE; break; }
 		if (v_read(&in, s->buf, n, (u32)off)) {
 			log_c_err(s, LV_COPY " %s failed: device error reading it after %s", from, fmt_size(sz, off));
 			r = FLIPPY_RESULT_DISK_ERR;
@@ -1895,13 +1983,14 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	int cr = v_close(&out);
 	if (cr && !r) r = cr > 0 ? cr : FLIPPY_RESULT_DISK_ERR;
 	int k = staged ? stage_end(to, !r, 1) : 0;
-	if (k) r = stage_move(k - 1, xf);
+	if (k) r = stage_move(k - 1, xf, copy_client_gone, s);
+	if (r == COPY_RESULT_GONE) log_c(s, LV_COPY " %s -> %s cancelled: %s", from, to, reason_text(r));
 	if (shown) shell_copy_meter(s->t, from, off, in.size, r ? -1 : 1);
 	/* do not leave a half-copied file behind; a memory card save is only written when complete,
 	 * and deleting there would remove the save that was already on the card */
 	char rest[PATH_MAX_LEN];
 	int tdev = split_path(to, rest);
-	if (r && !virtual_upload && !(tdev >= 0 && (devices[tdev].kind == DEV_MEMCARD || devices[tdev].kind == DEV_GBA))) v_delete(to);
+	if (r && !virtual_upload && !(tdev >= 0 && (devices[tdev].kind == DEV_MEMCARD || devices[tdev].kind == DEV_GBA))) leftover_delete(to, -1);   /* the FlippyDrive may still be busy a moment: then later */
 	return r;
 }
 
@@ -2352,6 +2441,7 @@ static const char *reason_text(int r)
 	case GBA_RESULT_HALF: return "the save could not be written and the old one could not be put back, the cartridge may hold a mix of old and new, the old save is in the " LW_BACKUPS;
 	case GBA_RESULT_HALF_LOST: return "the save could not be written and the old one could not be put back, the cartridge may hold a mix of old and new, and no backup of the old save could be made";
 	case SAVE_RESULT_STOPPING: return "gcremote is stopping or restarting, nothing was written";
+	case COPY_RESULT_GONE: return "the client's connection closed, nothing was kept";
 	}
 	if (r >= 100) return strerror(r - 100);
 	snprintf(buf, sizeof(buf), "error %d", r);
@@ -4320,6 +4410,7 @@ static void *background_thread(void *arg)
 			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
 		if (tz_retry_at && (s32)(now_ms() - tz_retry_at) >= 0) tz_retry();      /* the time zone lookup failed: once a minute until it works */
 		update_poll();
+		leftover_tick();
 		int slicing = stage_tick();                      /* the move of a staged disc copy: a thread of its own, or slices here */
 		if (pcb_due || (s32)(now_ms() - next_pcb) >= 0) {
 			pcb_due = 0;

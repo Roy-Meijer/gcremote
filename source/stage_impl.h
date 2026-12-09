@@ -408,12 +408,16 @@ static int stage_move_end(stage_slot *sl)
 	return r;
 }
 
-/* the whole move of slot k on the caller's thread (FTP SITE CPTO and the shell copy, and the mover thread). 0 or a result code. */
-static int stage_move(int k, int xf)
+/* the whole move of slot k on the caller's thread (FTP SITE CPTO and the shell copy, and the mover thread). gone: asked
+ * between steps whether the client went away (then the move stops and nothing is kept), NULL for none. 0 or a result code. */
+static int stage_move(int k, int xf, int (*gone)(void *), void *arg)
 {
 	stage_slot *sl = &stage[k];
 	if (!stage_move_begin(sl, xf))
-		for (int s; (s = stage_move_step(sl, 0)); ) if (s == 2) usleep(250000);
+		for (int s; (s = stage_move_step(sl, gone ? 500 : 0)); ) {
+			if (gone && gone(arg)) { sl->result = COPY_RESULT_GONE; break; }
+			if (s == 2) usleep(250000);
+		}
 	return stage_move_end(sl);
 }
 
@@ -441,7 +445,7 @@ static void *stage_mover_run(void *arg)
 		int k = stage_next_move();
 		ST_UNLOCK();
 		if (k < 0 || quitting) break;
-		stage_move(k, xf);
+		stage_move(k, xf, NULL, NULL);
 	}
 	xfer_end(xf);
 	atomic_store(&stage_mover, 2);
