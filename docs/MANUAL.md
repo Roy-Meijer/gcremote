@@ -24,9 +24,8 @@ from a burned miniDVD, and the backup copy to a PC or NAS share.
 
 ### With Dolphin Depot
 
-gcremote has been submitted to the Dolphin Depot catalog. Check that it is listed (check: the listing was still
-pending when this manual was written, and installing through the Depot app has not been tested). If it is
-listed, install it from there like any other app.
+gcremote is in the Dolphin Depot catalog. Install it from the Depot app like any other app; it ends up in
+`apps/gcremote/` on the card the Depot app uses.
 
 ### By hand
 
