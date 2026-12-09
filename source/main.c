@@ -55,11 +55,13 @@ static u32 di_take_back(void);
 #include "logfmt.h"
 
 #define BUILD         "2026-12-09d"
-#define VERSION       "1.0"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
-#include "buildinfo.h"                   /* GIT_HASH and BUILD_MARK, written by the Makefile */
+#include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
 #endif
+#endif
+#ifndef VERSION
+#define VERSION       "0.0.0-unknown"    /* no version given to the build: not a release, and older than any release for update */
 #endif
 #ifndef GIT_HASH
 #define GIT_HASH      "0000000"          /* host tests and other builds without the Makefile */

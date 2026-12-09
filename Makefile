@@ -42,15 +42,24 @@ WOLF_FLAGS = -O2 -g $(MACHDEP) -ffunction-sections -fdata-sections $(DEFS) -I$(S
 
 .PHONY: all clean dist
 
-# The build marker (PLAN-crt-video.md 5.6): GIT_HASH is the short commit, BUILD_MARK is empty for a release build (the commit is exactly the tag v<VERSION> and the tree is
-# clean) and "+" for every other build, also when there is no git at all (a zip of the sources). Both can be given from outside (local/build.sh does, the chroot has no git).
-# They go into build/buildinfo.h, which only changes when the text changes, so main.c is recompiled exactly when the hash or the mark changed.
-GIT_HASH   ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
-BUILD_MARK ?= $(shell if [ "$$(git describe --exact-match --tags HEAD 2>/dev/null)" = "v$(VERSION)" ] && [ -z "$$(git status --porcelain 2>/dev/null)" ]; then :; else printf '+'; fi)
+# The version of the build (nothing in the sources holds a release number): tools/version.sh is the one place that decides it.
+# GCREMOTE_VERSION is the nearest git tag without the leading v (0.0.0-unknown without git or tag, a zip of the sources), GIT_HASH the short commit,
+# BUILD_MARK is empty for a release build (HEAD is exactly that tag and the tree is clean) and "+" for every other build.
+# All three can be given from outside (local/build.sh and CI do: the chroot has no git).
+# They go into build/buildinfo.h, which only changes when the text changes, so main.c is recompiled exactly when one of them changed.
+ifeq ($(origin GCREMOTE_VERSION),undefined)
+GCREMOTE_VERSION := $(shell tools/version.sh version)
+endif
+ifeq ($(origin GIT_HASH),undefined)
+GIT_HASH := $(shell tools/version.sh hash)
+endif
+ifeq ($(origin BUILD_MARK),undefined)
+BUILD_MARK := $(shell tools/version.sh mark)
+endif
 
 $(BUILD)/buildinfo.h: FORCE
 	@mkdir -p $(BUILD)
-	@printf '#define GIT_HASH "%s"\n#define BUILD_MARK "%s"\n' '$(GIT_HASH)' '$(BUILD_MARK)' > $@.new
+	@printf '#define VERSION "%s"\n#define GIT_HASH "%s"\n#define BUILD_MARK "%s"\n' '$(GCREMOTE_VERSION)' '$(GIT_HASH)' '$(BUILD_MARK)' > $@.new
 	@cmp -s $@.new $@ || mv $@.new $@
 .PHONY: FORCE
 FORCE:
@@ -102,16 +111,14 @@ $(BUILD)/gbdump.s: gb/gbdump.bin
 	@echo $(notdir $@)
 	@bin2s -a 32 $< > $@
 
-VERSION := $(shell sed -n 's/^\#define VERSION *"\(.*\)".*/\1/p' $(SOURCES)/main.c)
-
 # release files: gcremote-<version>.zip (apps/gcremote/default.dol + opening.bnr) and gcremote.dol for update
 dist: all
 	@rm -rf $(BUILD)/dist && mkdir -p $(BUILD)/dist/apps/$(TARGET)
 	@cp $(TARGET).dol $(BUILD)/dist/apps/$(TARGET)/default.dol
 	@cp package/opening.bnr package/config-example.ini $(BUILD)/dist/apps/$(TARGET)/
-	@rm -f $(TARGET)-$(VERSION).zip
-	@cd $(BUILD)/dist && zip -qr ../../$(TARGET)-$(VERSION).zip apps
-	@echo $(TARGET)-$(VERSION).zip
+	@rm -f $(TARGET)-$(GCREMOTE_VERSION).zip
+	@cd $(BUILD)/dist && zip -qr ../../$(TARGET)-$(GCREMOTE_VERSION).zip apps
+	@echo $(TARGET)-$(GCREMOTE_VERSION).zip
 
 clean:
 	@echo clean ...

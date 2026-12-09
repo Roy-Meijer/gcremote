@@ -382,7 +382,7 @@ SSH is a way to talk to the console by typing commands, safely. You do not need 
 
 1. The log (from `SITE LOG`, or the shell `log`, or photos of the TV log page).
 2. The version: `SITE INFO` over FTP (`quote site info`), or `info` in the SSH shell. The first line says
-   something like `gcremote v1.0 (4d35060)`. The same is on the Status page next to `Version`.
+   something like `gcremote v<version> (<commit>)`. The same is on the Status page next to `Version`.
 3. A photo of the TV.
 4. What you did, and what device you used (FlippyDrive, SD card, memory card, cartridge).
 

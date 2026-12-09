@@ -12,8 +12,9 @@ SSHLIB=$HERE/libgcssh_host.a; [ "$SAN" = address,undefined ] || SSHLIB=$HERE/lib
 rm -f "$HERE/gcremote_host"
 export LSAN_OPTIONS=suppressions=$HERE/lsan.supp     # a small leak inside libsmb2 on repeated logins
 python3 "$HERE/mk_config_c.py" "$HERE/../package/config-example.ini" "$HERE/config_example_host.c" || exit 2
+VERSION_TEXT=$("$HERE/../tools/version.sh" version)        # the same mechanism as the console build: the nearest git tag
 gcc -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-format-truncation \
-    -fsanitize=$SAN -fno-omit-frame-pointer -DHOST_CTRL_PORT=$PORT -DIDLE_KICK_MS=1500 -DSMB_QUIET_MS=4000 \
+    -DVERSION="\"$VERSION_TEXT\"" -fsanitize=$SAN -fno-omit-frame-pointer -DHOST_CTRL_PORT=$PORT -DIDLE_KICK_MS=1500 -DSMB_QUIET_MS=4000 \
     -I "$HERE/shim" -I "$HERE/../source" "$HERE/../source/main.c" "$HERE/../source/dolcheck.c" "$HERE/../source/format.c" \
     "$HERE/../source/ssh_port.c" "$HERE/../source/tvscreen.c" "$HERE/../source/logfmt.c" -DGCREMOTE_HOST_BUILD -DWOLFSSL_USER_SETTINGS -DWOLFSSH_USER_SETTINGS \
     -I"$HERE/../lib/wolfssl" -I"$HERE/../lib/wolfssh" -I"$HERE/../lib/libsmb2/include" \

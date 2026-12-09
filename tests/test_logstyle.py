@@ -202,7 +202,7 @@ check("SSH connects and disconnects under one tag", any(re.fullmatch(r"SSH: 127\
 check("no number codes or old command words in a client line", not [m for m in m6 if re.search(r" -> -?\d+$|\bMKD\b|\bRETR\b|\bSTOR\b|\bDELE\b", m)], m6)
 
 # ---- step 5: start, network, settings, version forms ----
-check("the start line: gcremote: v<version> (<hash>) started", any(re.fullmatch(r"gcremote: v[0-9.]+\+? \([0-9a-z]+\) started", m) for m in m5), m5[:4])
+check("the start line: gcremote: v<version> (<hash>) started", any(re.fullmatch(r"gcremote: v[0-9][0-9A-Za-z.-]*\+? \([0-9a-z]+\) started", m) for m in m5), m5[:4])
 check("one Network subject for the address and the adapter", any(re.fullmatch(r"Network: up, address \S+, gateway \S+", m) for m in m5) and any(m.startswith("Network: adapter ") for m in m5), m5[:12])
 check("no old subject-less or differently worded startup line", not [m for m in m5 if m.startswith(("Network up", "Name:", "Cards checked", "Started from", "Services "))], m5[:12])
 check("services line has the Services subject", any(re.fullmatch(r"Services: FTP (on|off), SSH (on|off), SMB (on|off)", m) for m in m5), m5[:14])
@@ -210,8 +210,10 @@ check("the host name line says Host name", any(m.startswith(L.LS_HOSTNAME + ": "
 check("Settings lines name full paths", all(("/" in m) for m in m5 if m.startswith("Settings: made ")), [m for m in m5 if m.startswith("Settings: made ")])
 
 # ---- step 6: replies and texts ----
-check("220 banner has the version form", re.fullmatch(r"220 gcremote v[0-9.]+\+? on GameCube", welcome) is not None, welcome)
-check("SITE INFO: version line, build line, no second version line", re.search(r"211-gcremote v[0-9.]+\+? \([0-9a-z]+\)", info) and re.search(r"\n build 20[0-9]{2}-[0-9]{2}-[0-9]{2}[a-z]*", info) and "\n version " not in info, info)
+check("220 banner has the version form", re.fullmatch(r"220 gcremote v[0-9][0-9A-Za-z.-]*\+? on GameCube", welcome) is not None, welcome)
+want_ver = subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "version.sh"), "version"], capture_output=True, text=True).stdout
+check("the version comes from the build (tools/version.sh), not from a literal in the sources", want_ver != "" and re.fullmatch(r"220 gcremote v" + re.escape(want_ver) + r"\+? on GameCube", welcome) is not None, (want_ver, welcome))
+check("SITE INFO: version line, build line, no second version line", re.search(r"211-gcremote v[0-9][0-9A-Za-z.-]*\+? \([0-9a-z]+\)", info) and re.search(r"\n build 20[0-9]{2}-[0-9]{2}-[0-9]{2}[a-z]*", info) and "\n version " not in info, info)
 check("SITE INFO: the launch path is a folder path", re.search(r"\n started from /", info) is not None, info)
 check("SITE DEVICES words are lower case", "MOUNTED" not in cards_txt and "FAILED" not in cards_txt and "WORKED" not in cards_txt, cards_txt)
 check("an error reply says why, without a result number", err_open.startswith("550 Cannot open file: no such file"), err_open)

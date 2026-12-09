@@ -34,7 +34,11 @@ deliberate change (new digests or submodule commit, `tools/ci-versions.txt`), fo
 
 ## Releases
 
-A release uses `v<VERSION>` as both its tag and GitHub title (the `VERSION` is in `source/main.c`).
+A release uses `v<VERSION>` as both its tag and GitHub title. The version is not written anywhere in the sources: it is the nearest git tag without the leading `v`,
+decided in one place, `tools/version.sh` (`version`, `hash`, `mark`). The Makefile reads `GCREMOTE_VERSION`, `GIT_HASH` and `BUILD_MARK` from the environment when they are
+given (`local/build.sh` and CI do, the chroot has no git) and asks the script otherwise; they reach the program through `build/buildinfo.h`, and `tests/run.sh` passes the version to the host build.
+The mark is empty only when HEAD is exactly that tag and the tree is clean, else `+` (`v1.1+` is a build after the tag v1.1). Without git or a tag (a zip of the sources) the version is `0.0.0-unknown`,
+which `update` counts as older than any release. So to make a release: tag the commit (`git tag v1.1`) and push the tag; nothing needs editing. The checkout in CI needs the tags (`fetch-tags`).
 It carries the two files `make dist` makes:
 `gcremote-<VERSION>.zip` and `gcremote.dol` (the one `update` downloads). Pushing the tag makes GitHub Actions build,
 test and create a **draft** release with both files. Open the draft from the tag run's **Prepare release assets**
