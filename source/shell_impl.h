@@ -896,7 +896,7 @@ static void cmd_df(cmdctx *c)
 				fmt_size(total, cart.romsize);
 				note = "cartridge ROM";
 			} else note = "no readable cartridge";
-		} else if (transfers || dev_handles[i] || LWP_MutexTryLock(st_lock) != 0) note = "busy";
+		} else if (transfers || dev_handles[i] || ST_TRYLOCK() != 0) note = "busy";
 		else {
 			if (!devices[i].mounted || dev_handles[i]) note = "busy";
 			else if (devices[i].kind == DEV_MEMCARD) {

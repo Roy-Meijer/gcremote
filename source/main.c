@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09d"
+#define BUILD         "2026-12-09e"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -473,10 +473,37 @@ static atomic_int late_on_bus[5];
 static int probe_incomplete;
 
 /* One lock for all card access. The x_ functions expect it to be held;
- * the v_ functions take it. It is recursive so a slip cannot deadlock. */
+ * the v_ functions take it. It is recursive so a slip cannot deadlock.
+ * A copy takes and releases it once per block, so a plain try from another thread almost never finds it free (cards
+ * put in during a long copy were only found when it ended, 9 Dec 2026). A thread that must not block for ever on it
+ * waits with st_lock_wait: it is counted in st_waiting, and the holder's outermost release then pauses a moment so the
+ * waiting thread gets it between two blocks. */
 static mutex_t st_lock;
-#define ST_LOCK()   LWP_MutexLock(st_lock)
-#define ST_UNLOCK() LWP_MutexUnlock(st_lock)
+static int st_depth;                       /* the holder's nesting; only the thread that holds st_lock changes it */
+static atomic_int st_waiting;              /* threads in st_lock_wait */
+#define ST_YIELD_US 2000
+static void st_take(void) { LWP_MutexLock(st_lock); st_depth++; }
+static int st_try(void) { if (LWP_MutexTryLock(st_lock) != 0) return -1; st_depth++; return 0; }
+static void st_give(void)
+{
+	int last = !--st_depth;
+	LWP_MutexUnlock(st_lock);
+	if (last && atomic_load(&st_waiting)) usleep(ST_YIELD_US);
+}
+/* 0 with st_lock held, -1 when it was not free within ms */
+static int st_lock_wait(u32 ms)
+{
+	if (!st_try()) return 0;
+	atomic_fetch_add(&st_waiting, 1);
+	u64 t0 = gettime();
+	int r;
+	while ((r = st_try()) && diff_msec(t0, gettime()) < ms) usleep(1000);
+	atomic_fetch_sub(&st_waiting, 1);
+	return r;
+}
+#define ST_LOCK()    st_take()
+#define ST_TRYLOCK() st_try()
+#define ST_UNLOCK()  st_give()
 
 /* Scratch structures for short FlippyDrive operations, only used under st_lock. */
 static flippydirinfo  g_dir   ATTRIBUTE_ALIGN(32);
@@ -688,9 +715,14 @@ static void x_rescan_mode(int force, int removed_only)
 			retried_at = now;
 		}
 	}
+	/* Slot A shares EXI channel 0 with the Broadband Adapter: while a transfer runs, a card there is only let go when it
+	 * looked gone twice in a row (a failed answer on the busy channel is not a removal). It is still looked for, so a
+	 * card put in during a long copy shows up (9 Dec 2026: a memory card in slot A only appeared when a 35 minute copy ended). */
 	int network_busy = xfers_active() > 0;
+	static u8 gone_once[NDEV];                 /* under st_lock */
 	for (int i = 1; i < NDEV; i++) {
-		if (dev_handles[i] || (network_busy && (i == 1 || i == 4 || !strcmp(devices[i].folder, DEVN_MMCE_A)))) continue;
+		if (dev_handles[i]) continue;           /* a copy's own devices: a pulled one fails that copy */
+		int shared = network_busy && (i == 1 || i == 4 || !strcmp(devices[i].folder, DEVN_MMCE_A));
 		if (devices[i].kind == DEV_GBA || probe_block(i) || dev_dead[i]) continue;
 		if (devices[i].kind == DEV_DVD) {
 			if (removed_only) continue;
@@ -703,18 +735,23 @@ static void x_rescan_mode(int force, int removed_only)
 		if (devices[i].kind == DEV_MEMCARD) {
 			int present = CARD_Probe(i == 4 ? 0 : 1) > 0;
 			int swapped = devices[i].mounted && atomic_exchange(&mc_detached[mc_chan(i)], 0);     /* taken out and put back before this look */
+			if (devices[i].mounted && !present && !swapped && shared && !gone_once[i]) { gone_once[i] = 1; continue; }
+			gone_once[i] = 0;
 			if (devices[i].mounted && (!present || swapped)) { mc_unmount(i); devices[i].mounted = 0; log_info(devices[i].folder, "removed"); }
 			if (!removed_only && !devices[i].mounted && present && mc_try_mount(i)) { devices[i].mounted = 1; log_info(devices[i].folder, "found"); }
 			continue;
 		}
 		DISC_INTERFACE *io = devices[i].iface();
 		if (devices[i].mounted) {
-			if (io && !io->isInserted(io)) {
+			int gone = io && !io->isInserted(io) ? 1 : !force && !fat_card_answers(i, io) ? 2 : 0;
+			if (gone && shared && !gone_once[i]) { gone_once[i] = 1; continue; }
+			gone_once[i] = 0;
+			if (gone == 1) {
 				fat_unmount_all(i);
 				devices[i].mounted = 0;
 				fat_only8[i] = 0;
 				log_info(devices[i].folder, "removed");
-			} else if (!force && !fat_card_answers(i, io)) {   /* pulled out of an adapter that stays in: the adapter cannot tell */
+			} else if (gone == 2) {                 /* pulled out of an adapter that stays in: the adapter cannot tell */
 				fat_unmount_all(i);
 #ifndef GCREMOTE_HOST
 				io->shutdown(io);
@@ -3652,7 +3689,7 @@ static void status_refresh(void)
 		if (!tv_free_refresh_due(busy, have[i], gen_done[i] != atomic_load(&free_gen), now, done_at[i], 60000)) continue;
 		next = (i + 1) % NDEV;
 		last = now;
-		if (LWP_MutexTryLock(st_lock) != 0) return;
+		if (ST_TRYLOCK() != 0) return;
 		if (!devices[i].mounted || dev_handles[i] || xfers_active() || saves_writing) { ST_UNLOCK(); return; }
 		unsigned gen = atomic_load(&free_gen);
 		if (mc) {
@@ -3727,7 +3764,7 @@ static void draw_screen(void)
 	memset(&gba_now, 0, sizeof(gba_now));
 	gba_snapshot(&gba_now);
 	static char disc_title[sizeof(dvd_name)];
-	if (tv_page == TV_PAGE_STATUS && LWP_MutexTryLock(st_lock) == 0) {
+	if (tv_page == TV_PAGE_STATUS && ST_TRYLOCK() == 0) {
 		size_t len = strlen(dvd_name);
 		if (len >= 4 && !strcmp(dvd_name + len - 4, ".iso")) len -= 4;
 		snprintf(disc_title, sizeof(disc_title), "%.*s", (int)len, dvd_name);
@@ -4208,7 +4245,7 @@ static void flippy_index_warm(void)
 static void dvd_probe_idle(void)
 {
 	if (dvd_probe != DVD_PROBE_QUEUED || !devices[DVD_DEV].mounted || dvd_dead || pending_action || xfers_active() || saves_writing ||
-	    LWP_MutexTryLock(st_lock) != 0) return;
+	    ST_TRYLOCK() != 0) return;
 	if (!dev_handles[DVD_DEV] && disc_free() && dvd_lid_settled() && (!dvd_needs_bus() || !dvd_enter())) {
 		dvd_check_media();                                            /* an open lid cancels the check */
 		if (dvd_probe == DVD_PROBE_QUEUED) {
@@ -4236,7 +4273,7 @@ static void *background_thread(void *arg)
 		dvd_probe_idle();
 		/* Looking for swapped cards and replacing the running file are slow and may stop on a device that does not answer: here, not on the
 		 * main thread, which keeps the TV and the START button going */
-		if (diff_msec(last_rescan, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {
+		if (diff_msec(last_rescan, gettime()) >= RESCAN_MS && st_lock_wait(500) == 0) {   /* waits its turn between two blocks of a copy */
 			x_rescan(0);                         /* swapped cards show up without anyone listing / */
 			ST_UNLOCK();
 		}
@@ -4663,7 +4700,7 @@ int main(int argc, char **argv)
 			/* Cards taken out or swapped are let go here even while the background thread is busy with something slow; it
 			 * finds and mounts cards. Without that thread the whole look runs here. */
 			static u64 removed_checked;
-			if (diff_msec(removed_checked, gettime()) >= RESCAN_MS && LWP_MutexTryLock(st_lock) == 0) {
+			if (diff_msec(removed_checked, gettime()) >= RESCAN_MS && ST_TRYLOCK() == 0) {
 				removed_checked = gettime();
 				if (bg_running) x_check_removed();
 				else x_rescan(0);

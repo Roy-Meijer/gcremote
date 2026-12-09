@@ -1317,7 +1317,7 @@ static void gba_retry_refresh(void)
 	static u32 checked;
 	gba_info_t g;
 	gba_snapshot(&g);
-	if (!g.cart || g.generation == checked || LWP_MutexTryLock(st_lock) != 0) return;
+	if (!g.cart || g.generation == checked || ST_TRYLOCK() != 0) return;
 	gba_retry_t retry = gba_retry_lookup(&g);
 	ST_UNLOCK();
 	checked = g.generation;
