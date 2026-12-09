@@ -35,9 +35,8 @@ gcremote is in the Dolphin Depot catalog. Install it from the Depot app like any
    - `opening.bnr` is the picture and name some loaders show.
    - `config-example.ini` is a list of all settings with their defaults. You do not have to use it.
 3. Copy the whole `apps/gcremote/` folder to your SD card, so you get `apps/gcremote/default.dol` on the card.
-   On a FlippyDrive card this is `Apps/gcremote/default.dol`.
 4. Put the card in the console, plug in the Broadband Adapter and the network cable, and start `default.dol`
-   from Swiss, the FlippyDrive menu or your loader.
+   from a loader such as Swiss.
 
 ## 3. First start
 

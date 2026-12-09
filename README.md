@@ -10,7 +10,7 @@ New to this? Read the [user manual](docs/MANUAL.md).
 ## Install
 
 With a Broadband Adapter connected, copy `apps/gcremote/` from the release zip to an SD card and start
-`default.dol` from Swiss, the FlippyDrive menu or another loader.
+`default.dol` from a loader such as Swiss.
 
 ## Connect
 
