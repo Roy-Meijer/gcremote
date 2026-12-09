@@ -40,7 +40,7 @@ typedef struct {
 	u32 copy_media;
 	int copy_dev;
 	int copy_logged;
-	int staged;               /* the target of a disc to FlippyDrive copy (stage_impl.h): its close starts the move */
+	int staged;               /* 1 the target of a disc to FlippyDrive copy, 2 a write kept on an SD card while the disc is read (stage_impl.h): its close starts the move */
 	u64 copy_save_key;       /* buffered save imports must receive the whole file, in order */
 	u32 copy_save_size;
 	int mode;                 /* 0 closed, 1 reading, 2 writing */
@@ -324,8 +324,9 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 	if (!h->fi && !(h->fi = memalign(32, sizeof(flippyfileinfo)))) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
 	int append = write && !truncate;
 	if (append && smb_copy_dev(h, NULL) == GBA_DEV) append = 0;     /* cartridge writes stage a complete save */
-	int r = v_open(h->path, &h->vf, h->fi, write, append);
+	int r = write ? v_open_staging(h->path, &h->vf, h->fi, append) : v_open(h->path, &h->vf, h->fi, 0, 0);
 	if (r) return r;
+	if (h->vf.staged && !h->staged) { h->staged = 2; stage_join(h->path); }   /* a write to the FlippyDrive kept on an SD card while the disc is read */
 	if (write) h->copy_key = 0;
 	h->mode = write ? 2 : 1;
 	h->xfer = xfer_begin();                                   /* a file open for reading or writing; the srvsvc pipe and folders never get here */
@@ -346,7 +347,8 @@ static int smb_release(smb_open *h, int abort)
 	if (h->staged && stage_end(h->path, !abort && !h->delete_on_close && !r, 0)) smb_dc_forget();   /* the background thread moves it to the FlippyDrive */
 	if (virtual) smb_dc_forget();
 	if (r > 0 && (virtual || devices[h->vf.dev].kind == DEV_MEMCARD)) log_info(LS_SMB, "%s not imported: %s", h->path, upload_reason(r));
-	if (h->delete_on_close && (!dolphin_delete || (!abort && !r))) {
+	if (h->delete_on_close && h->staged == 2) log_info(LS_SMB, LV_DELETE " %s", h->path);   /* only the temp file was there (stage_end dropped it) */
+	else if (h->delete_on_close && (!dolphin_delete || (!abort && !r))) {
 		smb_dc_forget();
 		int d = v_delete(h->path);
 		if (d) log_info(LS_SMB, LV_DELETE " %s failed: %s", h->path, reason_text(d));

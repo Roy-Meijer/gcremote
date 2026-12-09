@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09f"
+#define BUILD         "2026-12-09g"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -840,6 +840,7 @@ typedef struct {
 	int virtual_failed;
 	u32 cart_generation;
 	int stage_cart_save;
+	int staged;              /* a write to the FlippyDrive that goes to a temp file on an SD card while the disc is read (stage_plain_begin) */
 } vfile;
 
 static int buffered_card_upload(const vfile *vf)
@@ -904,10 +905,14 @@ static int vmc_update(int dev, const char *raw, vfile *upload, const char *remov
 #define STAGE_RESULT_OFF 83            /* refused: a disc to FlippyDrive copy with [disc] copy_staging off */
 #define STAGE_RESULT_ROOM 84           /* refused: no SD card (or not the chosen one) with room for the disc (stage_why says which) */
 #define STAGE_RESULT_BUSY 85           /* refused: another disc to FlippyDrive copy runs */
-static int stage_hit(int dev, const char *rest);       /* stage_impl.h: the target of a disc to FlippyDrive copy stands for its temp file */
-static int stage_open(vfile *vf, flippyfileinfo *fi, int write, u32 offset);
-static s64 stage_filesize(void);
-static int stage_delete(const char *rest);
+typedef struct stage_slot stage_slot;                  /* stage_impl.h: the target of a disc to FlippyDrive copy stands for its temp file */
+static stage_slot *stage_find(int dev, const char *rest);
+static int stage_open(stage_slot *sl, vfile *vf, flippyfileinfo *fi, int write, u32 offset);
+static s64 stage_filesize(stage_slot *sl);
+static int stage_delete(stage_slot *sl, const char *rest);
+static stage_slot *stage_plain_begin(const char *rest);
+static void stage_drop(stage_slot *sl);
+static int stage_plain_ok;                             /* under st_lock: the open being made may go to a temp file (v_open_staging) */
 #define BIG_RESULT_4GIB 86             /* refused: the file is over 4 GiB, the offsets of the device calls are 32 bit */
 #define BIG_LIMIT 0xFFFFFFFFULL
 #define UPLOAD_IDLE_S 120               /* an FTP upload that sends nothing for this long is dropped */
@@ -1066,7 +1071,8 @@ static s64 x_filesize(const char *path)
 	}
 	if (devices[dev].kind == DEV_DVD) return !strchr(rest + 1, '/') && dvd_is_image(rest + 1) ? (s64)dvd_size : -1;
 	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? -1 : gba_filesize(rest + 1);
-	if (stage_hit(dev, rest)) return stage_filesize();
+	stage_slot *sl = stage_find(dev, rest);
+	if (sl) return stage_filesize(sl);
 	const char *leaf = vmc_resolve(dev, rest, raw);
 	if (!leaf) return x_storage_filesize(dev, rest);
 	const char *gci = dolphin_leaf(dev, rest, leaf);
@@ -1083,7 +1089,8 @@ static int x_exists(const char *path)
 static int x_open_file(int dev, const char *rest, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
 {
 	char fp[PATH_MAX_LEN + 8];
-	if (stage_hit(dev, rest)) return stage_open(vf, fi, write, offset);
+	stage_slot *sl = stage_find(dev, rest);
+	if (sl) return stage_open(sl, vf, fi, write, offset);
 	/* A folder is never read, replaced or truncated through a file command.
 	 * (Without this, an upload named like an empty folder would delete it.) */
 	if (!(write && devices[dev].kind == DEV_FLIPPY) && x_storage_isdir(dev, rest)) return FLIPPY_RESULT_DENIED;
@@ -1096,6 +1103,7 @@ static int x_open_file(int dev, const char *rest, vfile *vf, flippyfileinfo *fi,
 	vf->virtual_upload = NULL;
 	vf->dolphin_upload = 0;
 	vf->dolphin_replace = NULL;
+	vf->staged = 0;
 	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? FLIPPY_RESULT_NO_PATH : gba_open(rest + 1, vf, write, offset);
 	if (devices[dev].kind == DEV_MEMCARD) {
 		if (strchr(rest + 1, '/')) return FLIPPY_RESULT_NO_PATH;
@@ -1116,7 +1124,13 @@ static int x_open_file(int dev, const char *rest, vfile *vf, flippyfileinfo *fi,
 	}
 	if (devices[dev].kind == DEV_FLIPPY) {
 		if (write) {
-			if (!di_flippy_ok()) return FLIPPY_RESULT_LOCKED;
+			if (!di_flippy_ok()) {                               /* the disc holds the bus: a whole new file may wait on an SD card */
+				stage_slot *wait = offset ? NULL : stage_plain_begin(rest);
+				if (!wait) return FLIPPY_RESULT_LOCKED;
+				int r = stage_open(wait, vf, fi, write, 0);
+				if (r) stage_drop(wait);
+				return r;
+			}
 			if (flippy_isdir_live(rest)) return FLIPPY_RESULT_DENIED;   /* never truncate using cached type information */
 			if (offset == 0) flippy_unlink_cached(rest);                /* no truncate in the API */
 		}
@@ -1160,6 +1174,7 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 		else memmove(rest + 1, gci, strlen(gci) + 1);
 	}
 	if (leaf && (!*leaf || strchr(leaf, '/'))) return FLIPPY_RESULT_NO_FILE;
+	vf->staged = 0;                          /* set again by stage_open */
 	int result;
 	if (leaf && write) result = vmc_open_write(dev, raw, leaf, vf, offset);
 	else {
@@ -1324,7 +1339,8 @@ static int x_delete(const char *path)
 	}
 	if (devices[dev].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
 	if (devices[dev].kind == DEV_GBA) return gba_delete(rest + 1);
-	if (stage_hit(dev, rest)) return stage_delete(rest);
+	stage_slot *sl = stage_find(dev, rest);
+	if (sl) return stage_delete(sl, rest);
 	if (devices[dev].kind == DEV_FLIPPY) return flippy_unlink_cached(rest);
 	fat_path(dev, rest, fp, sizeof(fp));
 	if (unlink(fp) == 0) return 0;
@@ -1537,6 +1553,11 @@ static void v_rescan(void) { ST_LOCK(); flippy_index_clear(); dvd_dead = 0; x_re
 static int v_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
 {
 	ST_LOCK(); int r = x_open(path, vf, fi, write, offset); ST_UNLOCK(); return r;
+}
+/* an upload (SMB, FTP STOR) opens its target: on the FlippyDrive while the disc is read it may go to an SD card first (vf->staged) */
+static int v_open_staging(const char *path, vfile *vf, flippyfileinfo *fi, u32 offset)
+{
+	ST_LOCK(); stage_plain_ok = 1; int r = x_open(path, vf, fi, 1, offset); stage_plain_ok = 0; ST_UNLOCK(); return r;
 }
 static int v_read(vfile *vf, void *buf, u32 len, u32 off) { ST_LOCK(); int r = x_read(vf, buf, len, off); ST_UNLOCK(); return r; }
 static int v_write(vfile *vf, const void *buf, u32 len, u32 off) { ST_LOCK(); int r = x_write(vf, buf, len, off); ST_UNLOCK(); return r; }
@@ -1873,7 +1894,8 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	if (r && whole_save_upload(&out)) out.virtual_failed = 1;
 	int cr = v_close(&out);
 	if (cr && !r) r = cr > 0 ? cr : FLIPPY_RESULT_DISK_ERR;
-	if (staged && stage_end(to, !r, 1)) r = stage_move(xf);
+	int k = staged ? stage_end(to, !r, 1) : 0;
+	if (k) r = stage_move(k - 1, xf);
 	if (shown) shell_copy_meter(s->t, from, off, in.size, r ? -1 : 1);
 	/* do not leave a half-copied file behind; a memory card save is only written when complete,
 	 * and deleting there would remove the save that was already on the card */
@@ -2460,7 +2482,9 @@ static void cmd_stor(session *s, const char *arg, int append)
 		}
 		ST_UNLOCK();
 	}
-	if (!r) r = v_open(part_slot >= 0 ? part : path, &vf, s->fi, 1, off);
+	if (!r) r = part_slot >= 0 ? v_open_staging(part, &vf, s->fi, 0) : v_open(path, &vf, s->fi, 1, off);
+	int staged = !r && vf.staged;                /* on the FlippyDrive while the disc is read: the part file is kept on an SD card */
+	if (staged) stage_join(part);
 	if (r) {
 		if (part_slot >= 0) { ST_LOCK(); part_busy[part_slot][0] = 0; ST_UNLOCK(); }
 		if (r == GBA_RESULT_INUSE) { char rb[200]; reply(s, "550 %s", refusal_text(rb, r)); } else reply(s, "550 Cannot create file: %s", reason_text(r));
@@ -2472,7 +2496,9 @@ static void cmd_stor(session *s, const char *arg, int append)
 	s32 d = accept_data(s);
 	if (d < 0) {
 		v_close(&vf);
-		if (part_slot >= 0) { v_delete(part); ST_LOCK(); part_busy[part_slot][0] = 0; ST_UNLOCK(); }
+		if (staged) stage_end(part, 0, 0);
+		else if (part_slot >= 0) v_delete(part);
+		if (part_slot >= 0) { ST_LOCK(); part_busy[part_slot][0] = 0; ST_UNLOCK(); }
 		reply(s, "425 No data connection");
 		return;
 	}
@@ -2532,8 +2558,12 @@ static void cmd_stor(session *s, const char *arg, int append)
 	c0 = gettime();
 	if (fail && whole_save_upload(&vf)) vf.virtual_failed = 1;
 	int cr = v_close(&vf), pr = 0;
+	if (staged) {                                  /* the temp file takes the target's name and is moved to the FlippyDrive later (stage_tick) */
+		int ok = !fail && !cr;
+		if (ok) stage_rename(part, path);
+		stage_end(ok ? path : part, ok, 0);
+	} else if (part_slot >= 0 && (fail || cr || (pr = path_replace_same_dev(part, path)))) v_delete(part);    /* the old file stays as it was */
 	if (part_slot >= 0) {
-		if (fail || cr || (pr = path_replace_same_dev(part, path))) v_delete(part);    /* the old file stays as it was */
 		ST_LOCK();
 		part_busy[part_slot][0] = 0;
 		ST_UNLOCK();

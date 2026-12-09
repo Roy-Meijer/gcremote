@@ -97,11 +97,17 @@ about 2 MiB per second, so a full disc takes roughly 12 minutes. You can use the
 to make gcremote look at the disc again.
 
 The disc drive and the FlippyDrive share a bus, so a copy from the disc to the FlippyDrive goes through an
-SD card: gcremote reads the whole disc to a temporary file on an SD card (`/.gcremote/disc-copy.tmp`), then
+SD card: gcremote reads the whole disc to a temporary file on an SD card (`/.gcremote/disc-copy-1.tmp`), then
 moves it to the FlippyDrive. The file shows in the FlippyDrive folder during the whole copy. The SD card needs
 room for the whole disc; gcremote checks that before it starts and says so when there is none. The setting
 **Disc copy staging** chooses the SD card (section 6). A temporary file left by a copy that did not finish is
 deleted when gcremote starts.
+
+The same happens when the PC copies the file itself (the Mac Finder reads the disc file and writes it back):
+a new file written to the FlippyDrive over SMB or FTP while the disc is being read is kept on an SD card first
+and moved when the disc read ends. Until then it shows in its folder with the size written so far. This needs
+room for a whole disc on the SD card. Other ways of writing (SFTP, SCP, the shell) answer "busy" while the disc
+is being read, as do all writes when Disc copy staging is off.
 
 ### Game Boy Player
 
