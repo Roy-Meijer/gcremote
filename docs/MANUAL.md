@@ -358,6 +358,7 @@ SSH is a way to talk to the console by typing commands, safely. You do not need 
 - **Press B while it says `Checking <device>`** to skip that one device. A device that does not answer is
   left alone until the next start.
 - **Press START** to leave back to your loader.
+- **Start without the FlippyDrive.** If the console cannot start at all with a FlippyDrive installed, hold **L** while you switch the console on; the FlippyDrive then steps aside (this is a FlippyDrive feature, not gcremote). You then need another way to start gcremote, for example from a memory card exploit and an SD Gecko or SD2SP2 card.
 
 ### Leaving and switching off
 
