@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09a"
+#define BUILD         "2026-12-09b"
 #define VERSION       "1.0"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -1639,6 +1639,7 @@ static int xfers_active(void)
 	return tv_xfers_active(stamp, XFER_SLOTS, now_ms(), window) + atomic_load(&xfer_overflow);
 }
 
+static int fat_space(int dev, u64 *total, u64 *free);
 #include "gba_impl.h"
 
 /* Caller holds st_lock and has established that the device is idle. */
@@ -1651,6 +1652,12 @@ static int fat_space(int dev, u64 *total, u64 *free)
 	u64 unit = st.f_frsize ? st.f_frsize : st.f_bsize;
 	*total = (u64)st.f_blocks * unit;
 	*free = (u64)st.f_bfree * unit;
+#ifdef GCREMOTE_HOST
+	char fn[24];                                                 /* tests: "<name>.free" in the run dir holds the free bytes to report */
+	snprintf(fn, sizeof(fn), "%s.free", devices[dev].name);
+	FILE *ff = fopen(fn, "r");
+	if (ff) { unsigned long long v; if (fscanf(ff, "%llu", &v) == 1) *free = v; fclose(ff); }
+#endif
 	return 0;
 }
 

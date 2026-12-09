@@ -9,7 +9,8 @@
  * "gba.bounce": one character per header read while gba.rom exists, '1' = the read is right, '0' = it gives garbage
  * (a cartridge that is being pushed in); the characters are used up, then reads are right again.
  * "gba.flaky": a number; that many of the next ROM part reads fail their checks (-2, as a lost word would), each is
- * logged as "read flaky <offset>". */
+ * logged as "read flaky <offset>".
+ * GCREMOTE_TEST_GBA_SLOW: ROM parts are read that many times slower (a read that is still running when the test acts). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -173,7 +174,7 @@ int gbal_read(int chn, const u8 *hdr, u32 off, u8 *buf, u32 n)
 	FILE *f = fopen("gba.rom", "rb");
 	if (!f) return -1;
 	if (!off) note("dump");
-	usleep(n);                                   /* about 1 MB/s */
+	usleep(n * env_ms("GCREMOTE_TEST_GBA_SLOW", 1));   /* about 1 MB/s, or that many times slower */
 	int ok = !fseek(f, off, SEEK_SET) && fread(buf, 1, n, f) == n;
 	fclose(f);
 	if (!ok) return -1;

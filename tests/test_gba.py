@@ -127,6 +127,7 @@ p = subprocess.Popen([BIN], cwd=run, stdout=log, stderr=subprocess.STDOUT,
                      env=dict(os.environ, TZ="UTC", LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
 time.sleep(3)
 f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=60); f.login("a", "b")
+check("cache off: nothing is read when the cartridge goes in", "dump" not in cable(), cable())
 check("cache off: ROM read from the cartridge", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom)
 check("cache off: read again, from RAM (same cartridge still in)", get(f, "/gbalink-2/TESTGAME [ATSE01].gba") == rom and cable().count("dump") == 1, cable())
 check("cache off: save and BIOS read", get(f, "/gbalink-2/TESTGAME [ATSE01].sav") == save and len(get(f, "/gbalink-2/gba_bios.bin")) == 0x4000)
@@ -311,6 +312,70 @@ put(r, "gba.rom", rom)
 check("eeprom: in again, cleared: as big as its newest backup", until(lambda: save_size(ff) == 0x2000, 12), save_size(ff))
 t = stop(r, pr, ff)
 check("eeprom: the log says where the size came from", "its EEPROM save does not show its size: 512 bytes until a save of 8 KiB is written to it" in t and "its EEPROM save does not show its size: as big as its newest backup" in t, t[-1200:])
+
+# read on insertion ([backup] cache_roms on): a cartridge that goes in is read into the cache without a copy asking
+def start_env(extra, sd_home=False):
+    r = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
+    if sd_home: os.makedirs(os.path.join(r, "sda:", ".gcremote")); Path(r, "sda:", ".gcremote", "config.ini").write_text("[backup]\ncache_roms = on\n")
+    else: os.makedirs(os.path.join(r, "flippyroot")); os.mkdir(os.path.join(r, "sda:"))
+    open(os.path.join(r, "gba.link"), "w").close()
+    lg = open(os.path.join(r, "server.log"), "wb")
+    pr = subprocess.Popen([BIN], cwd=r, stdout=lg, stderr=subprocess.STDOUT,
+                          env=dict(os.environ, TZ="UTC", GCREMOTE_TEST_GBA_TICK_MS="200", GCREMOTE_TEST_GBA_MEASURE_MS="100", GCREMOTE_TEST_LOG_LEVELS="1",
+                                   LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp"), **extra))
+    time.sleep(3)
+    ff = ftplib.FTP(); ff.connect("127.0.0.1", PORT, timeout=60); ff.login("a", "b")
+    return r, pr, ff
+ROMF = "/gbalink-2/TESTGAME [ATSE01].gba"
+SAVF = "/gbalink-2/TESTGAME [ATSE01].sav"
+r, pr, ff = start_env({"GCREMOTE_TEST_GBA_SLOW": "8"})                       # 1 MB in about 8 s
+ins_cache = Path(r, "flippyroot", ".gcremote", "gba")
+def ins_files(): return sorted(os.listdir(ins_cache)) if ins_cache.is_dir() else []
+def ins_rom(): return [n for n in ins_files() if n.endswith(".gba") and os.path.getsize(ins_cache / n) == len(rom)]
+def ins_part(): return [n for n in ins_files() if n.endswith(".part")]
+def dumps(): return cable_log(r).count("dump")
+def slog(): return open(os.path.join(r, "server.log"), errors="replace").read()
+put(r, "gba.sav", save); put(r, "gba.rom", rom)
+check("insert: the read starts without a copy", until(lambda: dumps() == 1, 12), cable_log(r)[-6:])
+check("insert: the log says it, device first", "  " + (D.GBALINK_FMT % 2) + ": reading TESTGAME [ATSE01] (1 MiB, about 1 min)" in slog(), slog()[-800:])
+ins_new = bytes((i * 9 + 2) & 0xFF for i in range(0x8000))
+t0 = time.time(); ff.storbinary("STOR " + SAVF, io.BytesIO(ins_new)); took = time.time() - t0
+check("insert: a save written during the read does not wait for the whole read",
+      Path(r, "gba.sav").read_bytes() == ins_new and took < 4 and not ins_rom(), (took, ins_files()))
+check("insert: a copy that starts meanwhile follows the same read", get(ff, ROMF) == rom and dumps() == 1, cable_log(r)[-6:])
+check("insert: the ROM is kept, no part file left", until(lambda: ins_rom() and not ins_part(), 12), ins_files())
+check("insert: the read and the kept ROM in the log", (D.GBALINK_FMT % 2) + ": TESTGAME [ATSE01] read, kept in /" in slog(), slog()[-800:])
+os.remove(os.path.join(r, "gba.rom"))
+check("insert: out", until(lambda: folder(ff) == ["gba_bios.bin"], 8), folder(ff))
+put(r, "gba.rom", rom)
+check("insert: in again", until(lambda: folder(ff) == NAMES, 12), folder(ff))
+time.sleep(1.5)
+check("insert: a cartridge read before is not read again", dumps() == 1, cable_log(r)[-6:])
+# taken out during the read: the read stops, the part file goes, it is no error
+os.remove(os.path.join(r, "gba.rom"))
+check("insert: out before a new read", until(lambda: folder(ff) == ["gba_bios.bin"], 8), folder(ff))
+for n in ins_rom(): os.remove(ins_cache / n)
+put(r, "gba.rom", rom)
+check("insert: a new read starts", until(lambda: dumps() == 2 and ins_part(), 12), (cable_log(r)[-6:], ins_files()))
+os.remove(os.path.join(r, "gba.rom"))
+check("insert: taken out during the read: the part file is deleted", until(lambda: not ins_part() and not ins_rom() and "nothing kept" in slog(), 15), (ins_files(), slog()[-600:]))
+check("insert: taken out during the read: an info line, not an error",
+      "  " + (D.GBALINK_FMT % 2) + ": reading TESTGAME [ATSE01] stopped: the cartridge was taken out or changed, nothing kept" in slog() and
+      "E " + (D.GBALINK_FMT % 2) + ": reading" not in slog(), slog()[-800:])
+put(r, "gba.rom", rom)
+check("insert: in again: read again and kept", until(lambda: dumps() == 3 and ins_rom() and not ins_part(), 20), (cable_log(r)[-6:], ins_files()))
+stop(r, pr, ff)
+# not enough room on the card that keeps the ROMs: not read on insertion; a copy still reads it
+r, pr, ff = start_env({}, sd_home=True)
+Path(r, "sda.free").write_text("1000\n")
+put(r, "gba.sav", save); put(r, "gba.rom", rom)
+check("insert: no room: the cartridge shows", until(lambda: folder(ff) == NAMES, 12), folder(ff))
+time.sleep(1.5)
+check("insert: no room: not read, the log says why", dumps() == 0 and
+      (D.GBALINK_FMT % 2) + ": TESTGAME [ATSE01] not read on insertion: not enough room on /" + D.SDCARD_A + " (1 MiB needed)" in slog(), (cable_log(r)[-4:], slog()[-600:]))
+os.remove(os.path.join(r, "sda.free"))
+check("insert: no room: a copy still reads it", get(ff, ROMF) == rom and dumps() == 1, cable_log(r)[-4:])
+stop(r, pr, ff)
 
 print("\ngba: %d passed, %d failed" % (passes, len(fails)))
 for n in fails: print("  FAILED:", n)

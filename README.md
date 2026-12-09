@@ -47,6 +47,8 @@ If `gamecube` doesn't work, use the IP address on the TV. `passwd` in the SSH sh
   - **Game Boy Advance Link Cable:** Back up your save first. With the cable connected, turn on the handheld with
     the slot empty, then insert the cartridge.
   - Leave the cartridge in until the save finishes writing.
+  - With ROM caching on (the default) a cartridge is read onto the card in the background as soon as it is in, so
+    a copy later comes from the card. A copy started meanwhile follows the same read.
 - **Backups:** By default, gcremote keeps the last 20 backups per save in `.gcremote/backups/`.
 - **SSH shell:** Run `help` for commands or `man <command>` for details.
 

@@ -1,7 +1,7 @@
 /*
  * gba_impl.h - a GBA as a folder: DEVN_GBPLAYER (inside a Game Boy Player) or DEVN_GBALINK_FMT (link cable, by port), see devnames.h,
  * included into main.c after config_impl.h.
- *   <title> [<ID><maker>].gba   the cartridge's ROM: dumped once into .gcremote/gba, then read from there
+ *   <title> [<ID><maker>].gba   the cartridge's ROM: dumped once into .gcremote/gba (when it goes in, with cache_roms on), then read from there
  *   <title> [<ID><maker>].sav   its save: read, written (old one backed up first) or deleted (cleared)
  *   gba_bios.bin                the GBA's BIOS
  * A Game Boy cartridge in the Player is read through the picture as a whole
@@ -56,6 +56,7 @@ static int gba_chn = -1;
 static atomic_int gba_dumping, gba_want_dump;
 static atomic_uint gba_dumped;             /* bytes of the running dump in the .part file */
 static atomic_int gba_dump_failed;
+static atomic_int gba_dump_ahead;          /* the dump that runs was started when the cartridge went in, not by a copy */
 
 enum { GREQ_SAVE_READ = 1, GREQ_SAVE_WRITE, GREQ_SAVE_CLEAR, GREQ_BIOS, GREQ_SAVE_VERIFY, GREQ_SAVE_SIZE };   /* verify: the save as the cartridge holds it now; size: of an EEPROM save of unclear size */
 static struct { int op; u8 *buf; u32 size; int result; atomic_int state; } gba_req;   /* state: 0 free, 1 asked, 2 done, 3 running (the worker uses buf: nobody may free it) */
@@ -511,6 +512,34 @@ static int gba_settle_size(int chn, gba_info_t *g)
 	return how;
 }
 
+/* [backup] cache_roms on: a GBA cartridge that goes in is read into the cache in the background, so a copy later
+ * comes from the card. Not without room on the card (the FlippyDrive does not tell) or memory to spare; a copy that
+ * starts meanwhile follows the same read (gba_read). The worker holds it back while a save change runs. */
+static void gba_read_on_insert(const gba_info_t *g)
+{
+	if (!cfg.rom_cache || gba_want_dump || gba_dumping) return;
+	char path[PATH_MAX_LEN], sz[24];
+	u64 total = 0, free = 0;
+	ST_LOCK();
+	int h = home_dev();
+	int cached = h >= 0 && gba_rom_cached(g, path);
+	int known = h >= 0 && devices[h].kind == DEV_FAT && !fat_space(h, &total, &free);
+	ST_UNLOCK();
+	if (h < 0 || cached) return;
+	if (known && free < (u64)g->romsize + (1u << 20)) {
+		log_info(gba_log_folder(), "%s not read on insertion: not enough room on /%s (%s needed)", g->name, devices[h].folder, fmt_size(sz, g->romsize));
+		return;
+	}
+	if (ram_free() < RAM_RESERVE + GBA_CHUNK) {
+		log_info(gba_log_folder(), "%s not read on insertion: not enough memory", g->name);
+		return;
+	}
+	gba_dump_failed = 0;
+	gba_dumped = 0;
+	gba_dump_ahead = 1;
+	gba_want_dump = 1;
+}
+
 static void gba_poll(void)
 {
 	gba_info_t g;
@@ -611,6 +640,7 @@ static void gba_poll(void)
 		else if (!gb_live) log_info(want, was_cart ? "cartridge removed" : "no cartridge");
 		if (player == PLAYER_IGNORED) log_info(DEVN_GBPLAYER, "ignored, using %s", want);
 	}
+	if (changed && g.cart && !g.gb) gba_read_on_insert(&g);
 }
 
 /* one part of the ROM; a part whose checks do not match (a word lost on the way) is read again, up to 3 times */
@@ -645,6 +675,8 @@ static u32 gba_copy_ms(u32 romsize)
 	return (m ? m : 1) * 60000;
 }
 
+static void gba_dump_yield(void);
+
 /* cache_roms off: the ROM into the ring, from the start; readers follow gba_dumped */
 static void gba_dump_ram(const gba_info_t *g)
 {
@@ -663,6 +695,7 @@ static void gba_dump_ram(const gba_info_t *g)
 	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s for the copy (%s, about %s)", g->name, fmt_size(sz, g->romsize), fmt_time(tm, gba_copy_ms(g->romsize))); }
 	for (u32 off = 0; ok && off < g->romsize; off += GBA_CHUNK) {
 		u32 n = g->romsize - off > GBA_CHUNK ? GBA_CHUNK : g->romsize - off;
+		gba_dump_yield();
 		if ((why = gba_read_part(g, off, ring + off % ring_cap, n))) ok = 0;
 		else gba_dumped = off + n;
 	}
@@ -672,6 +705,28 @@ static void gba_dump_ram(const gba_info_t *g)
 		log_err(gba_log_folder(), "reading %s failed: %s", g->name, gba_part_why(why));
 		if (why < 0 && why != -2) gba_chn = -1;
 	}
+}
+
+static void gba_serve_request(void);
+
+/* between two parts of a ROM read: a request (a save change, the BIOS) is served, and a save change keeps the cable
+ * until it is done, so it never waits for the whole read (about 19 minutes for 16 MB over the cable) */
+static void gba_dump_yield(void)
+{
+	while (!quitting) {
+		if (gba_req.state == 1) { gba_serve_request(); continue; }
+		if (!gba_changing) return;
+		usleep(20000);
+	}
+}
+
+/* the same cartridge is still in after the last part: one pulled out during a part can give data that passes the checks */
+static int gba_still_in(const gba_info_t *g)
+{
+	u8 h[0xC0];
+	s32 rom = 0;
+	u32 save = 0;
+	return gba_chn >= 0 && !link_info(gba_chn, h, &rom, &save) && rom == (s32)g->romsize && !memcmp(h, g->hdr, sizeof(h));
 }
 
 /* Dumps the whole ROM into <cache>.part, then renames it. Readers follow gba_dumped. */
@@ -694,6 +749,8 @@ static void gba_dump(void)
 	int write_ok = ok, why = 0;
 	for (u32 off = 0; ok && write_ok && off < g.romsize; off += GBA_CHUNK) {
 		u32 n = g.romsize - off > GBA_CHUNK ? GBA_CHUNK : g.romsize - off;
+		gba_dump_yield();
+		if (quitting) { ok = 0; why = 1; break; }
 		if ((why = gba_read_part(&g, off, buf, n))) { ok = 0; break; }
 		vfile vf;
 		ST_LOCK();
@@ -704,6 +761,10 @@ static void gba_dump(void)
 		}
 		ST_UNLOCK();
 		if (write_ok) gba_dumped = off + n;
+	}
+	if (ok && write_ok) {
+		gba_dump_yield();
+		if (!gba_still_in(&g)) { ok = 0; why = 1; }
 	}
 	ST_LOCK();
 	if (ok && write_ok) {
@@ -721,7 +782,10 @@ static void gba_dump(void)
 	if (!(ok && write_ok) && part[0]) x_delete(part);
 	ST_UNLOCK();
 	if (ok && write_ok) { char dir[96]; gba_reread_note(&g); log_info(gba_log_folder(), "%s read, kept in %s", g.name, cache_dir_text("gba", dir, sizeof(dir))); }
-	else {
+	else if (!ok && why > 0 && (gba_dump_ahead || quitting)) {     /* nobody asked for this read: taking the cartridge out is no error */
+		gba_dump_failed = 1;
+		log_info(gba_log_folder(), "reading %s stopped: %s, nothing kept", g.name, quitting ? "gcremote is ending" : "the cartridge was taken out or changed");
+	} else {
 		gba_dump_failed = 1;
 		log_err(gba_log_folder(), "reading %s failed: %s", g.name, ok ? "could not write to the device" : gba_part_why(why));
 		if (!ok && why < 0 && why != -2) gba_chn = -1;
@@ -789,6 +853,7 @@ static void *gba_thread(void *arg)
 			gba_dumping = 1;
 			gba_dump();
 			gba_want_dump = 0;
+			gba_dump_ahead = 0;
 			gba_dumping = 0;
 		} else if (!dev_handles[GBA_DEV] && !gba_changing && (!last || now_ms() - last >= RESCAN_MS)) {
 			gba_poll();
@@ -812,7 +877,7 @@ static u32 gba_req_wait_ms(void)
 /* runs one request in the worker; never with st_lock held */
 static int gba_request_ex(int op, u8 *buf, u32 size, int change)
 {
-	if (gba_dumping || (gba_want_dump && !change)) return GBA_RESULT_BUSY;   /* a save change does not mind a dump that is only wanted: the worker holds it back */
+	/* a dump that runs or is wanted serves requests between its parts (gba_dump_yield) */
 #ifdef GCREMOTE_HOST
 	if (change && op == GREQ_SAVE_WRITE && getenv("GCREMOTE_TEST_DROP_WRITE")) {   /* n: the n-th write is not taken */
 		int n = atoi(getenv("GCREMOTE_TEST_DROP_WRITE"));
@@ -1077,6 +1142,7 @@ static int gba_read(vfile *vf, void *buf, u32 len, u32 off)
 		if (gba_cache_path(g.cache, path) || strlen(path) + 5 >= sizeof(path)) return -1;
 		strcat(path, ".part");
 		if (!gba_dumping) { gba_dump_failed = 0; gba_dumped = 0; gba_want_dump = 1; }
+		gba_dump_ahead = 0;                                     /* a copy follows it now: its failure is an error */
 		ST_UNLOCK();
 		u32 seen = gba_dumped, still = 0;
 		while ((gba_want_dump || gba_dumping) && gba_dumped < off + len && still < 6000) {   /* 2 minutes without progress: give up */
