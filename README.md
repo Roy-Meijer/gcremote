@@ -3,6 +3,8 @@
 Network access to a GameCube's SD cards, memory cards, discs and cartridges. Start it on the console, then open it in
 Windows Explorer (SMB) or use any FTP, SFTP or SSH client.
 
+New to this? Read the [user manual](docs/MANUAL.md).
+
 ![gcremote](package/hero.png)
 
 ## Install
