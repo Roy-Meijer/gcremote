@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09e"
+#define BUILD         "2026-12-09f"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -482,7 +482,15 @@ static mutex_t st_lock;
 static int st_depth;                       /* the holder's nesting; only the thread that holds st_lock changes it */
 static atomic_int st_waiting;              /* threads in st_lock_wait */
 #define ST_YIELD_US 2000
-static void st_take(void) { LWP_MutexLock(st_lock); st_depth++; }
+static void st_take(void)
+{
+	if (LWP_MutexTryLock(st_lock) != 0) {      /* held by another thread: wait counted, so its holder lets go between two blocks */
+		atomic_fetch_add(&st_waiting, 1);
+		LWP_MutexLock(st_lock);
+		atomic_fetch_sub(&st_waiting, 1);
+	}
+	st_depth++;
+}
 static int st_try(void) { if (LWP_MutexTryLock(st_lock) != 0) return -1; st_depth++; return 0; }
 static void st_give(void)
 {
@@ -4089,7 +4097,7 @@ static void do_action(int act)
 		int busy = 0;
 		for (int k = 0; k < MAX_SESSIONS; k++) busy += sessions[k].active;
 		for (int k = 0; k < MAX_SSH; k++) busy += sshs[k].active;
-		busy += smb_running;
+		busy += smb_running + stage_busy();
 		if (!busy && i >= 30) break;
 		VIDEO_WaitVSync();
 		maybe_draw();
@@ -4282,7 +4290,7 @@ static void *background_thread(void *arg)
 			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
 		if (tz_retry_at && (s32)(now_ms() - tz_retry_at) >= 0) tz_retry();      /* the time zone lookup failed: once a minute until it works */
 		update_poll();
-		stage_tick();                                    /* an SMB copy from the disc to the FlippyDrive: the move to the FlippyDrive */
+		int slicing = stage_tick();                      /* the move of a staged disc copy: a thread of its own, or slices here */
 		if (pcb_due || (s32)(now_ms() - next_pcb) >= 0) {
 			pcb_due = 0;
 			pcb_run();
@@ -4291,8 +4299,8 @@ static void *background_thread(void *arg)
 #ifndef GCREMOTE_HOST
 		status_refresh();                                /* free space for the status page, off the main thread */
 #endif
-		if (nb >= 0) nbns_poll(nb);
-		else usleep(200000);
+		if (nb >= 0) nbns_poll(nb, slicing ? 0 : 1000);  /* while it moves in slices the round does not wait */
+		else if (!slicing) usleep(200000);
 	}
 	return NULL;
 }

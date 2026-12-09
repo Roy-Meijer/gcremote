@@ -117,6 +117,7 @@ static inline void SYS_ResetSystem(s32 reset, u32 code, s32 force) { (void)reset
 
 typedef pthread_t lwp_t;
 static inline lwp_t LWP_GetSelf(void) { return pthread_self(); }
+static inline s32 LWP_JoinThread(lwp_t t, void **ret) { return pthread_join(t, ret); }
 static inline s32 LWP_CreateThread(lwp_t *t, void *(*fn)(void *), void *arg, void *stack, u32 size, u8 prio)
 {
 	(void)stack; (void)prio;

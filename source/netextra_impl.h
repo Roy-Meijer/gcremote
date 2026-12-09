@@ -251,15 +251,15 @@ static void nb_encode(const char *name, u8 suffix, u8 out[32])
 	for (int i = 0; i < 16; i++) { out[2 * i] = 'A' + ((u8)n[i] >> 4); out[2 * i + 1] = 'A' + ((u8)n[i] & 15); }
 }
 
-/* answers one name query if one comes within a second (background thread, main.c) */
-static void nbns_poll(s32 s)
+/* answers one name query if one comes within ms milliseconds (background thread, main.c) */
+static void nbns_poll(s32 s, u32 ms)
 {
 	u8 q[600], r[128];
 	{
 		fd_set rf;
 		FD_ZERO(&rf);
 		FD_SET(s, &rf);
-		struct timeval tv = { 1, 0 };
+		struct timeval tv = { ms / 1000, (ms % 1000) * 1000 };
 		if (net_select(s + 1, &rf, NULL, NULL, &tv) <= 0) return;
 		struct sockaddr_in from;
 		socklen_t fl = sizeof(from);

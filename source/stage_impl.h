@@ -12,8 +12,8 @@
  * copy that failed or was broken off, and at start.
  *
  * FTP SITE CPTO and the shell copy and move (copy_file_run) read the disc and move the file in the same call. An SMB
- * copy is driven by the client's CopyChunk requests (smb_copy_chunks); when it closes the target, the background
- * thread moves the file (stage_tick).
+ * copy is driven by the client's CopyChunk requests (smb_copy_chunks); when it closes the target, the file is moved
+ * on a thread of its own, or in slices by the background thread when no thread is free (stage_tick).
  */
 
 #define STAGE_DIR "/.gcremote"
@@ -176,76 +176,172 @@ static int stage_end(const char *to, int ok, int now)
 	return move;
 }
 
-/* The temp file goes to the FlippyDrive. 0 or a result code. The target is opened when the disc is let go: the bus
- * goes back with the drive's motor stopped (di_flippy_ok). */
-static int stage_move(int xf)
+/* The temp file goes to the FlippyDrive, one step at a time (stage_move_step), so the background thread can do it in
+ * slices between its other work when no thread is free (stage_tick). The target is opened when the disc is let go:
+ * the bus goes back with the drive's motor stopped (di_flippy_ok). Only the one mover touches mv. */
+#define STAGE_SLICE_MS 400                     /* one slice of a move on the background thread */
+#define STAGE_MOVER_STACK (64 * 1024)
+static struct {
+	vfile in, out;
+	u8 *buf;
+	flippyfileinfo *fi_in, *fi_out;
+	char tmp[PATH_MAX_LEN], to[PATH_MAX_LEN];
+	u64 size, off;
+	u32 started, open_t0;
+	int in_open, opened, xf, result;
+} mv;
+
+/* the move starts: 0, or a result code (stage_move_end then ends it) */
+static int stage_move_begin(int xf)
 {
-	char tmp[PATH_MAX_LEN], to[PATH_MAX_LEN], sz[24], tm[24];
+	char tm[24];
 	ST_LOCK();
 	if (stage.phase != STAGE_MOVE && stage.phase != STAGE_MOVE_NOW) { ST_UNLOCK(); return FLIPPY_RESULT_NO_FILE; }
 	stage.phase = STAGE_MOVING;
-	snprintf(tmp, sizeof(tmp), "/%s%s", devices[stage.sd].folder, STAGE_TEMP);
-	snprintf(to, sizeof(to), "%s", stage.target);
-	u64 size = stage.size;
-	u32 started = stage.started, read_ms = stage.read_ms;
+	memset(&mv, 0, sizeof(mv));
+	snprintf(mv.tmp, sizeof(mv.tmp), "/%s%s", devices[stage.sd].folder, STAGE_TEMP);
+	snprintf(mv.to, sizeof(mv.to), "%s", stage.target);
+	mv.size = stage.size;
+	mv.started = stage.started;
+	mv.xf = xf;
+	u32 read_ms = stage.read_ms;
 	ST_UNLOCK();
-	log_info(DEVN_DISC, "read to %s in %s, moving it to %s", tmp, fmt_time(tm, read_ms), to);
-	vfile in, out;
-	u8 *buf = memalign(32, STAGE_BUF);
-	flippyfileinfo *fi_in = memalign(32, sizeof(flippyfileinfo)), *fi_out = memalign(32, sizeof(flippyfileinfo));
-	int r = buf && fi_in && fi_out ? v_open(tmp, &in, fi_in, 0, 0) : FLIPPY_RESULT_NOT_ENOUGH_CORE, opened = 0;
-	if (!r) {
-		u32 t0 = now_ms();
-		for (;;) {                                            /* the disc may still be held a moment (a client's open file, the lid check) */
+	log_info(DEVN_DISC, "read to %s in %s, moving it to %s", mv.tmp, fmt_time(tm, read_ms), mv.to);
+	mv.buf = memalign(32, STAGE_BUF);
+	mv.fi_in = memalign(32, sizeof(flippyfileinfo));
+	mv.fi_out = memalign(32, sizeof(flippyfileinfo));
+	mv.result = mv.buf && mv.fi_in && mv.fi_out ? v_open(mv.tmp, &mv.in, mv.fi_in, 0, 0) : FLIPPY_RESULT_NOT_ENOUGH_CORE;
+	mv.in_open = !mv.result;
+	mv.open_t0 = now_ms();
+	return mv.result;
+}
+
+/* One step: opens the target once the disc lets go of the bus, then copies for up to ms milliseconds (0: to the end).
+ * 2: still waiting for the FlippyDrive, 1: more to do, 0: the move is over (stage_move_end next). */
+static int stage_move_step(u32 ms)
+{
+	if (!mv.result && !mv.opened) {
+		ST_LOCK();
+		stage.bypass = 1;
+		int r = x_open(mv.to, &mv.out, mv.fi_out, 1, 0);
+		stage.bypass = 0;
+		ST_UNLOCK();
+		if (r == FLIPPY_RESULT_LOCKED && !quitting && now_ms() - mv.open_t0 <= 120000) return 2;   /* the disc may still be held a moment (a client's open file, the lid check) */
+		mv.result = r;
+		mv.opened = !r;
+	}
+	for (u32 t0 = now_ms(); !mv.result && mv.off < mv.size && (!ms || now_ms() - t0 < ms); ) {
+		u32 n = mv.size - mv.off > STAGE_BUF ? STAGE_BUF : (u32)(mv.size - mv.off);
+		if (v_read(&mv.in, mv.buf, n, (u32)mv.off)) mv.result = FLIPPY_RESULT_DISK_ERR;
+		else {
 			ST_LOCK();
 			stage.bypass = 1;
-			r = x_open(to, &out, fi_out, 1, 0);
+			if (x_write(&mv.out, mv.buf, n, (u32)mv.off)) mv.result = FLIPPY_RESULT_DISK_ERR;
+#ifdef GCREMOTE_HOST
+			if (getenv("GCREMOTE_TEST_MOVE_SLOW")) usleep(atoi(getenv("GCREMOTE_TEST_MOVE_SLOW")) * 1000);   /* tests: a slow FlippyDrive */
+#endif
 			stage.bypass = 0;
 			ST_UNLOCK();
-			if (r != FLIPPY_RESULT_LOCKED || quitting || now_ms() - t0 > 120000) break;
-			usleep(250000);
 		}
-		opened = !r;
-		for (u64 off = 0; !r && off < size; off += STAGE_BUF) {
-			u32 n = size - off > STAGE_BUF ? STAGE_BUF : (u32)(size - off);
-			if (v_read(&in, buf, n, (u32)off)) r = FLIPPY_RESULT_DISK_ERR;
-			else {
-				ST_LOCK();
-				stage.bypass = 1;
-				if (x_write(&out, buf, n, (u32)off)) r = FLIPPY_RESULT_DISK_ERR;
-				stage.bypass = 0;
-				ST_UNLOCK();
-			}
-			xfer_touch(xf);
-			if (xf >= 0) atomic_store(&xfer_progress[xf], 1 + (int)((off + n) * 100 / size));
-			if (quitting && !r) r = SAVE_RESULT_STOPPING;
-		}
-		if (opened && v_close(&out) && !r) r = FLIPPY_RESULT_DISK_ERR;
-		v_close(&in);
+		mv.off += n;
+		xfer_touch(mv.xf);
+		if (mv.xf >= 0) atomic_store(&xfer_progress[mv.xf], 1 + (int)(mv.off * 100 / mv.size));
+		if (quitting && !mv.result) mv.result = SAVE_RESULT_STOPPING;
 	}
-	free(buf);
-	free(fi_in);
-	free(fi_out);
+	return !mv.result && mv.off < mv.size;
+}
+
+/* the move is over (done or failed): the temp file goes, and a half target too. 0 or a result code. */
+static int stage_move_end(void)
+{
+	char sz[24], tm[24];
+	int r = mv.result;
+	if (mv.opened && v_close(&mv.out) && !r) r = FLIPPY_RESULT_DISK_ERR;
+	if (mv.in_open) v_close(&mv.in);
+	free(mv.buf);
+	free(mv.fi_in);
+	free(mv.fi_out);
 	ST_LOCK();
-	if (r && opened) { stage.bypass = 1; x_delete(to); }         /* no half file under the target's name */
+	if (r && mv.opened) { stage.bypass = 1; x_delete(mv.to); }      /* no half file under the target's name */
 	stage_drop();
 	ST_UNLOCK();
-	if (r) log_err(DEVN_DISC, "moving %s to %s failed: %s", tmp, to, reason_text(r));
-	else log_info(DEVN_DISC, "%s copied (%s in %s)", to, fmt_size(sz, size), fmt_time(tm, now_ms() - started));
+	if (r) log_err(DEVN_DISC, "moving %s to %s failed: %s", mv.tmp, mv.to, reason_text(r));
+	else log_info(DEVN_DISC, "%s copied (%s in %s)", mv.to, fmt_size(sz, mv.size), fmt_time(tm, now_ms() - mv.started));
+	memset(&mv, 0, sizeof(mv));
 	return r;
 }
 
-/* the background thread: a move an SMB copy left behind when it closed the target */
-static void stage_tick(void)
+/* the whole move on the caller's thread (FTP SITE CPTO and the shell copy, and the mover thread). 0 or a result code. */
+static int stage_move(int xf)
 {
-	if (stage.phase != STAGE_MOVE) return;
-#ifdef GCREMOTE_HOST
-	if (getenv("GCREMOTE_TEST_STAGE_MOVE_MS")) usleep(atoi(getenv("GCREMOTE_TEST_STAGE_MOVE_MS")) * 1000);   /* tests: the target is seen while it waits */
-#endif
+	if (!stage_move_begin(xf))
+		for (int k; (k = stage_move_step(0)); ) if (k == 2) usleep(250000);
+	return stage_move_end();
+}
+
+/* A move an SMB copy left behind when it closed the target is not done on the background thread itself, which also
+ * looks for cards, answers names and keeps the clock (a full disc takes over 20 minutes): it gets its own thread, which
+ * ends with the move. libogc2 has 16 threads and the default settings use 15, so when none is free (LWP_CreateThread
+ * fails) the background thread moves it in slices of STAGE_SLICE_MS between its other work. */
+static atomic_int stage_mover;                 /* 0 no mover thread, 1 it runs, 2 it is done (the background thread joins it) */
+static lwp_t stage_mover_th;
+static void *stage_mover_stack;
+static int stage_slicing, stage_slice_xf;      /* the background thread moves in slices (only it touches these) */
+
+static void *stage_mover_run(void *arg)
+{
 	int xf = xfer_begin();
 	stage_move(xf);
 	xfer_end(xf);
+	atomic_store(&stage_mover, 2);
+	return NULL;
 }
+
+/* the background thread, once per round: 1 while it moves in slices (its round then does not wait) */
+static int stage_tick(void)
+{
+	if (atomic_load(&stage_mover) == 2) {
+		LWP_JoinThread(stage_mover_th, NULL);
+		free(stage_mover_stack);
+		stage_mover_stack = NULL;
+		atomic_store(&stage_mover, 0);
+	}
+	if (atomic_load(&stage_mover)) return 0;
+	if (stage_slicing) {
+		int k = stage_move_step(STAGE_SLICE_MS);
+		if (k) return k == 1;
+		stage_move_end();
+		xfer_end(stage_slice_xf);
+		stage_slicing = 0;
+		return 0;
+	}
+	ST_LOCK();
+	int want = stage.phase == STAGE_MOVE;
+	ST_UNLOCK();
+	if (!want) return 0;
+#ifdef GCREMOTE_HOST
+	if (getenv("GCREMOTE_TEST_STAGE_MOVE_MS")) usleep(atoi(getenv("GCREMOTE_TEST_STAGE_MOVE_MS")) * 1000);   /* tests: the target is seen while it waits */
+	int no_thread = getenv("GCREMOTE_TEST_NO_THREAD") != NULL;                                                /* tests: as if all 16 threads were used */
+#else
+	int no_thread = 0;
+#endif
+	void *stk = no_thread ? NULL : memalign(32, STAGE_MOVER_STACK);
+	atomic_store(&stage_mover, 1);
+	if (stk && LWP_CreateThread(&stage_mover_th, stage_mover_run, NULL, stk, STAGE_MOVER_STACK, 50) == 0) {
+		stage_mover_stack = stk;
+		return 0;
+	}
+	atomic_store(&stage_mover, 0);
+	free(stk);
+	log_info(DEVN_DISC, "no thread free for the move, it runs in parts between the other background work");
+	stage_slice_xf = xfer_begin();
+	if (stage_move_begin(stage_slice_xf)) { stage_move_end(); xfer_end(stage_slice_xf); return 0; }
+	stage_slicing = 1;
+	return 1;
+}
+
+/* the move that is running when gcremote leaves: 1 while the mover thread still runs (it stops at its next block) */
+static int stage_busy(void) { return atomic_load(&stage_mover) == 1; }
 
 /* An SMB copy has just let go of the FlippyDrive (it opened the target there): the disc can only be read after the
  * FlippyDrive was idle a while (disc_free). Interim answers keep the client waiting. */

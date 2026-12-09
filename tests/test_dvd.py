@@ -165,6 +165,33 @@ try:
 finally:
     s.stop()
 
+# The move after an SMB copy runs on a thread of its own, or (no thread free) in slices on the background thread:
+# either way other clients get answers and cards are still found while it runs (move made slow on purpose)
+for label, extra in (("thread", {}), ("slices", {"GCREMOTE_TEST_NO_THREAD": "1"})):
+    env = {"GCREMOTE_TEST_MOVE_SLOW": "300"}; env.update(extra)
+    s = Server(data=d, shared_bus=True, env_extra=env)
+    try:
+        check("move %s: disc is ready" % label, s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+        p, transferred = signed_copy(PORT + 3, D.DISC + r"\Ikaruga [GIKP70].iso", D.FLIPPY + r"\moved.iso")
+        check("move %s: the SMB copy is done" % label, p.returncode == 0, p.stdout + p.stderr)
+        check("move %s: the move starts" % label, s.logged("disc: read to /" + D.SDCARD_A + "/.gcremote/disc-copy.tmp in", timeout=5))
+        if label == "slices":
+            check("move slices: the log says it runs in parts", s.logged("disc: no thread free for the move, it runs in parts between the other background work"))
+        else:
+            check("move thread: no slices", not s.logged("no thread free for the move"))
+        f = ftp()
+        t0 = time.monotonic(); names = ls(f, "/" + D.SDCARD_A); took = time.monotonic() - t0
+        check("move %s: a listing during the move answers within 1 s" % label, took < 1.0 and temp_left(s), (took, names))
+        os.mkdir(os.path.join(s.run, "sdb:"))
+        check("move %s: an SD card put in during the move is found within 3 s" % label,
+              s.logged(D.SDCARD_B + ": found", timeout=3) and temp_left(s))
+        check("move %s: the move ends with the file on the FlippyDrive" % label,
+              until(lambda: not temp_left(s) and os.path.exists(flippy_file(s, "moved.iso")) and open(flippy_file(s, "moved.iso"), "rb").read() == d, 30)
+              and s.logged("disc: /" + D.FLIPPY + "/moved.iso copied (8 MiB in", timeout=3))
+        f.quit()
+    finally:
+        s.stop()
+
 # taken away during the read (the disc goes): nothing is kept, the temp file goes
 s = Server(data=d, shared_bus=True, env_extra={"GCREMOTE_TEST_DISC_SLOW": "60"})
 try:
