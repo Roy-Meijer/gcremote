@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09m"
+#define BUILD         "2026-12-09n"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -1633,6 +1633,7 @@ typedef struct {
 	struct term *t;          /* set while the session is a shell: replies go to the terminal */
 	atomic_int active;       /* slot in use */
 	atomic_int kick;         /* asked to leave to make room */
+	int ctrl_eof;            /* a copy found the control connection closed (the close is already read, so read_cmd must not wait for it) */
 	atomic_int in_cmd;       /* busy with a command (never kicked) */
 	atomic_uint last_cmd;    /* when the last command finished, ms since start */
 	s32 ctrl;
@@ -1917,7 +1918,7 @@ static int copy_client_gone(void *arg)
 	struct timeval tv = { 0, 0 };
 	if (net_select(s->ctrl + 1, &rf, NULL, NULL, &tv) <= 0 || s->rlen >= (int)sizeof(s->rbuf) - 1) return 0;
 	int r = net_recv(s->ctrl, s->rbuf + s->rlen, sizeof(s->rbuf) - 1 - s->rlen, 0);
-	if (r <= 0) return 1;
+	if (r <= 0) { s->ctrl_eof = 1; return 1; }
 	net_count_rx((unsigned)r);
 	s->rlen += r;
 	return 0;
@@ -2235,7 +2236,7 @@ static int read_cmd(session *s, char *out, int max)
 		}
 		if (s->rlen >= (int)sizeof(s->rbuf) - 1) s->rlen = 0;
 		for (;;) {
-			if (quitting || s->kick) return 0;
+			if (quitting || s->kick || s->ctrl_eof) return 0;
 			fd_set rf;
 			FD_ZERO(&rf);
 			FD_SET(s->ctrl, &rf);
@@ -3265,6 +3266,7 @@ static void *accept_thread(void *arg)
 			slot->ctrl = cs;
 			slot->pasv = -1;
 			slot->kick = 0;
+			slot->ctrl_eof = 0;
 			slot->in_cmd = 0;
 			slot->rest = 0;
 			slot->rlen = 0;
