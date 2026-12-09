@@ -114,7 +114,7 @@ try:
         check(f"{label}: signed SMB copy does not relay the ISO", all(0 < n < 64 * 1024 for n in transferred), transferred)
         if label == "disc to SD":
             check("disc to SD accepts the initial full batch", not s.logged("CopyChunk limits:"))
-    # Disc to FlippyDrive goes through an SD card (Disc copy staging, auto): the disc is read to sdcard-a, then moved.
+    # Disc to FlippyDrive goes through an SD card (Where disc copies wait, automatic): the disc is read to sdcard-a, then moved.
     p, transferred = signed_copy(PORT + 3, disc_path, D.FLIPPY + r"\staged.iso")
     staged = os.path.join(s.run, "flippyroot", "staged.iso")
     check("disc to FlippyDrive over SMB goes through an SD card, byte equal",
@@ -129,7 +129,7 @@ try:
 finally:
     s.stop()
 
-# Disc copy staging: disc to FlippyDrive is read to an SD card first, then moved; the target is seen all the time
+# Where disc copies wait: disc to FlippyDrive is read to an SD card first, then moved; the target is seen all the time
 DISCF = "/" + D.DISC + "/Ikaruga [GIKP70].iso"
 def temp_left(s, card="sda:"):
     g = os.path.join(s.run, card, ".gcremote")
@@ -258,7 +258,7 @@ try:
 finally:
     s.stop()
 
-# Disc copy staging off: such a write is refused as busy, as before, and the log says why
+# Where disc copies wait set to Off: such a write is refused as busy, as before, and the log says why
 s = Server(data=d, shared_bus=True, ini="[disc]\ncopy_staging = off\n", env_extra={"GCREMOTE_TEST_DISC_SLOW": "80"})
 try:
     check("plain off: disc is ready", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
@@ -268,7 +268,7 @@ try:
     try: r = f2.storbinary("STOR /" + D.FLIPPY + "/off.bin", io.BytesIO(b"x" * 1000))
     except ftplib.error_perm as e: r = str(e)
     check("plain off: the upload is refused as busy", str(r).startswith("550"), r)
-    check("plain off: the log says why", s.logged("flippy: /" + D.FLIPPY + "/off.bin.gcremote-part cannot be written while the disc is read: Disc copy staging is off"))
+    check("plain off: the log says why", s.logged("flippy: /" + D.FLIPPY + "/off.bin.gcremote-part cannot be written while the disc is read: the setting Where disc copies wait is Off"))
     th.join(60)
     check("plain off: nothing kept", not temps(s) and not os.path.exists(flippy_file(s, "off.bin")))
     f1.quit(); f2.quit()
@@ -297,7 +297,7 @@ for label, kw, smb_status, why in (
     ("no room", dict(sd2=True, files={"sda.free": b"1000", "sd2.free": b"1000"}), b"NT_STATUS_DISK_FULL",
      "no SD card has room to read the disc to first (8 MiB needed)"),
     ("off", dict(sd2=True, ini="[disc]\ncopy_staging = off\n"), b"NT_STATUS_IO_DEVICE_ERROR",
-     "copies from the disc to the FlippyDrive go through an SD card, and Disc copy staging is off"),
+     "copies from the disc to the FlippyDrive go through an SD card, and the setting Where disc copies wait is Off"),
     ("chosen card missing", dict(ini="[disc]\ncopy_staging = sdcard-sp2\n"), b"NT_STATUS_DISK_FULL",
      "/" + D.SDCARD_SP2 + " is not there to read the disc to first"),
     ("chosen card full", dict(sd2=True, ini="[disc]\ncopy_staging = sdcard-sp2\n", files={"sd2.free": b"1000"}), b"NT_STATUS_DISK_FULL",

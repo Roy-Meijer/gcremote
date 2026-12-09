@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09h"
+#define BUILD         "2026-12-09i"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -2425,7 +2425,7 @@ static const char *reason_text(int r)
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
 	case FLIPPY_RESULT_LOCKED: return "busy";
 	case BIG_RESULT_4GIB: return "files over 4 GiB are not supported";
-	case STAGE_RESULT_OFF: return "copies from the disc to the FlippyDrive go through an SD card, and Disc copy staging is off";
+	case STAGE_RESULT_OFF: return "copies from the disc to the FlippyDrive go through an SD card, and the setting Where disc copies wait is Off";
 	case STAGE_RESULT_ROOM: return stage_why;
 	case STAGE_RESULT_BUSY: return "another copy from the disc to the FlippyDrive is running, try again when it is done";
 	case MC_RESULT_NO_BACKUP: return home_dev() < 0 ? "no writable device for the backup, so nothing was changed" :
@@ -3311,8 +3311,8 @@ static const menu_option update_opts[] = {
 	{ 0, "auto", "Auto" }, { 8, "8", "8" }, { 16, "16", "16" }, { 32, "32", "32" }, { 64, "64", "64" }, { 128, "128", "128" },
 	{ 0, NULL, NULL }
 }, staging_opts[] = {
-	{ STAGE_AUTO, "auto", "Auto" }, { 1, DEVN_SDCARD_A, "SD card A" }, { 2, DEVN_SDCARD_B, "SD card B" },
-	{ 3, DEVN_SDCARD_SP2, "SP2 card" }, { STAGE_OFF, "off", "Off" }, { 0, NULL, NULL }
+	{ STAGE_AUTO, "auto", "Automatic" }, { 1, DEVN_SDCARD_A, "SD card in slot A" }, { 2, DEVN_SDCARD_B, "SD card in slot B" },
+	{ 3, DEVN_SDCARD_SP2, "SD card in SP2" }, { STAGE_OFF, "off", "Off" }, { 0, NULL, NULL }
 };
 #define RECOMMENDED "Recommended: leave at default."
 typedef struct {
@@ -3350,7 +3350,7 @@ static const menu_item menu_items[] = {
 	{ "Margin digital", "screen", "digital_margin", "0 to 15 percent on each side on the digital AV port. X: test picture.", NULL, NULL, MENU_MARGIN, 0, &cfg.digital_margin },
 	{ "SD read size", "sdcard", "sectors", "Sectors read at once. Auto tries 64 and can fall back.", NULL, NULL, MENU_CHOICE, 0, &cfg.sd_sectors, sectors_opts },
 	{ "Disc drive", "disc", "enabled", "Original disc drive access.", "On: show the drive. Off: leave it alone.", NULL, MENU_BOOL, 0, &cfg.disc },
-	{ "Disc copy staging", "disc", "copy_staging", "Disc to FlippyDrive copies are read to this SD card first.", "Auto: the first SD card with room. Off: no such copies.", NULL, MENU_CHOICE, 0, &cfg.disc_staging, staging_opts },
+	{ "Where disc copies wait", "disc", "copy_staging", "Copies from the disc to the FlippyDrive wait on this SD card first.", "Automatic: the first SD card with room. Off: no such copies.", NULL, MENU_CHOICE, 0, &cfg.disc_staging, staging_opts },
 	{ "Remote pad", "security", "remote_pad", "Send controller input with SSH pad or FTP SITE PAD.", "On: allow network control. Off: local only.", RECOMMENDED, MENU_BOOL, 0, &cfg.remote_pad },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))

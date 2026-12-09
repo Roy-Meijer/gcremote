@@ -28,7 +28,7 @@ LITERAL_RULES = [
     (3, r"\b(NOT|FAILED|WORKED|MOUNTED)\b", "no capitals for emphasis: the level colours the line"),
     (6, r"%l*l*[ud] Ki?B\b|%l*l*[ud] Mi?B\b|%l*l*[ud] bytes|%u Ki?B/s|\(%d\)", "sizes, speeds and times only through fmt_size / fmt_speed / fmt_time; no result numbers to a person", ("tvscreen.c",)),
     (7, r"^(?!GBA$|GB and GBA$|GBA only$).*\bGBA\b", "running text says Game Boy Advance; GBA only as a short label next to GB"),
-    (7, r"(?<![Mm]emory )(?<!SD )(?<!SP2 )\bcards?\b(?!\.raw)", "a device in general is a device: card only in SD card, SP2 card (a Setup choice), memory card and card.raw"),
+    (7, r"(?<![Mm]emory )(?<!SD )\bcards?\b(?!\.raw)", "a device in general is a device: card only in SD card, memory card and card.raw"),
     (7, r"\d ?[KMGT]B\b|\b[KMG]B/s", "sizes count in 1024s: KiB, MiB, GiB; the network in bits: kbps, Mbps"),
 ]
 DOC_RULES = [

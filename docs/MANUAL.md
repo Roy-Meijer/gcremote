@@ -100,14 +100,14 @@ The disc drive and the FlippyDrive share a bus, so a copy from the disc to the F
 SD card: gcremote reads the whole disc to a temporary file on an SD card (`/.gcremote/disc-copy-1.tmp`), then
 moves it to the FlippyDrive. The file shows in the FlippyDrive folder during the whole copy. The SD card needs
 room for the whole disc; gcremote checks that before it starts and says so when there is none. The setting
-**Disc copy staging** chooses the SD card (section 6). A temporary file left by a copy that did not finish is
+The setting **Where disc copies wait** chooses the SD card (section 6). A temporary file left by a copy that did not finish is
 deleted when gcremote starts.
 
 The same happens when the PC copies the file itself (the Mac Finder reads the disc file and writes it back):
 a new file written to the FlippyDrive over SMB or FTP while the disc is being read is kept on an SD card first
 and moved when the disc read ends. Until then it shows in its folder with the size written so far. This needs
 room for a whole disc on the SD card. Other ways of writing (SFTP, SCP, the shell) answer "busy" while the disc
-is being read, as do all writes when Disc copy staging is off.
+is being read, as do all writes when Where disc copies wait is Off.
 
 When the PC goes away during a copy (the program is closed, the network drops), gcremote notices within a few
 seconds, stops the copy and frees the disc, the SD card and the FlippyDrive. This holds for copies started with
@@ -266,7 +266,7 @@ Change these only when you know why.
 |------|--------------|---------|-----|
 | SD read size | How many sectors of an SD card are read at once. `Auto` starts at 64 and falls back if there are errors. Other choices: 8, 16, 32, 64, 128. | Auto | `sdcard.sectors` |
 | Disc drive | Look for the original disc drive. With a FlippyDrive this uses its bypass mode. Off leaves the drive alone. | on | `disc.enabled` |
-| Disc copy staging | The SD card a copy from the disc to the FlippyDrive is read to first. `Auto` takes the first SD card with room for the disc. Other choices: SD card A, SD card B, SP2 card, Off (no copies from the disc to the FlippyDrive). | Auto | `disc.copy_staging` |
+| Where disc copies wait | Copies from the disc to the FlippyDrive wait on this SD card first. `Automatic` takes the first SD card with room for the disc. Other choices: SD card in slot A, SD card in slot B, SD card in SP2, Off (no copies from the disc to the FlippyDrive). | Automatic | `disc.copy_staging` |
 
 ## 7. Connecting with FTP, SFTP/SSH and SMB
 

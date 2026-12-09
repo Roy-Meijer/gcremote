@@ -256,7 +256,7 @@ static int stage_begin(const char *from, const char *to, u64 size)
 }
 
 /* Caller holds st_lock, inside x_open_file: rest on the FlippyDrive is opened for writing from the start while the
- * disc holds the bus. With stage_plain_ok (SMB and FTP writes) and Disc copy staging on, the write goes to a temp file
+ * disc holds the bus. With stage_plain_ok (SMB and FTP writes) and the setting Where disc copies wait not Off, the write goes to a temp file
  * on an SD card instead of being refused: as much room as the disc is needed (the file's size is not known yet; the
  * client most likely copies the disc file). The slot to open, or NULL (refused as busy, as before). */
 static stage_slot *stage_plain_begin(const char *rest)
@@ -269,7 +269,7 @@ static stage_slot *stage_plain_begin(const char *rest)
 	int r = 0, sd = stage_pick(need, "to keep the file on first", &r);
 	if (sd < 0) {
 		log_info(DEVN_FLIPPY, "/%s%s cannot be written while the disc is read: %s", DEVN_FLIPPY, rest,
-		         r == STAGE_RESULT_OFF ? "Disc copy staging is off" : stage_why);
+		         r == STAGE_RESULT_OFF ? "the setting Where disc copies wait is Off" : stage_why);
 		return NULL;
 	}
 	char to[PATH_MAX_LEN];
