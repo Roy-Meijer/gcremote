@@ -428,7 +428,10 @@ console off and on and update by hand. Your settings and backups in `.gcremote` 
   `.gcremote/backups` on the start card before it replaces or deletes a memory card save, Game Boy save or
   Game Boy Advance save. The last 20 copies per save are kept. If gcremote cannot make the backup, for
   example because there is no card for its files, it does not change the save. Backups are not made for
-  ordinary files on SD cards or for ISO files.
+  ordinary files on SD cards or for ISO files. While gcremote's files are on the FlippyDrive and a disc is being
+  read (the FlippyDrive is busy then), new backups, and copies of cartridge ROMs, go to the first SD card that is
+  there with room instead; older backups stay where they are. Without such a card the save is not changed, and the
+  reply says that the FlippyDrive is busy reading the disc.
 - **Only back up what you can find again.** The backups sit on the SD card in `.gcremote/backups`. Copy
   important ones to your PC. You can also set a backup share (section 6).
 - **Never remove a card or cartridge during a transfer.** That includes memory cards, SD cards, the disc and

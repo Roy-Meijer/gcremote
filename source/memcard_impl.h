@@ -181,6 +181,31 @@ static int home_dev(void)
 	return data_dev >= 0 && devices[data_dev].mounted ? data_dev : -1;
 }
 
+static int fat_space(int dev, u64 *total, u64 *free);
+
+/* is d the FlippyDrive while the disc holds the shared bus? Then every FlippyDrive call answers "busy". */
+static int dev_busy(int d)
+{
+	return d >= 0 && devices[d].kind == DEV_FLIPPY && !di_flippy_ok();
+}
+
+/* the device for a new backup or cache file of `need` bytes: home_dev(), except while that is the FlippyDrive and the disc
+ * holds the bus: then the first SD card that is there with room (1 MiB more than needed). Without such a card it stays the
+ * FlippyDrive, and the call fails as busy. Existing backups are not moved. Caller holds st_lock. */
+static int work_dev(u64 need)
+{
+	int h = home_dev();
+	if (!dev_busy(h)) return h;
+	for (int d = 1; d <= 3; d++) {
+		u64 total, free;
+		if (devices[d].mounted && devices[d].kind == DEV_FAT && !fat_space(d, &total, &free) && free >= need + (1u << 20)) return d;
+	}
+	return h;
+}
+
+/* set by the last backup_save / mc_temp_copy: it failed because the FlippyDrive was busy with the disc and no SD card had room */
+static int bk_busy_why;
+
 /* sets the FAT hidden attribute on a folder (SD cards; the FlippyDrive API has no attributes) */
 static void hide_dir(const char *path)
 {
@@ -289,7 +314,8 @@ static time_t bk_stamp_time(const char *e)
 
 static int backup_save(const char *sub, const char *name, const u8 *data, u32 n)
 {
-	int b = home_dev();
+	int b = work_dev(n);
+	bk_busy_why = dev_busy(b);
 	if (b < 0) { log_warn(LS_BACKUP, "no writable device for the backup"); return -1; }
 	char dir[96], path[PATH_MAX_LEN];
 	snprintf(dir, sizeof(dir), "/%s/%s", devices[b].folder, conf_dir);
@@ -1026,7 +1052,8 @@ static int mc_backup(int dev, const char *nm, const vfile *cur)
  * save is not replaced */
 static int mc_temp_copy(const char *nm, const vfile *cur, char *out, int outsz)
 {
-	int b = home_dev();
+	int b = work_dev(cur->size);
+	bk_busy_why = dev_busy(b);
 	if (b < 0) return -1;
 	char dir[96];
 	snprintf(dir, sizeof(dir), "/%s/%s", devices[b].folder, conf_dir);

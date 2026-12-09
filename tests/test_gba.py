@@ -377,6 +377,54 @@ os.remove(os.path.join(r, "sda.free"))
 check("insert: no room: a copy still reads it", get(ff, ROMF) == rom and dumps() == 1, cable_log(r)[-4:])
 stop(r, pr, ff)
 
+# the disc holds the shared bus (a disc image is being read: every FlippyDrive call answers busy): the backup of an old save and
+# the ROM cache go to an SD card that has room; without one the refusal says that the FlippyDrive is busy
+def busy_start(sd_free=None):
+    r = tempfile.mkdtemp(prefix="gba.", dir=PARENT)
+    os.makedirs(os.path.join(r, "flippyroot")); os.mkdir(os.path.join(r, "sda:"))
+    open(os.path.join(r, "gba.link"), "w").close(); open(os.path.join(r, "dvddrive"), "w").close()
+    d = bytearray(os.urandom(8 << 20)); d[0:6] = b"GIKP70"; d[6] = 0; d[0x1C:0x20] = (0xC2339F3D).to_bytes(4, "big"); d[0x20:0x60] = b"Ikaruga".ljust(64, b"\0")
+    open(os.path.join(r, "disc.iso"), "wb").write(d)
+    if sd_free is not None: Path(r, "sda.free").write_text("%d\n" % sd_free)
+    lg = open(os.path.join(r, "server.log"), "wb")
+    pr = subprocess.Popen([BIN], cwd=r, stdout=lg, stderr=subprocess.STDOUT,
+                          env=dict(os.environ, TZ="UTC", GCREMOTE_TEST_GBA_TICK_MS="200", GCREMOTE_TEST_GBA_MEASURE_MS="100", GCREMOTE_TEST_LOG_LEVELS="1", GCREMOTE_TEST_DISC_BUS="1",
+                                   LSAN_OPTIONS="suppressions=" + os.path.join(os.path.dirname(BIN), "lsan.supp")))
+    time.sleep(3)
+    ff = ftplib.FTP(); ff.connect("127.0.0.1", PORT, timeout=60); ff.login("a", "b")
+    until(lambda: "disc: disc Ikaruga" in open(os.path.join(r, "server.log"), errors="replace").read(), 8)
+    hold = ftplib.FTP(); hold.connect("127.0.0.1", PORT, timeout=60); hold.login("a", "b"); hold.voidcmd("TYPE I")
+    conn = hold.transfercmd("RETR /" + D.DISC + "/Ikaruga [GIKP70].iso"); conn.recv(1000)       # the client stops reading: the disc stays open
+    return r, pr, ff, (hold, conn)
+for room in (None, 1000):
+    r, pr, ff, held = busy_start(room)
+    tag = "busy, " + ("SD card has room" if room is None else "no room on the SD card") + ": "
+    put(r, "gba.sav", save); put(r, "gba.rom", rom)
+    check(tag + "the cartridge shows", until(lambda: folder(ff) == NAMES, 12), folder(ff))
+    sd_cache, fl_cache = Path(r, "sda:", ".gcremote", "gba"), Path(r, "flippyroot", ".gcremote", "gba")
+    if room is None:
+        check(tag + "the ROM read on insertion is kept on the SD card", until(lambda: sd_cache.is_dir() and any(n.endswith(".gba") for n in os.listdir(sd_cache)), 15), os.listdir(sd_cache) if sd_cache.is_dir() else None)
+        check(tag + "nothing of it on the FlippyDrive", not fl_cache.exists())
+    else:
+        time.sleep(1.5)
+        t = open(os.path.join(r, "server.log"), errors="replace").read()
+        check(tag + "not read on insertion, the log says the FlippyDrive is busy", "TESTGAME [ATSE01] not read on insertion: the FlippyDrive is busy reading the disc and no SD card has room (1 MiB needed)" in t, t[-600:])
+    new = bytes((i * 11 + 3) & 0xFF for i in range(0x8000))
+    try:
+        ff.storbinary("STOR " + SAVF, io.BytesIO(new)); upload = None
+    except ftplib.all_errors as e: upload = str(e)
+    sd_bk, fl_bk = Path(r, "sda:", ".gcremote", "backups", "gba"), Path(r, "flippyroot", ".gcremote", "backups")
+    if room is None:
+        check(tag + "the save is written", upload is None and Path(r, "gba.sav").read_bytes() == new, upload)
+        check(tag + "the backup of the old save is on the SD card, not on the FlippyDrive", sd_bk.is_dir() and [n for n in os.listdir(sd_bk) if (sd_bk / n).read_bytes() == save] and not fl_bk.exists(), os.listdir(sd_bk) if sd_bk.is_dir() else None)
+    else:
+        check(tag + "the upload is refused, the reason is the busy FlippyDrive", upload is not None and "The FlippyDrive is busy reading the disc and no SD card has room for the backup" in upload and "could not make a backup" not in upload, upload)
+        check(tag + "the cartridge keeps its save", Path(r, "gba.sav").read_bytes() == save)
+    held[1].close()
+    try: held[0].close()
+    except Exception: pass
+    stop(r, pr, ff)
+
 # SMB requests that wait for the cable get an interim response (STATUS_PENDING); the final reply has the same async id
 def pending(heads, command):
     pend = [h for h in heads if h["status"] == 0x103 and h["command"] == command and h["async"]]

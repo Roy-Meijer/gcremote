@@ -131,11 +131,33 @@ static void gba_make_names(gba_info_t *g)
 	for (char *p = g->cache; *p; p++) if (!isalnum((u8)*p) && *p != '-' && *p != '.') *p = '_';
 }
 
-/* "/<card>/.gcremote/<sub>/<file>"; -1 without a card. Caller holds st_lock. */
-static int cache_path(const char *sub, const char *file, char *out)
+/* "/<card>/.gcremote/<sub>/<file>"; -1 without a card. need: the bytes a new file will take (0: only to look for one).
+ * Caller holds st_lock. The card is home_dev(). While that is the FlippyDrive and the disc holds the bus, a file that is
+ * already on an SD card (or its .part) is found there, and a new one goes to the first SD card with room (work_dev). A look
+ * for a file that is not on home_dev() also looks on the SD cards, so a file kept there while the FlippyDrive was busy is found later. */
+static int cache_path(const char *sub, const char *file, char *out, u64 need)
 {
 	int h = home_dev();
 	if (h < 0) return -1;
+	if (dev_busy(h) || !need) {
+		char probe[PATH_MAX_LEN];
+		int home_has = 0;
+		if (!dev_busy(h)) {
+			snprintf(probe, sizeof(probe), "/%s/%s/%s/%s", devices[h].folder, conf_dir, sub, file);
+			home_has = x_exists(probe);
+		}
+		if (!home_has) {
+			int found = -1;
+			for (int d = 1; d <= 3 && found < 0; d++) {
+				if (!devices[d].mounted || devices[d].kind != DEV_FAT || d == h) continue;
+				snprintf(probe, sizeof(probe), "/%s/%s/%s/%s", devices[d].folder, conf_dir, sub, file);
+				if (x_exists(probe)) { found = d; break; }
+				if (snprintf(probe, sizeof(probe), "/%s/%s/%s/%s.part", devices[d].folder, conf_dir, sub, file) < (int)sizeof(probe) && x_exists(probe)) found = d;
+			}
+			if (found >= 0) h = found;
+			else if (need && dev_busy(h)) h = work_dev(need);
+		}
+	}
 	char dir[96];
 	snprintf(dir, sizeof(dir), "/%s/%s", devices[h].folder, conf_dir);
 	if (!x_isdir(dir) && x_mkdir(dir)) return -1;
@@ -144,18 +166,18 @@ static int cache_path(const char *sub, const char *file, char *out)
 	return snprintf(out, PATH_MAX_LEN, "%s/%s", dir, file) < PATH_MAX_LEN ? 0 : -1;
 }
 
-static int gba_cache_path(const char *file, char *out) { return cache_path("gba", file, out); }
+static int gba_cache_path(const char *file, char *out, u64 need) { return cache_path("gba", file, out, need); }
 
 /* the subject of every cartridge line: the device that holds the cartridge (devnames.h label), so the Player and the cable read the same */
 static const char *gba_log_folder(void) { return devices[GBA_DEV].folder; }
 /* what a cartridge is called in a sentence: a GBA cartridge, a Game Boy cartridge, a Game Boy Color cartridge (the header says colour only) */
 static const char *cart_kind(const u8 *hdr, int gb) { return !gb ? LW_GBA_CART : hdr[0x43] == 0xC0 ? LW_GBC_CART : LW_GB_CART; }
-/* the folder a ROM is kept in, as the log says it: /<card>/.gcremote/<sub> */
-static const char *cache_dir_text(const char *sub, char *out, int n)
+/* the folder a ROM is kept in, as the log says it: /<card>/.gcremote/<sub>, from the path of the file in it */
+static const char *cache_dir_text(const char *file_path, char *out, int n)
 {
-	int h = home_dev();
-	if (h < 0) snprintf(out, n, "%s/%s", conf_dir, sub);
-	else snprintf(out, n, "/%s/%s/%s", devices[h].folder, conf_dir, sub);
+	snprintf(out, n, "%s", file_path);
+	char *slash = strrchr(out, '/');
+	if (slash) *slash = 0;
 	return out;
 }
 /* "16 MB, save 128 KB" or "16 MB, no save" */
@@ -170,7 +192,7 @@ static const char *cart_sizes(char *out, int n, u32 rom, u32 save)
 /* where this cartridge's ROM is kept: .gcremote/gba, or .gcremote/gb for a Game Boy one */
 static int gba_rom_cached(const gba_info_t *g, char *path)
 {
-	return !cache_path(g->gb ? "gb" : "gba", g->cache, path) && x_filesize(path) == (s64)g->romsize;
+	return !cache_path(g->gb ? "gb" : "gba", g->cache, path, 0) && x_filesize(path) == (s64)g->romsize;
 }
 
 /* ---------- Game Boy cartridges ---------- */
@@ -299,9 +321,9 @@ static void gb_progress(int load)
 	u32 nrom = gb_st.romsize / 2048, nsave = gb_st.need - nrom;
 	ST_LOCK();
 	snprintf(f, sizeof(f), "%s.part", key);
-	int ok = !cache_path("gb", f, part);
+	int ok = !cache_path("gb", f, part, (u64)(nrom + nsave) * 2048 * 2);
 	snprintf(f, sizeof(f), "%s.got", key);
-	ok = ok && !cache_path("gb", f, gotp);
+	ok = ok && !cache_path("gb", f, gotp, nrom + nsave);
 	if (ok && load) {
 		u8 *g2 = malloc(nrom + nsave);
 		if (g2 && !gb_read(gotp, g2, nrom + nsave)) {
@@ -369,25 +391,26 @@ static int gb_finish(void)
 {
 	u8 *rom, *save, *got;
 	if (gbpl_gb_parts(&rom, &save, &got)) return -1;
-	char name[24], key[40], path[PATH_MAX_LEN], f[48];
+	char name[24], key[40], path[PATH_MAX_LEN], kept[PATH_MAX_LEN], f[48];
 	gb_names(gb_st.hdr, name, sizeof(name), key, sizeof(key));
 	ST_LOCK();
 	snprintf(f, sizeof(f), "%s.gb", key);
-	int r = cache_path("gb", f, path) || gb_write(path, rom, gb_st.romsize, 0);
+	int r = cache_path("gb", f, path, gb_st.romsize) || gb_write(path, rom, gb_st.romsize, 0);
+	snprintf(kept, sizeof(kept), "%s", path);
 	u8 hdr[0xC0] = {0};
 	memcpy(hdr, gb_st.hdr, 0x50);
 	if (!r) cart_save_set(hdr, gb_st.savesize ? save : NULL, gb_st.savesize);
 	snprintf(f, sizeof(f), "%s.part", key);
-	if (!r && !cache_path("gb", f, path)) x_delete(path);
+	if (!r && !cache_path("gb", f, path, 0)) x_delete(path);
 	snprintf(f, sizeof(f), "%s.got", key);
-	if (!r && !cache_path("gb", f, path)) x_delete(path);
+	if (!r && !cache_path("gb", f, path, 0)) x_delete(path);
 	ST_UNLOCK();
 	if (r) log_err(DEVN_GBPLAYER, "reading %s failed: could not write to the device", name);
 	else {
 		char dir[96];
 		u32 asked = gbpl_gb_asked();
 		if (asked) log_info(DEVN_GBPLAYER, "%s: asked the reader %u time%s for blocks it had missed", name, (unsigned)asked, asked == 1 ? "" : "s");
-		log_info(DEVN_GBPLAYER, "%s read, kept in %s", name, cache_dir_text("gb", dir, sizeof(dir)));
+		log_info(DEVN_GBPLAYER, "%s read, kept in %s", name, cache_dir_text(kept, dir, sizeof(dir)));
 	}
 	return r;
 }
@@ -495,12 +518,19 @@ static int gba_settle_size(int chn, gba_info_t *g)
 		char n[64], dir[96];
 		dirlist bl;
 		int h = home_dev();
+		char newest[16] = "";                       /* the stamp of the newest backup seen: one made while the FlippyDrive was busy is on an SD card */
 		snprintf(n, sizeof(n), "%s [%08x].sav", g->name, (unsigned)cart_fp(g));
 		ST_LOCK();
-		if (h >= 0) {
-			snprintf(dir, sizeof(dir), "/%s/%s/backups/gba", devices[h].folder, conf_dir);
+		for (int k = 0; k <= 3 && h >= 0; k++) {
+			int d = k ? k : h;
+			if (k && (d == h || !devices[d].mounted || devices[d].kind != DEV_FAT)) continue;
+			snprintf(dir, sizeof(dir), "/%s/%s/backups/gba", devices[d].folder, conf_dir);
 			if (!bk_list(dir, n, &bl)) {
-				if (bl.n && (bl.e[bl.n - 1].size == 0x200 || bl.e[bl.n - 1].size == 0x2000)) { want = (u32)bl.e[bl.n - 1].size; how = 1; }
+				if (bl.n && (bl.e[bl.n - 1].size == 0x200 || bl.e[bl.n - 1].size == 0x2000) && strncmp(bl.e[bl.n - 1].name, newest, 15) > 0) {
+					want = (u32)bl.e[bl.n - 1].size;
+					how = 1;
+					snprintf(newest, sizeof(newest), "%.15s", bl.e[bl.n - 1].name);
+				}
 				free(bl.e);
 			}
 		}
@@ -523,9 +553,15 @@ static void gba_read_on_insert(const gba_info_t *g)
 	ST_LOCK();
 	int h = home_dev();
 	int cached = h >= 0 && gba_rom_cached(g, path);
+	h = work_dev(g->romsize);                         /* an SD card, while the FlippyDrive is busy with the disc */
+	int busy = dev_busy(h);
 	int known = h >= 0 && devices[h].kind == DEV_FAT && !fat_space(h, &total, &free);
 	ST_UNLOCK();
 	if (h < 0 || cached) return;
+	if (busy) {
+		log_info(gba_log_folder(), "%s not read on insertion: the FlippyDrive is busy reading the disc and no SD card has room (%s needed)", g->name, fmt_size(sz, g->romsize));
+		return;
+	}
 	if (known && free < (u64)g->romsize + (1u << 20)) {
 		log_info(gba_log_folder(), "%s not read on insertion: not enough room on /%s (%s needed)", g->name, devices[h].folder, fmt_size(sz, g->romsize));
 		return;
@@ -742,7 +778,7 @@ static void gba_dump(void)
 	gba_dump_failed = 0;
 	if (!cfg.rom_cache) { free(buf); gba_dump_ram(&g); return; }
 	ST_LOCK();
-	if (ok && (gba_cache_path(g.cache, final) || snprintf(part, sizeof(part), "%s.part", final) >= (int)sizeof(part))) ok = 0;
+	if (ok && (gba_cache_path(g.cache, final, g.romsize) || snprintf(part, sizeof(part), "%s.part", final) >= (int)sizeof(part))) ok = 0;
 	ST_UNLOCK();
 	gba_reread = 0;
 	if (ok) { char sz[24], tm[24]; log_info(gba_log_folder(), "reading %s (%s, about %s)", g.name, fmt_size(sz, g.romsize), fmt_time(tm, gba_copy_ms(g.romsize))); }
@@ -781,7 +817,7 @@ static void gba_dump(void)
 	}
 	if (!(ok && write_ok) && part[0]) x_delete(part);
 	ST_UNLOCK();
-	if (ok && write_ok) { char dir[96]; gba_reread_note(&g); log_info(gba_log_folder(), "%s read, kept in %s", g.name, cache_dir_text("gba", dir, sizeof(dir))); }
+	if (ok && write_ok) { char dir[96]; gba_reread_note(&g); log_info(gba_log_folder(), "%s read, kept in %s", g.name, cache_dir_text(final, dir, sizeof(dir))); }
 	else if (!ok && why > 0 && (gba_dump_ahead || quitting)) {     /* nobody asked for this read: taking the cartridge out is no error */
 		gba_dump_failed = 1;
 		log_info(gba_log_folder(), "reading %s stopped: %s, nothing kept", g.name, quitting ? "gcremote is ending" : "the cartridge was taken out or changed");
@@ -1057,13 +1093,13 @@ static int gba_open(const char *name, vfile *vf, int write, u32 offset)
 	u8 *buf = memalign(32, n);
 	if (!buf) return FLIPPY_RESULT_NOT_ENOUGH_CORE;
 	char bios[PATH_MAX_LEN];
-	int have = kind == GBA_BIOS && cfg.rom_cache && !gba_cache_path(GBA_BIOS_NAME, bios) && !gba_load_file(bios, buf, n);
+	int have = kind == GBA_BIOS && cfg.rom_cache && !gba_cache_path(GBA_BIOS_NAME, bios, 0) && !gba_load_file(bios, buf, n);
 	if (!have) {
 		ST_UNLOCK();
 		int r = gba_request(kind == GBA_SAV ? GREQ_SAVE_READ : GREQ_BIOS, buf, n);
 		ST_LOCK();
 		if (r) { free(buf); return r; }
-		if (kind == GBA_BIOS && cfg.rom_cache && !gba_cache_path(GBA_BIOS_NAME, bios)) {
+		if (kind == GBA_BIOS && cfg.rom_cache && !gba_cache_path(GBA_BIOS_NAME, bios, GBA_BIOS_SIZE)) {
 			static flippyfileinfo fi ATTRIBUTE_ALIGN(32);
 			vfile cf;
 			if (!x_open(bios, &cf, &fi, 1, 0)) { x_write(&cf, buf, n, 0); x_close(&cf); }
@@ -1143,7 +1179,7 @@ static int gba_read(vfile *vf, void *buf, u32 len, u32 off)
 	gba_snapshot(&g);
 	char path[PATH_MAX_LEN];
 	if (!gba_rom_cached(&g, path)) {
-		if (gba_cache_path(g.cache, path) || strlen(path) + 5 >= sizeof(path)) return -1;
+		if (gba_cache_path(g.cache, path, g.romsize) || strlen(path) + 5 >= sizeof(path)) return -1;
 		strcat(path, ".part");
 		if (!gba_dumping) { gba_dump_failed = 0; gba_dumped = 0; gba_want_dump = 1; }
 		gba_dump_ahead = 0;                                     /* a copy follows it now: its failure is an error */

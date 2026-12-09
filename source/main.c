@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09k"
+#define BUILD         "2026-12-09l"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -2437,6 +2437,7 @@ static const char *reason_text(int r)
 	case STAGE_RESULT_ROOM: return stage_why;
 	case STAGE_RESULT_BUSY: return "another copy from the disc to the FlippyDrive is running, try again when it is done";
 	case MC_RESULT_NO_BACKUP: return home_dev() < 0 ? "no writable device for the backup, so nothing was changed" :
+	                                                bk_busy_why ? "the FlippyDrive is busy reading the disc and no SD card has room for the backup, so nothing was changed" :
 	                                                "could not make a backup of the old save, so nothing was changed";
 	case GBA_RESULT_INUSE: return "another transfer is changing this save, try again when it is done";
 	case GBA_RESULT_BUSY: return "the cartridge is being read, try again when that is done";
