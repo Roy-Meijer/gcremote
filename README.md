@@ -39,7 +39,7 @@ If `gamecube` doesn't work, use the IP address on the TV. `passwd` in the SSH sh
 ## What you can do
 
 - **File transfers:** Copy files over the network, or use `cp` in the SSH shell to copy between GameCube devices.
-- **Rip discs:** Download an ISO from `/disc`, or copy it to an SD card. To copy it to FlippyDrive, use an SD card first.
+- **Rip discs:** Download an ISO from `/disc`, or copy it to an SD card. Copied to the FlippyDrive, it goes through an SD card by itself (the disc is read there in one go, then moved).
 - **Memory cards:** Copy `.gci` saves in or out, or download `card.raw` for the whole card. Supported card images
   show their saves in `<name>.raw.contents`.
 - **Game Boy cartridges:** Copy the ROM or `.sav` from the cartridge folder. Copy a compatible `.sav` back to restore it.

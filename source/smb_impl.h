@@ -40,6 +40,7 @@ typedef struct {
 	u32 copy_media;
 	int copy_dev;
 	int copy_logged;
+	int staged;               /* the target of a disc to FlippyDrive copy (stage_impl.h): its close starts the move */
 	u64 copy_save_key;       /* buffered save imports must receive the whole file, in order */
 	u32 copy_save_size;
 	int mode;                 /* 0 closed, 1 reading, 2 writing */
@@ -342,6 +343,7 @@ static int smb_release(smb_open *h, int abort)
 	if ((virtual || whole_save_upload(&h->vf)) && h->mode == 2 && abort) h->vf.virtual_failed = 1;   /* a memory card save too */
 	if (h->mode == 2 && h->vf.dolphin_upload && h->size != h->vf.size) h->vf.virtual_failed = 1;
 	int r = smb_io_close(h, !abort);
+	if (h->staged && stage_end(h->path, !abort && !h->delete_on_close && !r, 0)) smb_dc_forget();   /* the background thread moves it to the FlippyDrive */
 	if (virtual) smb_dc_forget();
 	if (r > 0 && (virtual || devices[h->vf.dev].kind == DEV_MEMCARD)) log_info(LS_SMB, "%s not imported: %s", h->path, upload_reason(r));
 	if (h->delete_on_close && (!dolphin_delete || (!abort && !r))) {
@@ -1261,11 +1263,20 @@ static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_req
 	if (to < 0 || !strcasecmp(src->path, dst->path))
 		return smb_copy_fail(ctx, req, SMB2_STATUS_INVALID_DEVICE_REQUEST);
 	if (devices[to].kind == DEV_DVD) return smb_copy_fail(ctx, req, SMB2_STATUS_MEDIA_WRITE_PROTECTED);
-	if (devices[from].kind == DEV_DVD && devices[to].kind == DEV_FLIPPY) {
-		/* NOT_SUPPORTED invites clients to send the copy through the PC instead. */
-		log_smb(ctx, LV_COPY " %s -> %s refused: the disc drive and FlippyDrive share a bus; copy to an SD card first",
-		        src->path, dst->path);
-		return smb_copy_fail(ctx, req, SMB2_STATUS_IO_DEVICE_ERROR);
+	if (devices[from].kind == DEV_DVD && devices[to].kind == DEV_FLIPPY && !stage_owns(dst->path)) {
+		/* The drive and the FlippyDrive share a bus: the disc is read to an SD card first and the file moved when the
+		 * client closes the target (stage_impl.h). The target, opened on the FlippyDrive by the client, stands for
+		 * the temp file from now on. A refusal is an error, not NOT_SUPPORTED, which would invite the client to send
+		 * the copy through the PC (block by block over the shared bus). */
+		if (dst->mode) smb_io_close(dst, 0);
+		int r = stage_begin(src->path, dst->path, src->size);
+		if (r) {
+			log_smb(ctx, LV_COPY " %s -> %s refused: %s", src->path, dst->path, reason_text(r));
+			return smb_copy_fail(ctx, req, r == STAGE_RESULT_ROOM ? SMB2_STATUS_DISK_FULL : SMB2_STATUS_IO_DEVICE_ERROR);
+		}
+		dst->size = 0;
+		dst->staged = 1;
+		stage_wait_disc();
 	}
 
 	count = smb_le32(in + 24);

@@ -97,8 +97,12 @@ Your game appears as `<title> [<ID>].iso`. Copy it to the PC to make an ISO. It 
 about 2 MiB per second, so a full disc takes roughly 12 minutes. You can use the `A` button on the Status page
 to make gcremote look at the disc again.
 
-You cannot copy a disc straight onto the FlippyDrive, because the disc drive and the FlippyDrive share a
-bus. Copy to an SD card first (or to your PC), then to the FlippyDrive.
+The disc drive and the FlippyDrive share a bus, so a copy from the disc to the FlippyDrive goes through an
+SD card: gcremote reads the whole disc to a temporary file on an SD card (`/.gcremote/disc-copy.tmp`), then
+moves it to the FlippyDrive. The file shows in the FlippyDrive folder during the whole copy. The SD card needs
+room for the whole disc; gcremote checks that before it starts and says so when there is none. The setting
+**Disc copy staging** chooses the SD card (section 6). A temporary file left by a copy that did not finish is
+deleted when gcremote starts.
 
 ### Game Boy Player
 
@@ -249,6 +253,7 @@ Change these only when you know why.
 |------|--------------|---------|-----|
 | SD read size | How many sectors of an SD card are read at once. `Auto` starts at 64 and falls back if there are errors. Other choices: 8, 16, 32, 64, 128. | Auto | `sdcard.sectors` |
 | Disc drive | Look for the original disc drive. With a FlippyDrive this uses its bypass mode. Off leaves the drive alone. | on | `disc.enabled` |
+| Disc copy staging | The SD card a copy from the disc to the FlippyDrive is read to first. `Auto` takes the first SD card with room for the disc. Other choices: SD card A, SD card B, SP2 card, Off (no copies from the disc to the FlippyDrive). | Auto | `disc.copy_staging` |
 
 ## 7. Connecting with FTP, SFTP/SSH and SMB
 
@@ -326,8 +331,8 @@ SSH is a way to talk to the console by typing commands, safely. You do not need 
 1. Put the disc in the console. Wait until `disc` shows in `Devices` (press **A** on the Status page if it
    does not).
 2. Open `disc` in Explorer and copy `<title> [<ID>].iso` to your PC. It takes about 12 minutes for a full disc.
-3. To put it on an SD card with the SSH shell: `cp /disc/*.iso /sdcard-b/`. Use an SD card, not the FlippyDrive
-   (see section 4).
+3. To put it on an SD card with the SSH shell: `cp /disc/*.iso /sdcard-b/`. A copy to the FlippyDrive
+   goes through an SD card by itself (see section 4).
 
 ### Dump a cartridge and its save
 

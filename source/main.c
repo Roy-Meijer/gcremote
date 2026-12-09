@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09c"
+#define BUILD         "2026-12-09d"
 #define VERSION       "1.0"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -95,6 +95,7 @@ static int data_dev = -1;                 /* writable data card selected at star
 static char ssh_password[64];             /* one password for every service; "" = none (config.ini) */
 
 enum { UPD_OFF, UPD_PROMPT, UPD_AUTO };
+enum { STAGE_AUTO = 0, STAGE_OFF = 9 };
 
 typedef struct {                          /* config.ini, see config_impl.h */
 	int dhcp;
@@ -104,6 +105,7 @@ typedef struct {                          /* config.ini, see config_impl.h */
 	int dolphin_gci;
 	int sd_sectors;
 	int disc;
+	int disc_staging;                     /* [disc] copy_staging: STAGE_AUTO, the SD card's device index (1-3) or STAGE_OFF (stage_impl.h) */
 	int rom_cache;
 	int save_keep;                        /* [backup] save_backups_kept: per save, 0 = all ("all" in config.ini) */
 	int update_mode;                      /* [update] mode: UPD_OFF / UPD_PROMPT / UPD_AUTO */
@@ -852,6 +854,13 @@ static int vmc_read(vfile *vf, void *buf, u32 len, u32 off);
 static int vmc_open_write(int dev, const char *raw, const char *name, vfile *vf, u32 offset);
 static int vmc_update(int dev, const char *raw, vfile *upload, const char *remove);
 #define MC_RESULT_NO_BACKUP 90         /* refused: the backup copy could not be made */
+#define STAGE_RESULT_OFF 83            /* refused: a disc to FlippyDrive copy with [disc] copy_staging off */
+#define STAGE_RESULT_ROOM 84           /* refused: no SD card (or not the chosen one) with room for the disc (stage_why says which) */
+#define STAGE_RESULT_BUSY 85           /* refused: another disc to FlippyDrive copy runs */
+static int stage_hit(int dev, const char *rest);       /* stage_impl.h: the target of a disc to FlippyDrive copy stands for its temp file */
+static int stage_open(vfile *vf, flippyfileinfo *fi, int write, u32 offset);
+static s64 stage_filesize(void);
+static int stage_delete(const char *rest);
 #define BIG_RESULT_4GIB 86             /* refused: the file is over 4 GiB, the offsets of the device calls are 32 bit */
 #define BIG_LIMIT 0xFFFFFFFFULL
 #define UPLOAD_IDLE_S 120               /* an FTP upload that sends nothing for this long is dropped */
@@ -1010,6 +1019,7 @@ static s64 x_filesize(const char *path)
 	}
 	if (devices[dev].kind == DEV_DVD) return !strchr(rest + 1, '/') && dvd_is_image(rest + 1) ? (s64)dvd_size : -1;
 	if (devices[dev].kind == DEV_GBA) return strchr(rest + 1, '/') ? -1 : gba_filesize(rest + 1);
+	if (stage_hit(dev, rest)) return stage_filesize();
 	const char *leaf = vmc_resolve(dev, rest, raw);
 	if (!leaf) return x_storage_filesize(dev, rest);
 	const char *gci = dolphin_leaf(dev, rest, leaf);
@@ -1026,6 +1036,7 @@ static int x_exists(const char *path)
 static int x_open_file(int dev, const char *rest, vfile *vf, flippyfileinfo *fi, int write, u32 offset)
 {
 	char fp[PATH_MAX_LEN + 8];
+	if (stage_hit(dev, rest)) return stage_open(vf, fi, write, offset);
 	/* A folder is never read, replaced or truncated through a file command.
 	 * (Without this, an upload named like an empty folder would delete it.) */
 	if (!(write && devices[dev].kind == DEV_FLIPPY) && x_storage_isdir(dev, rest)) return FLIPPY_RESULT_DENIED;
@@ -1266,6 +1277,7 @@ static int x_delete(const char *path)
 	}
 	if (devices[dev].kind == DEV_DVD) return FLIPPY_RESULT_WRITE_PROTECTED;
 	if (devices[dev].kind == DEV_GBA) return gba_delete(rest + 1);
+	if (stage_hit(dev, rest)) return stage_delete(rest);
 	if (devices[dev].kind == DEV_FLIPPY) return flippy_unlink_cached(rest);
 	fat_path(dev, rest, fp, sizeof(fp));
 	if (unlink(fp) == 0) return 0;
@@ -1388,6 +1400,7 @@ static void x_parts_sweep(int dev, const char *path, dirlist *dl)
 	dl->n = j;
 }
 
+static void stage_list(const char *rest, dirlist *dl);
 static int x_listdir(const char *path, dirlist *dl)
 {
 	char rest[PATH_MAX_LEN], fp[PATH_MAX_LEN + 8];
@@ -1424,7 +1437,7 @@ static int x_listdir(const char *path, dirlist *dl)
 
 	if (devices[dev].kind == DEV_FLIPPY) {
 		int r = flippy_list_cached(rest, dl);
-		if (!r) x_parts_sweep(dev, path, dl);
+		if (!r) { x_parts_sweep(dev, path, dl); stage_list(rest, dl); }
 		return r ? r : vmc_add_folders(path, dl);
 	}
 
@@ -1664,6 +1677,8 @@ static int fat_space(int dev, u64 *total, u64 *free)
 	return 0;
 }
 
+#include "stage_impl.h"
+
 /* Leaving on purpose with something running (a FORCE command, or the START hold): `on` and the warning text for the log. It takes effect only when the action is really accepted,
  * so a FORCE command that fails (a missing file, "already stopping") leaves no flag and no false warning behind. */
 typedef struct { int on; char warn[200]; } exit_force;
@@ -1769,34 +1784,27 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	int shown = 0;
 	char fr[PATH_MAX_LEN], tr[PATH_MAX_LEN];
 	int fdev = split_path(from, fr), todev = split_path(to, tr);
+	int disc_to_flippy = fdev >= 0 && todev >= 0 && devices[fdev].kind == DEV_DVD && devices[todev].kind == DEV_FLIPPY;
+	if (disc_to_flippy) stage_wait_disc();          /* the disc after the FlippyDrive was idle a moment (disc_free) */
 	int r = v_open(from, &in, s->fi, 0, 0);
 	if (r) return r;
 	if (in.size > BIG_LIMIT) {                       /* copied by 32 bit offsets: it would stop at 4 GiB and a move would then delete the source */
 		v_close(&in);
 		return BIG_RESULT_4GIB;
 	}
-	if (fdev >= 0 && todev >= 0 && devices[fdev].kind == DEV_DVD && devices[todev].kind == DEV_FLIPPY) {
-		/* the drive is only reachable while no FlippyDrive file is open: write in 1 MB steps */
-		u8 *big = memalign(32, 1 << 20);
-		if (!big) { v_close(&in); return FLIPPY_RESULT_NOT_ENOUGH_CORE; }
-		for (u64 off = 0; !r && off < in.size; off += 1 << 20) {
-			u32 n = in.size - off > (1 << 20) ? 1 << 20 : (u32)(in.size - off);
-			if (v_read(&in, big, n, (u32)off)) { r = FLIPPY_RESULT_DISK_ERR; break; }
-			xfer_touch(xf);
-			r = v_open(to, &out, s->fi2, 1, (u32)off);
-			if (r) break;
-			if (v_write(&out, big, n, (u32)off)) r = FLIPPY_RESULT_DISK_ERR;
-			if (v_close(&out) && !r) r = FLIPPY_RESULT_DISK_ERR;
-			if (!r) copy_report(s, xf, from, off + n, in.size, &last, &shown);
+	int staged = 0;
+	if (disc_to_flippy) {
+		/* the drive and the FlippyDrive share a bus: the disc is read to an SD card in one go, then moved (stage_impl.h) */
+		r = stage_begin(from, to, in.size);
+		if (r) {
+			log_c(s, LV_COPY " %s -> %s refused: %s", from, to, reason_text(r));
+			v_close(&in);
+			return r;
 		}
-		free(big);
-		v_close(&in);
-		if (shown) shell_copy_meter(s->t, from, in.size, in.size, r ? -1 : 1);
-		if (r) v_delete(to);
-		return r;
+		staged = 1;
 	}
 	r = v_open(to, &out, s->fi2, 1, 0);
-	if (r) { v_close(&in); return r; }
+	if (r) { v_close(&in); if (staged) stage_end(to, 0, 1); return r; }
 	u64 off = 0;
 	while (!r && off < in.size) {
 		u32 n = (in.size - off) > IO_SIZE ? IO_SIZE : (u32)(in.size - off);
@@ -1818,6 +1826,7 @@ static int copy_file_run(session *s, const char *from, const char *to, int xf)
 	if (r && whole_save_upload(&out)) out.virtual_failed = 1;
 	int cr = v_close(&out);
 	if (cr && !r) r = cr > 0 ? cr : FLIPPY_RESULT_DISK_ERR;
+	if (staged && stage_end(to, !r, 1)) r = stage_move(xf);
 	if (shown) shell_copy_meter(s->t, from, off, in.size, r ? -1 : 1);
 	/* do not leave a half-copied file behind; a memory card save is only written when complete,
 	 * and deleting there would remove the save that was already on the card */
@@ -2258,6 +2267,9 @@ static const char *reason_text(int r)
 	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: return "too many open files";
 	case FLIPPY_RESULT_LOCKED: return "busy";
 	case BIG_RESULT_4GIB: return "files over 4 GiB are not supported";
+	case STAGE_RESULT_OFF: return "copies from the disc to the FlippyDrive go through an SD card, and Disc copy staging is off";
+	case STAGE_RESULT_ROOM: return stage_why;
+	case STAGE_RESULT_BUSY: return "another copy from the disc to the FlippyDrive is running, try again when it is done";
 	case MC_RESULT_NO_BACKUP: return home_dev() < 0 ? "no writable device for the backup, so nothing was changed" :
 	                                                "could not make a backup of the old save, so nothing was changed";
 	case GBA_RESULT_INUSE: return "another transfer is changing this save, try again when it is done";
@@ -3131,6 +3143,9 @@ static const menu_option update_opts[] = {
 }, sectors_opts[] = {
 	{ 0, "auto", "Auto" }, { 8, "8", "8" }, { 16, "16", "16" }, { 32, "32", "32" }, { 64, "64", "64" }, { 128, "128", "128" },
 	{ 0, NULL, NULL }
+}, staging_opts[] = {
+	{ STAGE_AUTO, "auto", "Auto" }, { 1, DEVN_SDCARD_A, "SD card A" }, { 2, DEVN_SDCARD_B, "SD card B" },
+	{ 3, DEVN_SDCARD_SP2, "SP2 card" }, { STAGE_OFF, "off", "Off" }, { 0, NULL, NULL }
 };
 #define RECOMMENDED "Recommended: leave at default."
 typedef struct {
@@ -3168,6 +3183,7 @@ static const menu_item menu_items[] = {
 	{ "Margin digital", "screen", "digital_margin", "0 to 15 percent on each side on the digital AV port. X: test picture.", NULL, NULL, MENU_MARGIN, 0, &cfg.digital_margin },
 	{ "SD read size", "sdcard", "sectors", "Sectors read at once. Auto tries 64 and can fall back.", NULL, NULL, MENU_CHOICE, 0, &cfg.sd_sectors, sectors_opts },
 	{ "Disc drive", "disc", "enabled", "Original disc drive access.", "On: show the drive. Off: leave it alone.", NULL, MENU_BOOL, 0, &cfg.disc },
+	{ "Disc copy staging", "disc", "copy_staging", "Disc to FlippyDrive copies are read to this SD card first.", "Auto: the first SD card with room. Off: no such copies.", NULL, MENU_CHOICE, 0, &cfg.disc_staging, staging_opts },
 	{ "Remote pad", "security", "remote_pad", "Send controller input with SSH pad or FTP SITE PAD.", "On: allow network control. Off: local only.", RECOMMENDED, MENU_BOOL, 0, &cfg.remote_pad },
 };
 #define MENU_N ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
@@ -4211,6 +4227,7 @@ static void *background_thread(void *arg)
 	if (cfg.netbios && nb < 0) log_warn(LS_NETBIOS, "port 137 not available");
 	nbns_state = !cfg.netbios ? 0 : nb < 0 ? -1 : 1;
 	flippy_index_warm();
+	stage_cleanup();
 	u32 next_clock = 0, next_pcb = now_ms() + 600000;
 	while (!quitting) {
 		gba_retry_refresh();
@@ -4226,6 +4243,7 @@ static void *background_thread(void *arg)
 			next_clock = now_ms() + (clock_sync() ? 30 : 6 * 3600) * 1000u;   /* again in 30 s while offline */
 		if (tz_retry_at && (s32)(now_ms() - tz_retry_at) >= 0) tz_retry();      /* the time zone lookup failed: once a minute until it works */
 		update_poll();
+		stage_tick();                                    /* an SMB copy from the disc to the FlippyDrive: the move to the FlippyDrive */
 		if (pcb_due || (s32)(now_ms() - next_pcb) >= 0) {
 			pcb_due = 0;
 			pcb_run();

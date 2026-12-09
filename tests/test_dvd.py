@@ -18,10 +18,16 @@ def disc(game=b"GIKP70", title=b"Ikaruga", number=0, size=3 << 20):
     return bytes(d)
 
 class Server:
-    def __init__(self, drive=True, data=None, tree=False, wide=False, shared_bus=False, sd2=False, env_extra=None):
+    def __init__(self, drive=True, data=None, tree=False, wide=False, shared_bus=False, sd2=False, env_extra=None, ini=None, files=None):
         self.run = tempfile.mkdtemp(prefix="dvd.", dir=PARENT)
         os.makedirs(os.path.join(self.run, "flippyroot")); os.mkdir(os.path.join(self.run, "sda:"))
         if sd2: os.mkdir(os.path.join(self.run, "sd2:"))
+        if ini:
+            os.makedirs(os.path.join(self.run, "flippyroot", ".gcremote"))
+            open(os.path.join(self.run, "flippyroot", ".gcremote", "config.ini"), "w").write(ini)
+        for fname, content in (files or {}).items():
+            os.makedirs(os.path.dirname(os.path.join(self.run, fname)), exist_ok=True)
+            open(os.path.join(self.run, fname), "wb").write(content)
         if drive: open(os.path.join(self.run, "dvddrive"), "w").close()
         if data: open(os.path.join(self.run, "disc.iso"), "wb").write(data)
         if tree:
@@ -58,6 +64,12 @@ class Server:
         except subprocess.TimeoutExpired: self.p.kill()
         t = open(os.path.join(self.run, "server.log"), errors="replace").read()
         check("server clean", "Sanitizer" not in t and "runtime error" not in t, t[-400:])
+def until(cond, timeout):
+    deadline = time.monotonic() + timeout
+    while True:
+        if cond(): return True
+        if time.monotonic() >= deadline: return False
+        time.sleep(0.1)
 def ftp():
     f = ftplib.FTP(); f.connect("127.0.0.1", PORT, timeout=30); f.login("a", "b"); return f
 def ls(f, p):
@@ -102,17 +114,109 @@ try:
         check(f"{label}: signed SMB copy does not relay the ISO", all(0 < n < 64 * 1024 for n in transferred), transferred)
         if label == "disc to SD":
             check("disc to SD accepts the initial full batch", not s.logged("CopyChunk limits:"))
-    # The client opens its FlippyDrive destination before asking for offload,
-    # which would put the disc in its cooldown period for the SD test.
-    p, transferred = signed_copy(PORT + 3, disc_path, D.FLIPPY + r"\refused.iso")
-    refused = os.path.join(s.run, "flippyroot", "refused.iso")
-    check("disc to FlippyDrive fails without copying any data",
-          b"NT_STATUS_IO_DEVICE_ERROR" in p.stdout + p.stderr
-          and (not os.path.exists(refused) or os.path.getsize(refused) == 0)
+    # Disc to FlippyDrive goes through an SD card (Disc copy staging, auto): the disc is read to sdcard-a, then moved.
+    p, transferred = signed_copy(PORT + 3, disc_path, D.FLIPPY + r"\staged.iso")
+    staged = os.path.join(s.run, "flippyroot", "staged.iso")
+    check("disc to FlippyDrive over SMB goes through an SD card, byte equal",
+          p.returncode == 0 and until(lambda: os.path.exists(staged) and open(staged, "rb").read() == d, 15)
           and all(0 < n < 64 * 1024 for n in transferred), (p.stdout, p.stderr, transferred))
-    check("disc to FlippyDrive logs the workaround", s.logged("share a bus; copy to an SD card first"))
+    check("disc to FlippyDrive: the log names the SD card and the move",
+          s.logged("disc: copying /" + D.DISC + "/Ikaruga [GIKP70].iso to /" + D.FLIPPY + "/staged.iso through /" + D.SDCARD_A + " (16 MiB)")
+          and s.logged("disc: /" + D.FLIPPY + "/staged.iso copied (16 MiB in", timeout=5))
+    check("disc to FlippyDrive: no temp file left", until(lambda: not os.path.exists(os.path.join(s.run, "sda:", ".gcremote", "disc-copy.tmp")), 5))
     check("SMB logs when the client asks for offload", s.logged("requested resume key for a server-side copy")
           and s.logged("requested CopyChunk"))
+finally:
+    s.stop()
+
+# Disc copy staging: disc to FlippyDrive is read to an SD card first, then moved; the target is seen all the time
+DISCF = "/" + D.DISC + "/Ikaruga [GIKP70].iso"
+def temp_left(s, card="sda:"): return os.path.exists(os.path.join(s.run, card, ".gcremote", "disc-copy.tmp"))
+def flippy_file(s, name): return os.path.join(s.run, "flippyroot", name)
+def cpto(f, src, dst):
+    f.sendcmd("SITE CPFR " + src)
+    try: return f.sendcmd("SITE CPTO " + dst)
+    except ftplib.error_perm as e: return str(e)
+d = disc(size=8 << 20)
+s = Server(data=d, shared_bus=True, sd2=True, env_extra={"GCREMOTE_TEST_STAGE_MOVE_MS": "3000"},
+           files={os.path.join("sda:", ".gcremote", "disc-copy.tmp"): b"left over"})
+try:
+    check("staging: a temp file left from before is deleted at start",
+          s.logged(D.SDCARD_A + ": deleted /.gcremote/disc-copy.tmp, left by a disc copy that did not finish", timeout=4) and not temp_left(s))
+    check("staging: disc is ready", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+    p, transferred = signed_copy(PORT + 3, D.DISC + r"\Ikaruga [GIKP70].iso", D.FLIPPY + r"\staged.iso")
+    check("staging: the SMB copy is done", p.returncode == 0, p.stdout + p.stderr)
+    f = ftp()
+    check("staging: before the move the target is listed, as big as the disc", ls(f, "/" + D.FLIPPY).get("staged.iso") == len(d), ls(f, "/" + D.FLIPPY))
+    b = io.BytesIO(); f.retrbinary("RETR /" + D.FLIPPY + "/staged.iso", b.write)
+    check("staging: before the move the target is read from the SD card", b.getvalue() == d and temp_left(s)
+          and (not os.path.exists(flippy_file(s, "staged.iso")) or os.path.getsize(flippy_file(s, "staged.iso")) == 0))
+    check("staging: then it is moved to the FlippyDrive and the temp file goes",
+          until(lambda: not temp_left(s) and os.path.exists(flippy_file(s, "staged.iso")) and open(flippy_file(s, "staged.iso"), "rb").read() == d, 15))
+    check("staging: the move is logged", s.logged("disc: read to /" + D.SDCARD_A + "/.gcremote/disc-copy.tmp in")
+          and s.logged("disc: /" + D.FLIPPY + "/staged.iso copied (8 MiB in"))
+    check("staging: after the move the target is listed once, as big as the disc",
+          ls(f, "/" + D.FLIPPY).get("staged.iso") == len(d) and sum(1 for l in f.nlst("/" + D.FLIPPY) if l.endswith("staged.iso")) == 1)
+    r = cpto(f, DISCF, "/" + D.FLIPPY + "/ftp.iso")
+    check("staging: FTP SITE CPTO disc to FlippyDrive goes through an SD card", r.startswith("250") and not temp_left(s)
+          and open(flippy_file(s, "ftp.iso"), "rb").read() == d, r)
+    check("staging: FTP copy names the SD card", s.logged("disc: copying " + DISCF + " to /" + D.FLIPPY + "/ftp.iso through /" + D.SDCARD_A + " (8 MiB)"))
+    f.quit()
+finally:
+    s.stop()
+
+# taken away during the read (the disc goes): nothing is kept, the temp file goes
+s = Server(data=d, shared_bus=True, env_extra={"GCREMOTE_TEST_DISC_SLOW": "60"})
+try:
+    check("staging: disc is ready (slow)", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+    f = ftp()
+    import threading
+    out = {}
+    th = threading.Thread(target=lambda: out.update(r=cpto(f, DISCF, "/" + D.FLIPPY + "/cut.iso"))); th.start()
+    check("staging: the slow copy reads to the SD card", until(lambda: temp_left(s), 8))
+    os.remove(os.path.join(s.run, "disc.iso"))
+    th.join(60)
+    check("staging: a copy that fails during the read keeps nothing", out.get("r", "").startswith("550") and not temp_left(s)
+          and not os.path.exists(flippy_file(s, "cut.iso")) and "cut.iso" not in ls(f, "/" + D.FLIPPY), (out, os.listdir(os.path.join(s.run, "flippyroot"))))
+    f.quit()
+finally:
+    s.stop()
+
+# no room, setting off, a chosen card
+for label, kw, smb_status, why in (
+    ("no room", dict(sd2=True, files={"sda.free": b"1000", "sd2.free": b"1000"}), b"NT_STATUS_DISK_FULL",
+     "no SD card has room to read the disc to first (8 MiB needed)"),
+    ("off", dict(sd2=True, ini="[disc]\ncopy_staging = off\n"), b"NT_STATUS_IO_DEVICE_ERROR",
+     "copies from the disc to the FlippyDrive go through an SD card, and Disc copy staging is off"),
+    ("chosen card missing", dict(ini="[disc]\ncopy_staging = sdcard-sp2\n"), b"NT_STATUS_DISK_FULL",
+     "/" + D.SDCARD_SP2 + " is not there to read the disc to first"),
+    ("chosen card full", dict(sd2=True, ini="[disc]\ncopy_staging = sdcard-sp2\n", files={"sd2.free": b"1000"}), b"NT_STATUS_DISK_FULL",
+     "not enough room on /" + D.SDCARD_SP2 + " to read the disc to first (8 MiB needed)"),
+):
+    s = Server(data=d, shared_bus=True, **kw)
+    try:
+        check("staging %s: disc is ready" % label, s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+        p, transferred = signed_copy(PORT + 3, D.DISC + r"\Ikaruga [GIKP70].iso", D.FLIPPY + r"\refused.iso")
+        check("staging %s: the SMB copy is refused before any data" % label, smb_status in p.stdout + p.stderr
+              and (not os.path.exists(flippy_file(s, "refused.iso")) or os.path.getsize(flippy_file(s, "refused.iso")) == 0)
+              and all(0 < n < 64 * 1024 for n in transferred), (p.stdout, p.stderr, transferred))
+        check("staging %s: the log says why" % label, s.logged("copy /" + D.DISC + "/Ikaruga [GIKP70].iso -> /" + D.FLIPPY + "/refused.iso refused: " + why), why)
+        f = ftp()
+        r = cpto(f, DISCF, "/" + D.FLIPPY + "/refused2.iso")
+        check("staging %s: FTP SITE CPTO says why" % label, r.startswith("550") and why in r, r)
+        check("staging %s: nothing left behind" % label, not temp_left(s) and not temp_left(s, "sd2:") and not os.path.exists(flippy_file(s, "refused2.iso")))
+        f.quit()
+    finally:
+        s.stop()
+
+s = Server(data=d, shared_bus=True, sd2=True, ini="[disc]\ncopy_staging = sdcard-sp2\n", files={"sda.free": b"1000"})
+try:
+    check("staging chosen card: disc is ready", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+    f = ftp()
+    r = cpto(f, DISCF, "/" + D.FLIPPY + "/sp2.iso")
+    check("staging chosen card: goes through that card", r.startswith("250") and open(flippy_file(s, "sp2.iso"), "rb").read() == d
+          and s.logged(" through /" + D.SDCARD_SP2 + " (8 MiB)") and not temp_left(s, "sd2:"), r)
+    f.quit()
 finally:
     s.stop()
 

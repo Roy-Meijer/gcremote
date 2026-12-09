@@ -436,6 +436,9 @@ static void conf_load(const char *text)
 		else if (isdigit((unsigned char)v[0]) && atoi(v) > 0) cfg.save_keep = atoi(v);
 	}
 	B("disc", "enabled", disc);
+	if (!ini_get(text, "disc", "copy_staging", v, sizeof(v)))
+		cfg.disc_staging = !strcasecmp(v, "off") ? STAGE_OFF : !strcasecmp(v, DEVN_SDCARD_A) ? 1 : !strcasecmp(v, DEVN_SDCARD_B) ? 2 :
+		                   !strcasecmp(v, DEVN_SDCARD_SP2) ? 3 : STAGE_AUTO;
 	if (!ini_get(text, "sdcard", "sectors", v, sizeof(v))) {
 		int n = atoi(v);
 		if (!strcasecmp(v, "auto") || n == 8 || n == 16 || n == 32 || n == 64 || n == 128) cfg.sd_sectors = n;

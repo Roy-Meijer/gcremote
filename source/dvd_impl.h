@@ -135,6 +135,7 @@ static int dvd_hw_read(void *buf, u32 len, u64 off)
 	static u32 last;                                         /* tests: a drive that spins up when it was idle for 2 s takes that long */
 	if (getenv("GCREMOTE_TEST_DISC_MS") && (!last || (int)(now_ms() - last) > 2000))
 		for (int ms = atoi(getenv("GCREMOTE_TEST_DISC_MS")); ms > 0; ms -= 10) { usleep(10000); smb_wait_tick(); }
+	if (getenv("GCREMOTE_TEST_DISC_SLOW")) usleep(atoi(getenv("GCREMOTE_TEST_DISC_SLOW")) * 1000);   /* tests: each read takes this long */
 	last = now_ms() | 1;
 	FILE *f = fopen("disc.iso", "rb");
 	if (!f) return -1;
