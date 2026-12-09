@@ -46,6 +46,8 @@ jobs:
             # and counts the commits for its version string; a submodule has no .git folder)
             OGC=$(git rev-parse HEAD:lib/libogc2)
             git clone -q https://github.com/extremscorner/libogc2 /tmp/libogc2 && git -C /tmp/libogc2 checkout -q $OGC
+            # our patches on top of it (tools/patches/README.md); a patch that no longer applies stops the build
+            for p in tools/patches/libogc2-*.patch; do git -C /tmp/libogc2 apply --whitespace=nowarn "$PWD/$p" || { echo "$p does not apply"; exit 1; }; done
             make -C /tmp/libogc2 -j$(nproc) install > /tmp/libogc2.log 2>&1 || { tail -40 /tmp/libogc2.log; exit 1; }
             echo "libogc2 $(git -C /tmp/libogc2 describe --always) ($(git -C /tmp/libogc2 rev-list --count HEAD) commits) built and installed"
             rm -f gcremote.dol gcremote.elf

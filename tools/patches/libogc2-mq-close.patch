@@ -1,0 +1,52 @@
+From: Roy Meijer
+Subject: libogc2: a closed message box must not be found while its buffers are freed
+
+Fixes a crash (DSI in __lwp_queue_get) seen when a connection gets a FIN and then a reset: lwIP's err_tcp posts to the
+receive mailbox of a netconn while netconn_recv is closing it.
+
+ 1. MQ_Close takes the id out of the table before the message buffers are freed, so a send in that gap fails cleanly.
+ 2. netconn_recv clears conn->recvmbox before it closes the mailbox (netconn_delete already does it in that order).
+
+Apply on libogc2 commit 831e0ba with: git apply tools/patches/libogc2-mq-close.patch
+---
+diff --git a/libogc/message.c b/libogc/message.c
+index e01d3af..dffee10 100644
+--- a/libogc/message.c
++++ b/libogc/message.c
+@@ -168,10 +168,12 @@ s32 MQ_Close(mqbox_t mqbox)
+ 	mbox = __lwp_mqbox_open(mqbox);
+ 	if(!mbox) return EINVAL;
+ 
++	/* take the id out of the table first: a send that comes in while the message buffers are being freed must find no box */
++	__lwp_objmgr_close(&_lwp_mqbox_objects,&mbox->object);
+ 	__lwpmq_close(&mbox->mqueue,LWP_MQ_STATUS_DELETED);
+ 	__lwp_thread_dispatchenable();
+ 
+-	__lwp_mqbox_free(mbox);
++	__lwp_objmgr_free(&_lwp_mqbox_objects,&mbox->object);
+ 	return 0;
+ }
+ 
+diff --git a/lwip/network.c b/lwip/network.c
+index b33d34f..8e736ff 100644
+--- a/lwip/network.c
++++ b/lwip/network.c
+@@ -515,6 +515,7 @@ static struct netbuf* netconn_recv(struct netconn *conn)
+ 	struct pbuf *p;
+ 	struct timespec tb;
+ 	u16 len;
++	sys_mbox mbox;
+ 
+ 	if(conn==NULL) return NULL;
+ 	if(conn->recvmbox==SYS_MBOX_NULL) {
+@@ -547,8 +548,9 @@ static struct netbuf* netconn_recv(struct netconn *conn)
+ 		
+ 		if(p==NULL) {
+ 			memp_free(MEMP_NETBUF,buf);
+-			MQ_Close(conn->recvmbox);
++			mbox = conn->recvmbox;
+ 			conn->recvmbox = SYS_MBOX_NULL;
++			MQ_Close(mbox);
+ 			return NULL;
+ 		}
+ 
