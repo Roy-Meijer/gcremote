@@ -370,10 +370,7 @@ SSH is a way to talk to the console by typing commands, safely. You do not need 
 
 ### At start
 
-- **Hold B while starting.** gcremote then checks only the device it started from, and leaves the other
-  card slots alone. Use this if the console freezes at `Checking <device>`. The TV says `started with B held`
-  in the log. gcremote uses your existing settings but does not create new ones in this mode. Start normally again afterwards.
-- **Press B while it says `Checking <device>`** to skip that one device. A device that does not answer is
+- **A device that does not answer** while it says `Checking <device>` is given up after a few seconds and
   left alone until the next start.
 - **Press START** to leave back to your loader.
 

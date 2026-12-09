@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09i"
+#define BUILD         "2026-12-09j"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -4429,8 +4429,7 @@ static void *background_thread(void *arg)
 #ifndef GCREMOTE_HOST
 /* The first look at the devices, one device at a time on a helper thread, so a device that never answers cannot stop
  * the start (a console without a FlippyDrive froze on "Checking storage devices", 8 Dec 2026). The TV names the device
- * being checked and keeps drawing; one that does not answer in time is skipped for this run. B skips the device being
- * checked, START leaves; B held while gcremote starts checks only the device it was started from.
+ * being checked and keeps drawing; one that does not answer in time is skipped for this run. START leaves.
  *
  * A skipped check may still run: its thread is let go (detached, its stack stays), the device and every other device
  * on the same bus are marked dead (nothing touches them again, not even the rescan), and when the check ends by itself
@@ -4515,26 +4514,18 @@ static void probe_devices_guarded(void)
 {
 	dvmRegisterFsDriver(&g_vfatFsDriver);
 	dvmRegisterFsDriver(&g_exfatFsDriver);
-	PAD_ScanPads();
-	int safe = (PAD_ButtonsHeld(0) & PAD_BUTTON_B) != 0;
+	PAD_ScanPads();                                      /* so a button already held at start is not taken for a new press */
 	int bus_dead[5] = { 0 };
 	static char status[64];
-	if (safe) {
-		log_info(LS_GCREMOTE, "started with B held, only the start device is checked");
-		probe_incomplete = 1;
-		for (int i = 0; i < NDEV; i++)                    /* what is not checked is not touched later either */
-			if (i != launch_dev && devices[i].kind != DEV_GBA && devices[i].kind != DEV_DVD) dev_dead[i] = 1;
-	}
 	for (int pass = 0; pass < 2; pass++)                 /* FlippyDrive and SD cards first, then memory cards (probe_block needs them in that order) */
 		for (int i = 0; i < NDEV; i++) {
 			int kind = devices[i].kind;
 			if (pass == 0 ? !(kind == DEV_FLIPPY || kind == DEV_FAT) : kind != DEV_MEMCARD) continue;
-			if (safe && i != launch_dev) continue;
 			if (bus_dead[probe_bus(i)]) { dev_dead[i] = 1; probe_incomplete = 1; continue; }
 			serial1_check();
 			if (dev_dead[i]) { probe_incomplete = 1; continue; }   /* serial port 1 keeps interrupting (serial1_check) */
 			if (i != 0 && probe_block(i)) continue;
-			snprintf(status, sizeof(status), "Checking %s  B:skip", devices[i].folder);
+			snprintf(status, sizeof(status), "Checking %s", devices[i].folder);
 			status_text = status;
 			draw_screen();
 			atomic_store(&probe_res[i], 0);
@@ -4558,14 +4549,14 @@ static void probe_devices_guarded(void)
 				u32 down = PAD_ButtonsDown(0);
 				if (down & PAD_BUTTON_START) probe_leave(i);
 				u32 el = now_ms() - t0;
-				if ((down & PAD_BUTTON_B) || el > limit) {
+				if (el > limit) {
 					int expect = 0;
 					if (atomic_compare_exchange_strong(&probe_res[i], &expect, 3)) { skipped = 1; break; }
 					break;                                /* it ended just now */
 				}
 				if (el / 1000 != shown) {
 					shown = el / 1000;
-					snprintf(status, sizeof(status), "Checking %s %us  B:skip", devices[i].folder, (unsigned)shown);
+					snprintf(status, sizeof(status), "Checking %s %us", devices[i].folder, (unsigned)shown);
 					draw_screen();
 				} else maybe_draw();
 			}
