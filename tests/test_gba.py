@@ -306,6 +306,8 @@ check("eeprom: without a backup it is 512 bytes", until(lambda: save_size(ff) ==
 eep = bytes((i * 11 + 3) & 0xFF for i in range(0x2000))
 ff.storbinary("STOR " + SAV, io.BytesIO(eep))
 check("eeprom: a save of 8 KiB written to it sets the size and is written", save_size(ff) == 0x2000 and open(os.path.join(r, "gba.sav"), "rb").read() == eep and "save size 8192" in "\n".join(cable_log(r)), (save_size(ff), cable_log(r)[-6:]))
+# the backup of the first upload holds the old save at the old size (512 bytes): the size hint comes from the backup of the next change, which is at 8 KiB
+ff.storbinary("STOR " + SAV, io.BytesIO(bytes((i * 5 + 9) & 0xFF for i in range(0x2000))))
 os.remove(os.path.join(r, "gba.rom")); os.remove(os.path.join(r, "gba.eepsize")); put(r, "gba.sav", bytes(0x2000))
 check("eeprom: out", until(lambda: save_size(ff) is None, 12), save_size(ff))
 put(r, "gba.rom", rom)
@@ -377,6 +379,22 @@ os.remove(os.path.join(r, "sda.free"))
 check("insert: no room: a copy still reads it", get(ff, ROMF) == rom and dumps() == 1, cable_log(r)[-4:])
 stop(r, pr, ff)
 
+# an EEPROM of unclear size (really 512 bytes) gets a save of 8 KiB that is refused or fails to write: the believed size stays 512 bytes
+r, pr, ff = start(200, 300)
+old512 = bytes((i * 7 + 5) & 0xFF for i in range(0x200))
+put(r, "gba.unclear", b""); put(r, "gba.sav", old512); put(r, "gba.rom", rom)
+check("eeprom, failed write: it is 512 bytes", until(lambda: save_size(ff) == 0x200, 12), save_size(ff))
+put(r, "gba.failwrite", b"1\n")
+try: ff.storbinary("STOR " + SAV, io.BytesIO(eep)); err = None
+except ftplib.all_errors as e: err = str(e)
+cl = "\n".join(cable_log(r))
+check("eeprom, failed write: the upload fails", err is not None, err)
+check("eeprom, failed write: the size was named only for the write, and 512 bytes again after it", cl.count("save size 8192") == 1 and cl.rstrip().split("save size ")[-1].split()[0] == "512", cable_log(r)[-8:])
+check("eeprom, failed write: still 512 bytes, the old save is back", save_size(ff) == 0x200 and open(os.path.join(r, "gba.sav"), "rb").read() == old512, (save_size(ff), os.path.getsize(os.path.join(r, "gba.sav"))))
+bk = os.path.join(r, "flippyroot", ".gcremote", "backups", "gba")
+check("eeprom, failed write: the backup is of the old 512 bytes", os.path.isdir(bk) and [open(os.path.join(bk, n), "rb").read() for n in os.listdir(bk)] == [old512], os.listdir(bk) if os.path.isdir(bk) else None)
+stop(r, pr, ff)
+
 # the disc holds the shared bus (a disc image is being read: every FlippyDrive call answers busy): the backup of an old save and
 # the ROM cache go to an SD card that has room; without one the refusal says that the FlippyDrive is busy
 def busy_start(sd_free=None):
@@ -424,6 +442,19 @@ for room in (None, 1000):
     try: held[0].close()
     except Exception: pass
     stop(r, pr, ff)
+
+# the backup cannot be made (the FlippyDrive is busy with the disc, no SD card has room): an upload of the other size is refused and the size stays
+r, pr, ff, held = busy_start(1000)
+put(r, "gba.unclear", b""); put(r, "gba.sav", old512); put(r, "gba.rom", rom)
+check("eeprom, refused: it is 512 bytes", until(lambda: save_size(ff) == 0x200, 12), save_size(ff))
+try: ff.storbinary("STOR " + SAV, io.BytesIO(eep)); err = None
+except ftplib.all_errors as e: err = str(e)
+check("eeprom, refused: the upload is refused for the busy FlippyDrive", err is not None and "busy reading the disc" in err, err)
+check("eeprom, refused: the size was never named, it stays 512 bytes", "save size" not in "\n".join(cable_log(r)) and save_size(ff) == 0x200 and open(os.path.join(r, "gba.sav"), "rb").read() == old512, cable_log(r)[-6:])
+held[1].close()
+try: held[0].close()
+except Exception: pass
+stop(r, pr, ff)
 
 # SMB requests that wait for the cable get an interim response (STATUS_PENDING); the final reply has the same async id
 def pending(heads, command):
