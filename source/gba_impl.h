@@ -912,6 +912,7 @@ static int gba_request_ex(int op, u8 *buf, u32 size, int change)
 			continue;                                                    /* the worker took it just now */
 		}
 		usleep(20000);
+		smb_wait_tick();
 	}
 	int r = gba_req.result;
 	gba_req.state = 0;
@@ -931,6 +932,7 @@ static int gba_change_request(int op, u8 *buf, u32 size)
 		if (r == GBA_RESULT_NOTSENT && op != GREQ_SAVE_WRITE && op != GREQ_SAVE_CLEAR && ++notsent < 3) continue;   /* reading is harmless to repeat */
 		if (r != GBA_RESULT_BUSY || now_ms() - t0 > 1800000) return r;
 		usleep(100000);
+		smb_wait_tick();
 	}
 }
 
@@ -1083,6 +1085,7 @@ static int gb_read_live(void *buf, u32 len, u32 off)
 		if (r < 0 && (!gbpl_cart_inserted() || ++starting > 100)) return -1;
 		ST_UNLOCK();
 		usleep(50000);
+		smb_wait_tick();
 		ST_LOCK();
 		if (r < 0) continue;
 		if (gb_st.have != seen) { seen = gb_st.have; still = 0; }
@@ -1117,6 +1120,7 @@ static int gba_read_ram(void *buf, u32 len, u32 off)
 		}
 		ST_UNLOCK();
 		usleep(20000);
+		smb_wait_tick();
 		ST_LOCK();
 		if (gba_dumped != seen || gba_changing) { seen = gba_dumped; still = 0; }
 		else if (++still > 6000) return -1;                      /* 2 minutes without progress */
@@ -1147,6 +1151,7 @@ static int gba_read(vfile *vf, void *buf, u32 len, u32 off)
 		u32 seen = gba_dumped, still = 0;
 		while ((gba_want_dump || gba_dumping) && gba_dumped < off + len && still < 6000) {   /* 2 minutes without progress: give up */
 			usleep(20000);
+			smb_wait_tick();
 			if (gba_dumped != seen || gba_changing) { seen = gba_dumped; still = 0; } else still++;      /* a save change holds the dump back: that is not a stall */
 		}
 		ST_LOCK();

@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09b"
+#define BUILD         "2026-12-09c"
 #define VERSION       "1.0"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -1322,6 +1322,9 @@ static int mc_listdir(int dev, dirlist *dl);
 static int dvd_listdir(dirlist *dl);
 static int gba_listdir(dirlist *dl);
 static int vmc_listdir(int dev, const char *raw, dirlist *dl);
+/* a slow wait (the disc spinning up, a cartridge being read, a long copy) on the thread that serves a request: the SMB
+ * server tells its client the request is still being worked on (smb_impl.h); a no-op on every other thread */
+static void smb_wait_tick(void);
 
 #include "flippy_index_impl.h"
 

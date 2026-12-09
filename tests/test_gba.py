@@ -3,7 +3,7 @@
 usage: test_gba.py <host binary> <parent dir>"""
 import ftplib, io, os, subprocess, sys, tempfile, time
 from pathlib import Path
-from smb_copy import signed_copy
+from smb_copy import signed_copy, watched_smbclient
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 passes, fails = 0, []
@@ -375,6 +375,32 @@ check("insert: no room: not read, the log says why", dumps() == 0 and
       (D.GBALINK_FMT % 2) + ": TESTGAME [ATSE01] not read on insertion: not enough room on /" + D.SDCARD_A + " (1 MiB needed)" in slog(), (cable_log(r)[-4:], slog()[-600:]))
 os.remove(os.path.join(r, "sda.free"))
 check("insert: no room: a copy still reads it", get(ff, ROMF) == rom and dumps() == 1, cable_log(r)[-4:])
+stop(r, pr, ff)
+
+# SMB requests that wait for the cable get an interim response (STATUS_PENDING); the final reply has the same async id
+def pending(heads, command):
+    pend = [h for h in heads if h["status"] == 0x103 and h["command"] == command and h["async"]]
+    final = [h for h in heads if h["status"] != 0x103 and any(h["mid"] == p["mid"] for p in pend)]
+    return pend and final and all(f["status"] == 0 and f["async"] == p["async"] for p in pend for f in final if f["mid"] == p["mid"])
+r, pr, ff = start_env({"GCREMOTE_TEST_GBA_SLOW": "8"})                       # 1 MB in about 8 s
+ins_cache = Path(r, "flippyroot", ".gcremote", "gba")
+put(r, "gba.sav", save); put(r, "gba.rom", rom)
+until(lambda: dumps() == 1, 12)
+out = os.path.join(r, "interim.gba")
+res, heads = watched_smbclient(PORT + 3, 'get "gbalink-2\\TESTGAME [ATSE01].gba" "%s"' % out)
+check("interim: an SMB copy of a ROM being read gets the right data", res.returncode == 0 and Path(out).read_bytes() == rom, res.stdout + res.stderr)
+check("interim: the READ waiting for the cable gets STATUS_PENDING, the final reply the same async id", pending(heads, 8), [h for h in heads if h["async"]])
+os.remove(os.path.join(r, "gba.rom"))
+check("interim: out", until(lambda: folder(ff) == ["gba_bios.bin"], 8), folder(ff))
+for n in ins_rom(): os.remove(ins_cache / n)
+put(r, "gba.rom", rom)
+until(lambda: dumps() == 2, 12)
+res, heads = watched_smbclient(PORT + 3, 'scopy "gbalink-2\\TESTGAME [ATSE01].gba" "%s\\interim.gba"' % D.SDCARD_A)
+check("interim: a server-side copy of a ROM being read gets the right data",
+      res.returncode == 0 and Path(r, "sda:", "interim.gba").read_bytes() == rom, res.stdout + res.stderr)
+check("interim: the CopyChunk waiting for the cable gets STATUS_PENDING, the final reply the same async id", pending(heads, 11), [h for h in heads if h["async"]])
+res, heads = watched_smbclient(PORT + 3, 'get "gbalink-2\\TESTGAME [ATSE01].gba" "%s"' % out)
+check("interim: a ROM read from the cache gets no STATUS_PENDING", res.returncode == 0 and not [h for h in heads if h["status"] == 0x103], heads)
 stop(r, pr, ff)
 
 print("\ngba: %d passed, %d failed" % (passes, len(fails)))

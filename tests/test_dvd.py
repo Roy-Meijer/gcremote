@@ -2,7 +2,7 @@
 """Disc drive tests (fake drive: "dvddrive" and "disc.iso" in the run dir). usage: test_dvd.py <host binary> <parent dir>"""
 import devnames as D
 import ftplib, io, os, random, subprocess, sys, tempfile, time
-from smb_copy import signed_copy
+from smb_copy import signed_copy, watched_smbclient
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 passes, fails = 0, []
@@ -18,7 +18,7 @@ def disc(game=b"GIKP70", title=b"Ikaruga", number=0, size=3 << 20):
     return bytes(d)
 
 class Server:
-    def __init__(self, drive=True, data=None, tree=False, wide=False, shared_bus=False, sd2=False):
+    def __init__(self, drive=True, data=None, tree=False, wide=False, shared_bus=False, sd2=False, env_extra=None):
         self.run = tempfile.mkdtemp(prefix="dvd.", dir=PARENT)
         os.makedirs(os.path.join(self.run, "flippyroot")); os.mkdir(os.path.join(self.run, "sda:"))
         if sd2: os.mkdir(os.path.join(self.run, "sd2:"))
@@ -40,6 +40,7 @@ class Server:
             env["GCREMOTE_TEST_FLIPPY_AUTOCLOSE"] = "1"
         if shared_bus:
             env["GCREMOTE_TEST_DISC_BUS"] = "1"
+        env.update(env_extra or {})
         self.p = subprocess.Popen([BIN], cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT, env=env)
         time.sleep(2.5)
     def logged(self, line, timeout=0, count=1):
@@ -112,6 +113,31 @@ try:
     check("disc to FlippyDrive logs the workaround", s.logged("share a bus; copy to an SD card first"))
     check("SMB logs when the client asks for offload", s.logged("requested resume key for a server-side copy")
           and s.logged("requested CopyChunk"))
+finally:
+    s.stop()
+
+# A read that has to wait for the disc to spin up gets an interim response (STATUS_PENDING), and the
+# final reply carries the same async id. A quick read gets none.
+d = disc()
+s = Server(data=d, env_extra={"GCREMOTE_TEST_DISC_MS": "1500"})
+try:
+    check("interim: disc is ready", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+    time.sleep(2.5)
+    out = os.path.join(s.run, "interim.iso")
+    r, heads = watched_smbclient(PORT + 3, 'get "%s\\Ikaruga [GIKP70].iso" "%s"' % (D.DISC, out))
+    check("interim: the slow SMB read gets the right data", r.returncode == 0 and os.path.exists(out)
+          and open(out, "rb").read() == d, r.stdout + r.stderr)
+    pend = [h for h in heads if h["status"] == 0x103]
+    # The open already reads the disc header, so the wait can fall on the CREATE or on the first READ.
+    check("interim: the request waiting for the spin-up gets STATUS_PENDING with an async id",
+          any(h["command"] in (5, 8) and h["async"] for h in pend), pend)
+    final = [h for h in heads for p in pend if h["mid"] == p["mid"] and h["status"] != 0x103]
+    check("interim: the final reply has the same async id and succeeds",
+          len(pend) >= 1 and all(f["status"] == 0 and f["async"] == p["async"]
+                                 for p in pend for f in final if f["mid"] == p["mid"]) and final, (pend, final))
+    r, heads = watched_smbclient(PORT + 3, 'get "%s\\Ikaruga [GIKP70].iso" "%s"' % (D.DISC, out))
+    check("interim: a read with the disc spinning gets no STATUS_PENDING",
+          r.returncode == 0 and not [h for h in heads if h["status"] == 0x103], heads)
 finally:
     s.stop()
 

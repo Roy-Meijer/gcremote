@@ -132,6 +132,10 @@ static int di_flippy_ok(void)
 
 static int dvd_hw_read(void *buf, u32 len, u64 off)
 {
+	static u32 last;                                         /* tests: a drive that spins up when it was idle for 2 s takes that long */
+	if (getenv("GCREMOTE_TEST_DISC_MS") && (!last || (int)(now_ms() - last) > 2000))
+		for (int ms = atoi(getenv("GCREMOTE_TEST_DISC_MS")); ms > 0; ms -= 10) { usleep(10000); smb_wait_tick(); }
+	last = now_ms() | 1;
 	FILE *f = fopen("disc.iso", "rb");
 	if (!f) return -1;
 	memset(buf, 0, len);
@@ -173,7 +177,7 @@ static void drive_reset(void)
 	*pi_reset = (v & ~4) | 1;
 	udelay(12);
 	*pi_reset = v | 5;
-	usleep(1150000);
+	for (int i = 0; i < 23; i++) { usleep(50000); smb_wait_tick(); }
 	di_reg[DI_SR] = DI_INTS;
 	dvd_ready = 0;
 }
@@ -202,7 +206,7 @@ static int di_run(u32 cr, u32 timeout_ms)
 			}
 			return -1;
 		}
-		if (ms >= 2) usleep(1000);
+		if (ms >= 2) { usleep(1000); smb_wait_tick(); }       /* a spin-up takes seconds: an SMB client is told it still runs */
 	}
 	return di_reg[DI_SR] & 4 ? 1 : 0;
 }
@@ -322,7 +326,7 @@ static int di_to_flippy(void)
 		 * drive gets a moment after the handover, then its motor is stopped, and the FlippyDrive takes over a
 		 * still drive. */
 		u32 since = di_stamp() - di_entered;
-		if (since < DI_SETTLE_MS) usleep((DI_SETTLE_MS - since) * 1000);
+		while (since < DI_SETTLE_MS) { usleep(50000); smb_wait_tick(); since = di_stamp() - di_entered; }
 		if (!dvd_dead && di_motor && di_stamp() - di_motor_at < 90000 && !(di_reg[DI_CR] & 1)) {
 			if (di_imm(0xE3000000, 0, 0, NULL, 15000) > 0) di_error();   /* no disc or lid open: the error is read and cleared */
 			dvd_ready = 0;
@@ -416,9 +420,10 @@ static int dvd_start(void)
 		}
 		u32 e = di_error(), code = e & 0xFFFFFF;
 		/* after a disc swap the drive says "disc changed", then "becoming ready" while it spins up: wait for it */
-		if ((code == 0x062800 || code == 0x020401) && diff_msec(settle_t0, gettime()) < 15000) { tries--; usleep(500000); continue; }
+		if ((code == 0x062800 || code == 0x020401) && diff_msec(settle_t0, gettime()) < 15000) { tries--; usleep(500000); smb_wait_tick(); continue; }
 		if (tries == 2 || (e >> 24) == 1 || (e >> 24) == 3) { dvd_complain("reading the disc ID", e); break; }
 		usleep(500000);
+		smb_wait_tick();
 	}
 	/* Right after a handover the FlippyDrive may take a read of the disc start for a game booting and
 	 * patch the boot code in it (seen on real hardware). After the small read elsewhere above it does

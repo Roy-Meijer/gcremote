@@ -157,6 +157,58 @@ static int smb_fail(struct smb2_context *smb2, int cmd, uint32_t status)
 	return 1;
 }
 
+/* Interim answers (STATUS_PENDING, MS-SMB2 3.3.4.2): a request that waits for a cartridge, the disc or a long copy
+ * gets one after SMB_PENDING_MS, so the client knows it is being worked on and keeps waiting (Windows gives up on a
+ * connection whose request has no answer for about 60 s). The handlers run on the one SMB thread and block there,
+ * so the slow waits call smb_wait_tick (main.c) and it sends the answer from that same thread. libsmb2 keeps the
+ * request on its wait queue and marks the final answer async (smb2_correlate_reply). Not for a request inside a
+ * compound. libsmb2's own writer is used to send it at once: it is not in the public header, but exported. */
+#ifndef SMB_PENDING_MS
+#define SMB_PENDING_MS 1000
+#endif
+int smb2_write_to_socket(struct smb2_context *smb2);
+static struct {
+	int on, sent;
+	struct smb2_context *ctx;
+	u64 mid;
+	int cmd;
+	u32 t0, flushed;
+	lwp_t th;
+} smb_wait;
+
+static void smb_wait_begin(struct smb2_context *ctx, int cmd)
+{
+	smb_wait.on = 0;
+	if (smb2_pdu_is_compound(ctx)) return;
+	smb_wait.ctx = ctx;
+	smb_wait.mid = smb2_get_last_request_message_id(ctx);
+	smb_wait.cmd = cmd;
+	smb_wait.t0 = now_ms();
+	smb_wait.sent = 0;
+	smb_wait.th = LWP_GetSelf();
+	smb_wait.on = 1;
+}
+
+static void smb_wait_end(void) { smb_wait.on = 0; }
+
+static void smb_wait_tick(void)
+{
+	if (!smb_wait.on || LWP_GetSelf() != smb_wait.th) return;
+	u32 now = now_ms();
+	if (!smb_wait.sent) {
+		if (now - smb_wait.t0 < SMB_PENDING_MS) return;
+		smb_wait.sent = 1;
+		struct smb2_error_reply err;
+		memset(&err, 0, sizeof(err));
+		struct smb2_pdu *pdu = smb2_cmd_error_reply_async(smb_wait.ctx, &err, smb_wait.cmd, SMB2_STATUS_PENDING, NULL, NULL);
+		if (!pdu) { smb_wait.on = 0; return; }
+		smb2_set_pdu_message_id(smb_wait.ctx, pdu, smb_wait.mid);
+		smb2_queue_pdu(smb_wait.ctx, pdu);
+	} else if (now - smb_wait.flushed < 100) return;
+	smb_wait.flushed = now;
+	if (smb2_write_to_socket(smb_wait.ctx) < 0) smb_wait.on = 0;   /* written again at the next tick until the socket took it; a broken connection is found by the server loop */
+}
+
 static uint32_t smb_status(int r)
 {
 	switch (r) {
@@ -788,7 +840,7 @@ static int smb_dir_fixed(int cls)
 	return 0;
 }
 
-static int smb_query_dir(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_query_directory_request *req, struct smb2_query_directory_reply *rep)
+static int smb_query_dir_run(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_query_directory_request *req, struct smb2_query_directory_reply *rep)
 {
 	smb_open *h = smb_handle(smb2, req->file_id);
 	if (!h) return smb_fail(smb2, SMB2_QUERY_DIRECTORY, SMB2_STATUS_FILE_CLOSED);
@@ -1292,6 +1344,7 @@ static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_req
 			if ((u64)target + part > dst->size) dst->size = (u64)target + part;
 			xfer_touch(src->xfer);
 			xfer_touch(dst->xfer);
+			smb_wait_tick();
 		}
 		part = 0;
 	}
@@ -1360,24 +1413,29 @@ static int smb_ioctl_run(struct smb2_server *srv, struct smb2_context *smb2, str
  * automatic update away (update_busy): the restart would drop a card or save held in RAM until the handle is closed */
 static void smb_op_begin(void) { atomic_fetch_add(&smb_ops, 1); smb_last_op = now_ms() | 1; }
 static void smb_op_end(void) { smb_last_op = now_ms() | 1; atomic_fetch_sub(&smb_ops, 1); }
+static void smb_op_begin_cmd(struct smb2_context *smb2, int cmd) { smb_op_begin(); smb_wait_begin(smb2, cmd); }
+static void smb_op_end_cmd(void) { smb_wait_end(); smb_op_end(); }
 static int smb_ioctl(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_ioctl_request *req, struct smb2_ioctl_reply *rep)
-{ smb_op_begin(); int r = smb_ioctl_run(srv, smb2, req, rep); smb_op_end(); return r; }
+{ smb_op_begin_cmd(smb2, SMB2_IOCTL); int r = smb_ioctl_run(srv, smb2, req, rep); smb_op_end_cmd(); return r; }
 static int smb_create(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_create_request *req, struct smb2_create_reply *rep)
-{ smb_op_begin(); int r = smb_create_run(srv, smb2, req, rep); smb_op_end(); return r; }
+{ smb_op_begin_cmd(smb2, SMB2_CREATE); int r = smb_create_run(srv, smb2, req, rep); smb_op_end_cmd(); return r; }
 static int smb_close(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_close_request *req, struct smb2_close_reply *rep)
-{ smb_op_begin(); int r = smb_close_run(srv, smb2, req, rep); smb_op_end(); return r; }
+{ smb_op_begin_cmd(smb2, SMB2_CLOSE); int r = smb_close_run(srv, smb2, req, rep); smb_op_end_cmd(); return r; }
 static int smb_read(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_read_request *req, struct smb2_read_reply *rep)
-{ smb_op_begin(); int r = smb_read_run(srv, smb2, req, rep); smb_op_end(); return r; }
+{ smb_op_begin_cmd(smb2, SMB2_READ); int r = smb_read_run(srv, smb2, req, rep); smb_op_end_cmd(); return r; }
 static int smb_write(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_write_request *req, struct smb2_write_reply *rep)
 {
-	smb_op_begin();
+	smb_op_begin_cmd(smb2, SMB2_WRITE);
 #ifdef GCREMOTE_HOST
 	if (getenv("GCREMOTE_TEST_SMB_WRITE_MS")) usleep(atoi(getenv("GCREMOTE_TEST_SMB_WRITE_MS")) * 1000);   /* a slow write */
 #endif
 	int r = smb_write_run(srv, smb2, req, rep);
-	smb_op_end();
+	smb_op_end_cmd();
 	return r;
 }
+
+static int smb_query_dir(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_query_directory_request *req, struct smb2_query_directory_reply *rep)
+{ smb_wait_begin(smb2, SMB2_QUERY_DIRECTORY); int r = smb_query_dir_run(srv, smb2, req, rep); smb_wait_end(); return r; }   /* listing /disc can wait for the drive to spin up */
 
 static struct smb2_server_request_handlers smb_handlers = {
 	.destruction_event = smb_destroyed,
