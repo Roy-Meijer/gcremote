@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09j"
+#define BUILD         "2026-12-09k"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -2163,9 +2163,11 @@ static int do_rename_replace(session *s, const char *from, const char *to)
 
 /* ---------- socket helpers ---------- */
 
-static int send_all(s32 sock, const void *data, int len)
+/* sent (may be NULL) gets the bytes the network took, also when the send fails part way through */
+static int send_all_n(s32 sock, const void *data, int len, int *sent)
 {
 	const u8 *p = data;
+	if (sent) *sent = 0;
 	while (len > 0) {
 		int n = net_send(sock, p, len > 32768 ? 32768 : len, 0);
 		if (!n) return -EPIPE;
@@ -2177,8 +2179,14 @@ static int send_all(s32 sock, const void *data, int len)
 		net_count_tx((unsigned)n);
 		p += n;
 		len -= n;
+		if (sent) *sent += n;
 	}
 	return 0;
+}
+
+static int send_all(s32 sock, const void *data, int len)
+{
+	return send_all_n(sock, data, len, NULL);
 }
 
 static void term_line(struct term *t, const char *text, int failure);
@@ -2500,6 +2508,7 @@ static void cmd_retr(session *s, const char *arg)
 	int xf = xfer_begin();
 	int fail = 0, cur = 0, pending = 0;
 	u64 start = off, t0 = gettime();
+	u32 partial = 0;                            /* bytes of the block that broke that the network did take */
 	if (xf >= 0 && off < vf.size) atomic_store(&xfer_progress[xf], 1);
 	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
 	int read_ahead = devices[vf.dev].kind != DEV_FLIPPY;
@@ -2525,7 +2534,8 @@ static void cmd_retr(session *s, const char *arg)
 				pending = 1;
 			}
 		}
-		if (send_all(d, b[cur], got) < 0) { fail = 1; break; }
+		int sent = 0;
+		if (send_all_n(d, b[cur], (int)got, &sent) < 0) { partial = (u32)sent; fail = 1; break; }
 		if (!read_ahead && next < vf.size) {
 			aio_start(&rq, &vf, b[cur ^ 1], n, (u32)next, 0);
 			pending = 1;
@@ -2539,7 +2549,7 @@ static void cmd_retr(session *s, const char *arg)
 	v_close(&vf);
 	net_close(d);
 	xfer_end(xf);
-	transfer_done(s, fail, "Read", LV_DOWNLOAD, path, off > start ? off - start : 0, t0, card_ms);
+	transfer_done(s, fail, "Read", LV_DOWNLOAD, path, (off > start ? off - start : 0) + partial, t0, card_ms);
 }
 
 static void cmd_stor(session *s, const char *arg, int append)
