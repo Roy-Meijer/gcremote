@@ -9,6 +9,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <errno.h>
 #include "gctypes.h"
 
 #ifndef HOST_CTRL_PORT
@@ -30,6 +31,8 @@ static inline int shim_take(void)
 	while (n > (p = __atomic_load_n(&shim_peak, __ATOMIC_SEQ_CST)) && !__atomic_compare_exchange_n(&shim_peak, &p, n, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) ;
 	return 0;
 }
+static int shim_sock_err[1024];               /* the reason a TCP connection broke, see net_recv */
+static inline void shim_new_fd(int s) { if (s >= 0 && s < 1024) shim_sock_err[s] = 0; }
 static inline s32 net_socket(u32 d, u32 t, u32 p)
 {
 	(void)d; (void)p;
@@ -37,6 +40,7 @@ static inline s32 net_socket(u32 d, u32 t, u32 p)
 	int s = socket(AF_INET, t == SOCK_DGRAM ? SOCK_DGRAM : SOCK_STREAM, 0);
 	int one = 1;
 	if (s >= 0) setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	shim_new_fd(s);
 	return s;
 }
 static inline s32 net_bind(s32 s, struct sockaddr *a, socklen_t l)
@@ -54,15 +58,42 @@ static inline s32 net_accept(s32 s, struct sockaddr *a, socklen_t *l)
 {
 	int c = accept(s, a, l);
 	if (c >= 0 && shim_take()) { close(c); return -1; }      /* the console resets such a connection */
+	shim_new_fd(c);
 	return c;
 }
 static inline s32 net_send(s32 s, const void *d, s32 n, u32 f) { (void)f; return send(s, d, n, MSG_NOSIGNAL); }
-static inline s32 net_recv(s32 s, void *d, s32 n, u32 f) { (void)f; return recv(s, d, n, 0); }
+/* Like libogc2: on a TCP socket net_recv gives 0 both at the end of the data and when the connection was reset or aborted
+ * (netconn_recv returns no buffer); the reason is kept and SO_ERROR reads it, 0 after a normal end. */
+static inline s32 net_recv(s32 s, void *d, s32 n, u32 f)
+{
+	(void)f;
+	int r = recv(s, d, n, 0), type = 0;
+	socklen_t tl = sizeof(type);
+	if (r < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK && s >= 0 && s < 1024
+	    && !getsockopt(s, SOL_SOCKET, SO_TYPE, &type, &tl) && type == SOCK_STREAM) {
+		shim_sock_err[s] = errno;
+		return 0;
+	}
+	return r;
+}
+static inline s32 net_getsockopt(s32 s, u32 level, u32 opt, void *v, socklen_t *l)
+{
+	if (level == SOL_SOCKET && opt == SO_ERROR && s >= 0 && s < 1024 && shim_sock_err[s] && v && l && *l >= sizeof(int)) {
+		*(int *)v = shim_sock_err[s];
+		return 0;
+	}
+	return getsockopt(s, level, opt, v, l) ? -1 : 0;
+}
 static inline s32 net_sendto(s32 s, const void *d, s32 n, u32 f, struct sockaddr *to, socklen_t tl) { (void)f; return sendto(s, d, n, 0, to, tl); }
 static inline s32 net_recvfrom(s32 s, void *d, s32 n, u32 f, struct sockaddr *from, socklen_t *fl) { (void)f; return recvfrom(s, d, n, 0, from, fl); }
 static inline s32 net_setsockopt(s32 s, u32 level, u32 opt, const void *v, socklen_t l) { return setsockopt(s, level, opt, v, l); }
 static inline u32 net_gethostip(void) { return htonl(INADDR_LOOPBACK); }
-static inline s32 net_close(s32 s) { __atomic_sub_fetch(&shim_open, 1, __ATOMIC_SEQ_CST); return close(s); }
+static inline s32 net_close(s32 s)
+{
+	if (s >= 0 && s < 1024) shim_sock_err[s] = 0;
+	__atomic_sub_fetch(&shim_open, 1, __ATOMIC_SEQ_CST);
+	return close(s);
+}
 /* libogc2's net_shutdown() closes the socket outright; any use would be a bug on the console */
 static inline s32 net_shutdown(s32 s, u32 how) { (void)s; (void)how; fprintf(stderr, "ERROR: net_shutdown used (it closes the socket on the console)\n"); abort(); }
 static inline s32 net_select(s32 n, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv) { return select(n, r, w, e, tv); }

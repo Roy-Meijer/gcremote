@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-08c"
+#define BUILD         "2026-12-09a"
 #define VERSION       "1.0"              /* release tags are v<VERSION>; update compares them */
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
@@ -2081,6 +2081,16 @@ static void close_gently(s32 sock)
 	net_close(sock);
 }
 
+/* After net_recv gave 0: was it the end of the data, or was the connection reset or aborted? libogc2's net_recv gives 0
+ * for both (netconn_recv returns no buffer); lwIP keeps the reason in the connection, and SO_ERROR reads it (0 after a
+ * normal end). A failed look counts as a broken connection. */
+static int conn_broken(s32 sock)
+{
+	u32 e = 0;
+	socklen_t l = sizeof(e);
+	return net_getsockopt(sock, SOL_SOCKET, SO_ERROR, &e, &l) != 0 || e != 0;
+}
+
 static void close_pasv(session *s)
 {
 	if (s->pasv >= 0) net_close(s->pasv);
@@ -2413,7 +2423,10 @@ static void cmd_stor(session *s, const char *arg, int append)
 		if (net_select(d + 1, &rf, NULL, NULL, &idle) <= 0) { fail = 1; break; }
 		int n = net_recv(d, b[cur] + fill, IO_SIZE - fill, 0);
 		if (n < 0) { fail = 1; break; }
-		if (n == 0) break;
+		if (n == 0) {                               /* a reset reads as 0 too: only a normal end of the data completes the upload */
+			if (conn_broken(d)) fail = 1;
+			break;
+		}
 		net_count_rx((unsigned)n);
 		xfer_touch(xf);
 		fill += n;

@@ -606,6 +606,36 @@ def test_stor_part_file(f):
         check(dev + ": a stale part file is deleted by a listing", wait_gone(disk(dev, "stale.bin" + PART), 2))
 
 
+def test_stor_reset_ends_nothing(f):
+    """seen on a console: 1 MiB of a 4 MiB upload, then the client resets the data connection (SO_LINGER 1,0). libogc2's net_recv
+    gives 0 for a reset as for a normal end (the host shim does the same), so the server must ask the connection why it ended:
+    a reset is a cancelled upload (426), the old file stays and no part file is left"""
+    import struct
+    path = "/" + D.SDCARD_SP2 + "/reset_me.bin"
+    old = rnd.randbytes(4 << 20)
+    put(f, path, old)
+    log0 = open(os.path.join(RUN, "server.log"), "rb").read()
+    s, cmd, close = raw_session()
+    port = pasv_port(cmd("PASV"))
+    check("reset: stor 150", cmd("STOR " + path).startswith("150"))
+    d = socket.create_connection((HOST, port), timeout=10)
+    d.sendall(rnd.randbytes(1 << 20))
+    d.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    d.close()
+    r = cmd()
+    close()
+    check("reset: the upload is answered 426, not 226", r.startswith("426"), r)
+    check("reset: the old 4 MiB file is untouched", disk_bytes(D.SDCARD_SP2, "reset_me.bin") == old, len(disk_bytes(D.SDCARD_SP2, "reset_me.bin") or b""))
+    check("reset: no part file is left", wait_gone(disk(D.SDCARD_SP2, "reset_me.bin" + PART)))
+    new = open(os.path.join(RUN, "server.log"), "rb").read()[len(log0):].decode(errors="replace")
+    check("reset: logged as cancelled by the client", " cancelled by the client after " in new and "reset_me.bin (" not in new, new[-400:])
+    # a normal end (FIN) still completes and replaces the file
+    data = rnd.randbytes(1 << 20)
+    put(f, path, data)
+    check("reset: a normal end still replaces the file", disk_bytes(D.SDCARD_SP2, "reset_me.bin") == data)
+    f.delete(path)
+
+
 def test_copy_format(f):
     data = rnd.randbytes(150001)
     f.mkd(("/" + D.FLIPPY + "/cp"))
@@ -725,6 +755,7 @@ def main():
     test_big_files(f)
     test_stor_without_data_connection(f)
     test_stor_part_file(f)
+    test_stor_reset_ends_nothing(f)
     test_hotplug(f)
     f.quit()
     test_sessions()
