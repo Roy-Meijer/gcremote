@@ -56,7 +56,6 @@ If `gamecube` doesn't work, use the IP address on the TV. `passwd` in the SSH sh
 
 - **X** opens Status; press it again for the full log. **Y** opens Setup. Navigate with the **D-pad**.
 - **START** quits after active transfers and save writes finish. **B** cancels quitting.
-- Quitting with a **FlippyDrive** restarts it. Hold **X** for its bootloader menu or **Left** to boot the disc.
 
 ![Home at 480p showing connection details, devices and recent activity.](docs/screenshots/home.png)
 
