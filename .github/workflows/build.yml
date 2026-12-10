@@ -46,6 +46,14 @@ jobs:
             for p in tools/patches/libogc2-*.patch; do git -C /tmp/libogc2 apply --whitespace=nowarn "$PWD/$p" || { echo "$p does not apply"; exit 1; }; done
             make -C /tmp/libogc2 -j$(nproc) install > /tmp/libogc2.log 2>&1 || { tail -40 /tmp/libogc2.log; exit 1; }
             echo "libogc2 $(git -C /tmp/libogc2 describe --always) ($(git -C /tmp/libogc2 rev-list --count HEAD) commits) built and installed"
+            # libsmb2 at the commit the lib/libsmb2 submodule points to (the version of the package in the image) with our
+            # patches, installed over the library of that package
+            cp -r lib/libsmb2 /tmp/libsmb2 && rm -rf /tmp/libsmb2/.git
+            for p in tools/patches/libsmb2-*.patch; do git -C /tmp/libsmb2 apply --whitespace=nowarn "$PWD/$p" || { echo "$p does not apply"; exit 1; }; done
+            cmake -S /tmp/libsmb2 -B /tmp/libsmb2/build -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/GameCube.cmake -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_SHARED_LIBS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_UTILS=OFF -DENABLE_LIBKRB5=OFF -DENABLE_GSSAPI=OFF -DENABLE_LIBDCERPC=OFF > /tmp/libsmb2.log 2>&1 \
+              && make -C /tmp/libsmb2/build -j$(nproc) smb2 >> /tmp/libsmb2.log 2>&1 || { tail -40 /tmp/libsmb2.log; exit 1; }
+            cp /tmp/libsmb2/build/lib/libsmb2.a $DEVKITPRO/libogc2/gamecube/lib/libsmb2.a
             rm -f gcremote.dol gcremote.elf
             make dist 2>&1 | tee /tmp/build.log
             if grep -E "error:|warning:|undefined reference" /tmp/build.log; then echo "the build has errors or warnings"; exit 1; fi
@@ -83,7 +91,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q openssh-client sshpass smbclient cifs-utils dosfstools exfatprogs python3-pyte python3-pil curl openssl
+          sudo apt-get install -y -q openssh-client sshpass smbclient cifs-utils dosfstools exfatprogs python3-pyte python3-pil python3-smbprotocol curl openssl
           sudo sysctl -w vm.mmap_rnd_bits=28    # AddressSanitizer needs this on newer kernels
       - name: Tests (as root, so the Linux kernel SMB client test can mount)
         run: |

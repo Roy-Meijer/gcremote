@@ -267,14 +267,17 @@ static void smb_dc_forget(void);
 static int smb_copy_dev(const smb_open *h, int *save);
 static smb_open *smb_last;               /* the file id 0xFF.. in a compound request means this one */
 
+/* a handle belongs to the session that opened it: a connection can carry several (one per logon session on the client) */
 static smb_open *smb_handle(struct smb2_context *smb2, const smb2_file_id id)
 {
 	static const u8 related[SMB2_FD_SIZE] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
-	if (!memcmp(id, related, SMB2_FD_SIZE)) return smb_last && smb_last->used && smb_last->ctx == smb2 ? smb_last : NULL;
+	u64 sid = 0;
+	smb2_get_session_id(smb2, &sid);
+	if (!memcmp(id, related, SMB2_FD_SIZE)) return smb_last && smb_last->used && smb_last->ctx == smb2 && smb_last->session_id == sid ? smb_last : NULL;
 	u32 slot, gen;
 	memcpy(&slot, id, 4);
 	memcpy(&gen, id + 4, 4);
-	if (slot >= SMB_MAX_OPEN || !smb_files[slot].used || smb_files[slot].ctx != smb2 || smb_files[slot].gen != gen) return NULL;
+	if (slot >= SMB_MAX_OPEN || !smb_files[slot].used || smb_files[slot].ctx != smb2 || smb_files[slot].gen != gen || smb_files[slot].session_id != sid) return NULL;
 	return &smb_files[slot];
 }
 
@@ -467,6 +470,15 @@ static int smb_destroyed(struct smb2_server *srv, struct smb2_context *smb2)
 }
 
 static int smb_ok(struct smb2_server *srv, struct smb2_context *smb2) { return 0; }
+
+/* a LOGOFF, or the end of a session to make room for another on the same connection: its files close, the other sessions' stay */
+static int smb_logoff(struct smb2_server *srv, struct smb2_context *smb2)
+{
+	u64 sid = 0;
+	smb2_get_session_id(smb2, &sid);
+	for (int i = 0; i < SMB_MAX_OPEN; i++) if (smb_files[i].used && smb_files[i].ctx == smb2 && smb_files[i].session_id == sid) smb_release(&smb_files[i], 1);
+	return 0;
+}
 static int smb_tree_disconnect(struct smb2_server *srv, struct smb2_context *smb2, const uint32_t tree_id) { return 0; }
 
 /* ---------- srvsvc: the list of shares (DCE/RPC over the pipe) ---------- */
@@ -629,6 +641,7 @@ static int smb_create_run(struct smb2_server *srv, struct smb2_context *smb2, st
 		h->gen = gen;
 		h->used = h->pipe = 1;
 		h->ctx = smb2;
+		smb2_get_session_id(smb2, &h->session_id);
 		strcpy(h->path, "/srvsvc");
 		rep->create_action = SMB_OPENED;
 		rep->file_attributes = SMB2_FILE_ATTRIBUTE_NORMAL;
@@ -1480,7 +1493,7 @@ static struct smb2_server_request_handlers smb_handlers = {
 	.destruction_event = smb_destroyed,
 	.authorize_user = smb_authorize,
 	.session_established = smb_established,
-	.logoff_cmd = smb_ok,
+	.logoff_cmd = smb_logoff,
 	.tree_connect_cmd = smb_tree_connect,
 	.tree_disconnect_cmd = smb_tree_disconnect,
 	.create_cmd = smb_create,

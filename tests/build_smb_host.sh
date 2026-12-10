@@ -1,8 +1,12 @@
 #!/bin/bash
-# libsmb2 for the Linux test build (the console uses the copy in libogc2, same version).
+# libsmb2 for the Linux test build: the lib/libsmb2 submodule with tools/patches/libsmb2-*.patch on top, as the console build has it.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-SRC=$HERE/../lib/libsmb2
+SRC=$HERE/smb2src; rm -rf $SRC; mkdir -p $SRC
+cp -r $HERE/../lib/libsmb2/include $HERE/../lib/libsmb2/lib $SRC/
+for p in $HERE/../tools/patches/libsmb2-*.patch; do
+	patch -s -d $SRC -p1 < $p || { echo "$p does not apply"; exit 1; }
+done
 OBJ=$HERE/smbobj; rm -rf $OBJ; mkdir -p $OBJ
 for f in $SRC/lib/*.c; do
 	b=$(basename $f .c)

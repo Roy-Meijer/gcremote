@@ -1,0 +1,517 @@
+diff --git a/include/libsmb2-private.h b/include/libsmb2-private.h
+index 9c495c2..5c45227 100644
+--- a/include/libsmb2-private.h
++++ b/include/libsmb2-private.h
+@@ -160,6 +160,30 @@ struct sync_cb_data {
+ 	void *ptr;
+ };
+ 
++/* Server: a session on a connection that is not the selected one */
++#define SMB2_SERVER_SESSIONS 4
++enum smb2_server_session_state {
++        SMB2_SRV_SESS_FREE = 0,
++        SMB2_SRV_SESS_SETUP,            /* its session setup goes on */
++        SMB2_SRV_SESS_VALID,            /* authenticated */
++};
++struct smb2_server_session {
++        int state;
++        uint32_t stamp;                 /* when last selected */
++        uint64_t session_id;
++        uint8_t *session_key;
++        uint8_t session_key_size;
++        uint8_t enc_keys_ready;
++        uint8_t signing_key[SMB2_KEY_SIZE];
++        uint8_t application_key[SMB2_KEY_SIZE];
++        uint8_t serverin_key[SMB2_ENC_KEY_SIZE_MAX];
++        uint8_t serverout_key[SMB2_ENC_KEY_SIZE_MAX];
++        uint8_t preauthhash[SMB2_PREAUTH_HASH_SIZE];
++        const char *user;
++        const char *domain;
++        const char *workstation;
++};
++
+ struct smb2_context {
+ 
+         t_socket fd;
+@@ -254,6 +278,12 @@ struct smb2_context {
+         int on_active_list;
+         /* server: the hash after the negotiate, where every session's starts */
+         uint8_t negotiate_preauthhash[SMB2_PREAUTH_HASH_SIZE];
++        /* server: the sessions on this connection. The fields above
++         * (session_id, the keys, user ...) hold the selected one; the others
++         * wait in their slot. See smb2_server_select_session(). */
++        struct smb2_server_session srv_sess[SMB2_SERVER_SESSIONS];
++        int srv_cur;
++        uint32_t srv_stamp;
+ 
+ 
+ #ifdef HAVE_LIBKRB5
+@@ -843,6 +873,12 @@ int smb2_read_from_buf(struct smb2_context *smb2);
+ void smb2_change_events(struct smb2_context *smb2, t_socket fd, int events);
+ void smb2_timeout_pdus(struct smb2_context *smb2);
+ 
++/* Server: select the session a request or reply belongs to (0 when the
++ * id is the selected session's, or 0), -1 for a session this connection
++ * does not have. Defined in libsmb2.c. */
++int smb2_server_select_session(struct smb2_context *smb2, uint64_t session_id);
++void smb2_server_free_sessions(struct smb2_context *smb2);
++
+ struct connect_data;                                           /* defined in libsmb2.c */
+ void free_c_data(struct smb2_context*, struct connect_data*);  /* defined in libsmb2.c */
+ 
+diff --git a/lib/init.c b/lib/init.c
+index 92d00f8..65b4c8b 100644
+--- a/lib/init.c
++++ b/lib/init.c
+@@ -567,6 +567,7 @@ void smb2_destroy_context(struct smb2_context *smb2)
+         }
+         free(smb2->session_key);
+         smb2->session_key = NULL;
++        smb2_server_free_sessions(smb2);
+ 
+         free(discard_const(smb2->user));
+         free(smb2->local_user);
+diff --git a/lib/libsmb2.c b/lib/libsmb2.c
+index ac547c1..74dae1c 100644
+--- a/lib/libsmb2.c
++++ b/lib/libsmb2.c
+@@ -5422,30 +5422,179 @@ smb2_server_reply_session_deleted(struct smb2_context *smb2, void *cb_data)
+ }
+ 
+ /*
+- * The server keeps one session per connection. A new session on a
+- * connection that has one (Windows does that for every logon session on
+- * the client) retires the old one: the application is told as for a
+- * LOGOFF, the old session's keys and authentication are dropped, and its
+- * requests get STATUS_USER_SESSION_DELETED from then on, so its client
+- * logs it on again, retiring the other in turn. Fine for one user at a
+- * time; real support for several sessions on a connection needs a table
+- * of them, each with its own keys, swapped in by the request's SessionId.
++ * A connection can carry several sessions: Windows opens one for every
++ * logon session on the client that uses the server (the user's, SYSTEM's,
++ * an elevated one ...). The server keeps up to SMB2_SERVER_SESSIONS of
++ * them. The context's own fields (session_id, session_key, the signing,
++ * application and encryption keys, the preauth hash, user, domain and
++ * workstation) belong to the selected session; every other one waits in
++ * its slot of srv_sess[], srv_cur being the slot of the selected one.
++ * smb2_server_select_session() swaps them by SessionId: the socket code
++ * selects the session of every request before checking its signature or
++ * decrypting it, and smb2_queue_pdu() the session of every reply before
++ * signing or encrypting it, then selects the one before again (a reply
++ * can be sent while another session's request is being worked on).
+  *
+- * The old session goes when the new session setup starts, not when it
+- * succeeds: a login that then fails (Windows tries anonymous ones) still
+- * ends the session in use, and with it any transfer in progress, since
+- * there are no durable handles. Two logon sessions on the client using
+- * the server at once (the user's and SYSTEM's, say, more likely on a
+- * domain member) keep retiring each other. Keeping the old session until
+- * the new one has authenticated would fix the first.
++ * One session setup goes on at a time: the authentication state in
++ * connect_data is its. A new one drops a session setup that has not
++ * finished. When all slots hold sessions, a new session ends the one used
++ * least recently, as for a LOGOFF.
+  */
+ static void
+-smb2_server_retire_session(struct smb2_server *server, struct smb2_context *smb2,
+-                           struct connect_data *c_data)
++srv_sess_store(struct smb2_context *smb2, struct smb2_server_session *s)
++{
++        s->session_id = smb2->session_id;
++        s->session_key = smb2->session_key;
++        s->session_key_size = smb2->session_key_size;
++        s->enc_keys_ready = smb2->enc_keys_ready;
++        memcpy(s->signing_key, smb2->signing_key, SMB2_KEY_SIZE);
++        memcpy(s->application_key, smb2->application_key, SMB2_KEY_SIZE);
++        memcpy(s->serverin_key, smb2->serverin_key, sizeof(s->serverin_key));
++        memcpy(s->serverout_key, smb2->serverout_key, sizeof(s->serverout_key));
++        memcpy(s->preauthhash, smb2->preauthhash, SMB2_PREAUTH_HASH_SIZE);
++        s->user = smb2->user;
++        s->domain = smb2->domain;
++        s->workstation = smb2->workstation;
++        smb2->session_key = NULL;
++        smb2->session_key_size = 0;
++        smb2->user = NULL;
++        smb2->domain = NULL;
++        smb2->workstation = NULL;
++}
++
++static void
++srv_sess_fetch(struct smb2_context *smb2, struct smb2_server_session *s)
++{
++        smb2->session_id = s->session_id;
++        smb2->session_key = s->session_key;
++        smb2->session_key_size = s->session_key_size;
++        smb2->enc_keys_ready = s->enc_keys_ready;
++        memcpy(smb2->signing_key, s->signing_key, SMB2_KEY_SIZE);
++        memcpy(smb2->application_key, s->application_key, SMB2_KEY_SIZE);
++        memcpy(smb2->serverin_key, s->serverin_key, sizeof(s->serverin_key));
++        memcpy(smb2->serverout_key, s->serverout_key, sizeof(s->serverout_key));
++        memcpy(smb2->preauthhash, s->preauthhash, SMB2_PREAUTH_HASH_SIZE);
++        smb2->user = s->user;
++        smb2->domain = s->domain;
++        smb2->workstation = s->workstation;
++        s->session_key = NULL;
++        s->user = NULL;
++        s->domain = NULL;
++        s->workstation = NULL;
++}
++
++/* ends the selected session: its slot is free and the context holds no session */
++static void
++srv_sess_clear(struct smb2_context *smb2)
+ {
+-        if (server->handlers && server->handlers->logoff_cmd) {
+-                server->handlers->logoff_cmd(server, smb2);
++        free(smb2->session_key);
++        smb2->session_key = NULL;
++        smb2->session_key_size = 0;
++        memset(smb2->signing_key, 0, SMB2_KEY_SIZE);
++        memset(smb2->application_key, 0, SMB2_KEY_SIZE);
++        memset(smb2->serverin_key, 0, sizeof(smb2->serverin_key));
++        memset(smb2->serverout_key, 0, sizeof(smb2->serverout_key));
++        smb2->enc_keys_ready = 0;
++        smb2->session_id = 0;
++        memcpy(smb2->preauthhash, smb2->negotiate_preauthhash, SMB2_PREAUTH_HASH_SIZE);
++        smb2_set_user(smb2, NULL);
++        smb2_set_domain(smb2, NULL);
++        smb2_set_workstation(smb2, NULL);
++        smb2->srv_sess[smb2->srv_cur].state = SMB2_SRV_SESS_FREE;
++}
++
++static void
++srv_sess_free_slot(struct smb2_server_session *s)
++{
++        free(s->session_key);
++        free(discard_const(s->user));
++        free(discard_const(s->domain));
++        free(discard_const(s->workstation));
++        memset(s, 0, sizeof(*s));
++}
++
++int
++smb2_server_select_session(struct smb2_context *smb2, uint64_t session_id)
++{
++        int i;
++
++        if (!smb2_is_server(smb2) || session_id == 0 || session_id == smb2->session_id) {
++                return 0;
++        }
++        for (i = 0; i < SMB2_SERVER_SESSIONS; i++) {
++                if (i != smb2->srv_cur && smb2->srv_sess[i].state != SMB2_SRV_SESS_FREE &&
++                    smb2->srv_sess[i].session_id == session_id) {
++                        break;
++                }
+         }
++        if (i == SMB2_SERVER_SESSIONS) {
++                return -1;
++        }
++        srv_sess_store(smb2, &smb2->srv_sess[smb2->srv_cur]);
++        smb2->srv_cur = i;
++        srv_sess_fetch(smb2, &smb2->srv_sess[i]);
++        smb2->srv_sess[i].stamp = ++smb2->srv_stamp;
++        return 0;
++}
++
++/* the sessions in their slots; the selected one is freed with the context */
++void
++smb2_server_free_sessions(struct smb2_context *smb2)
++{
++        int i;
++
++        for (i = 0; i < SMB2_SERVER_SESSIONS; i++) {
++                if (i != smb2->srv_cur) {
++                        srv_sess_free_slot(&smb2->srv_sess[i]);
++                }
++        }
++}
++
++/*
++ * A SESSION_SETUP with SessionId 0: a new session, in a free slot, which
++ * becomes the selected one. The session that was selected stays.
++ */
++static void
++smb2_server_new_session(struct smb2_server *server, struct smb2_context *smb2,
++                        struct connect_data *c_data)
++{
++        int i, slot = -1, oldest = -1;
++
++        /* one session setup at a time */
++        for (i = 0; i < SMB2_SERVER_SESSIONS; i++) {
++                if (i != smb2->srv_cur && smb2->srv_sess[i].state == SMB2_SRV_SESS_SETUP) {
++                        srv_sess_free_slot(&smb2->srv_sess[i]);
++                }
++        }
++        if (smb2->srv_sess[smb2->srv_cur].state == SMB2_SRV_SESS_VALID) {
++                for (i = 0; i < SMB2_SERVER_SESSIONS; i++) {
++                        if (i == smb2->srv_cur) {
++                                continue;
++                        }
++                        if (smb2->srv_sess[i].state == SMB2_SRV_SESS_FREE) {
++                                slot = i;
++                                break;
++                        }
++                        if (oldest < 0 || (int32_t)(smb2->srv_sess[i].stamp - smb2->srv_sess[oldest].stamp) < 0) {
++                                oldest = i;
++                        }
++                }
++                if (slot < 0) {
++                        /* all slots taken: the session used least recently ends */
++                        smb2_server_select_session(smb2, smb2->srv_sess[oldest].session_id);
++                        if (server->handlers && server->handlers->logoff_cmd) {
++                                server->handlers->logoff_cmd(server, smb2);
++                        }
++                } else {
++                        srv_sess_store(smb2, &smb2->srv_sess[smb2->srv_cur]);
++                        smb2->srv_cur = slot;
++                }
++        }
++        /* the selected slot is free now, or holds a session setup that never
++         * finished or the session that ends */
++        srv_sess_clear(smb2);
++        smb2->srv_sess[smb2->srv_cur].stamp = ++smb2->srv_stamp;
++
+         if (c_data->auth_data) {
+                 if (smb2->sec == SMB2_SEC_NTLMSSP) {
+                         ntlmssp_destroy_context(c_data->auth_data);
+@@ -5462,16 +5611,6 @@ smb2_server_retire_session(struct smb2_server *server, struct smb2_context *smb2
+         c_data->mech_types_len = 0;
+         c_data->ntlm_counter_proposed = 0;
+         c_data->session_setup_legs = 0;
+-        free(smb2->session_key);
+-        smb2->session_key = NULL;
+-        smb2->session_key_size = 0;
+-        memset(smb2->signing_key, 0, SMB2_KEY_SIZE);
+-        memset(smb2->application_key, 0, SMB2_KEY_SIZE);
+-        memset(smb2->serverin_key, 0, sizeof(smb2->serverin_key));
+-        memset(smb2->serverout_key, 0, sizeof(smb2->serverout_key));
+-        smb2->enc_keys_ready = 0;
+-        smb2->session_id = 0;
+-        memcpy(smb2->preauthhash, smb2->negotiate_preauthhash, SMB2_PREAUTH_HASH_SIZE);
+ }
+ 
+ static void
+@@ -5497,15 +5636,24 @@ smb2_general_client_request_cb(struct smb2_context *smb2, int status, void *comm
+                 return;
+         }
+ 
++        /* the socket code has selected the request's session, if there is one */
+         if (smb2->hdr.session_id != smb2->session_id &&
+             !(smb2->pdu->header.command == SMB2_SESSION_SETUP && smb2->hdr.session_id == 0)) {
+-                /* a request for a retired session, or one that never was */
++                /* a request for an ended session, or one that never was */
++                smb2_server_reply_session_deleted(smb2, cb_data);
++        } else if (smb2->pdu->header.command != SMB2_SESSION_SETUP &&
++                   smb2->srv_sess[smb2->srv_cur].state != SMB2_SRV_SESS_VALID) {
++                /* a request for a session that is not authenticated (yet) */
+                 smb2_server_reply_session_deleted(smb2, cb_data);
+         } else switch (smb2->pdu->header.command) {
+         case SMB2_SESSION_SETUP: {
+-                if (smb2->hdr.session_id == 0) {
+-                        /* a new session: it takes the place of the current one */
+-                        smb2_server_retire_session(server, smb2, c_data);
++                if (smb2->hdr.session_id == 0 ||
++                    smb2->srv_sess[smb2->srv_cur].state == SMB2_SRV_SESS_SETUP) {
++                        if (smb2->hdr.session_id == 0) {
++                                /* a new session, next to the ones there are */
++                                smb2_server_new_session(server, smb2, c_data);
++                        }
++                        /* else the next leg of the session setup going on */
+                         smb2_session_setup_request_cb(smb2, status, command_data, cb_data);
+                         /* session setup cb allocs next_pdu itself */
+                         next_cb = NULL;
+@@ -5530,10 +5678,9 @@ smb2_general_client_request_cb(struct smb2_context *smb2, int status, void *comm
+                 break;
+         }
+         case SMB2_LOGOFF:
++                /* the reply is signed with the session's keys, so it goes out first */
+                 smb2_logoff_request_cb(server, smb2, command_data, cb_data);
+-                /* prep for a new session setup req */
+-                next_cmd = SMB2_SESSION_SETUP;
+-                next_cb = smb2_session_setup_request_cb;
++                srv_sess_clear(smb2);
+                 break;
+         case SMB2_TREE_CONNECT:
+                 smb2_tree_connect_request_cb(server, smb2, command_data, cb_data);
+@@ -5648,6 +5795,10 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
+                 smb2_close_context(smb2);
+                 return;
+         }
++        if (smb2->srv_sess[smb2->srv_cur].state == SMB2_SRV_SESS_FREE) {
++                smb2->srv_sess[smb2->srv_cur].state = SMB2_SRV_SESS_SETUP;
++                smb2->srv_sess[smb2->srv_cur].stamp = ++smb2->srv_stamp;
++        }
+ 
+         rep.security_buffer_length = 0;
+         rep.security_buffer_offset = 0;
+@@ -5707,7 +5858,7 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
+                                 }
+                                 smb2->connect_data = c_data;
+                                 smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_SESSION_SETUP,
+-                                               smb2_session_setup_request_cb, cb_data);
++                                               smb2_general_client_request_cb, cb_data);
+                                 more_processing_needed = 1;
+                                 goto reply;
+                         }
+@@ -5767,7 +5918,7 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
+ 
+                         /* alloc a pdu for next request */
+                         smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_SESSION_SETUP,
+-                                       smb2_session_setup_request_cb, cb_data);
++                                       smb2_general_client_request_cb, cb_data);
+                         more_processing_needed = 1;
+                         if (!smb2->session_id) {
+                                 smb2->session_id = server->session_counter++;
+@@ -5808,7 +5959,7 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
+                                                 SMB2_STATUS_LOGON_FAILURE, NULL, cb_data);
+                                 smb2_free_pdu(smb2, smb2->next_pdu);
+                                 smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_SESSION_SETUP,
+-                                               smb2_session_setup_request_cb, cb_data);
++                                               smb2_general_client_request_cb, cb_data);
+                                 more_processing_needed = 0;
+                                 #endif
+                         }
+@@ -5845,7 +5996,7 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
+                 /* alloc a pdu for next request */
+                 if (more_processing_needed) {
+                         smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_SESSION_SETUP,
+-                                                smb2_session_setup_request_cb, cb_data);
++                                                smb2_general_client_request_cb, cb_data);
+                 } else {
+                         smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_TREE_CONNECT,
+                                                 smb2_general_client_request_cb, cb_data);
+@@ -5921,6 +6072,7 @@ reply:
+                                         smb2_close_context(smb2);
+                                         return;
+                                 }
++                                smb2->srv_sess[smb2->srv_cur].state = SMB2_SRV_SESS_VALID;
+                         }
+                         else {
+                                 pdu = smb2_cmd_error_reply_async(smb2,
+@@ -6267,7 +6419,22 @@ int smb2_serve_port(struct smb2_server *server, const int max_connections, smb2_
+         if (err != 0) {
+                 return err;
+         }
+-        server->session_counter = 0x1234;
++        /*
++         * Session ids start somewhere new every time the server starts. A
++         * client that has not noticed the restart still holds the ids of
++         * the old server's sessions, and Windows drops a connection whose
++         * new session gets one of them (right after the session setup
++         * succeeds), so with a fixed start every first access after a
++         * restart failed. The time is mixed in because a platform without
++         * a random source has a random() that is the same on every boot.
++         */
++        {
++                uint64_t r = 0;
++
++                smb2_random_bytes(&r, sizeof(r));
++                r ^= (uint64_t)time(NULL);
++                server->session_counter = ((r & 0xffffffffULL) << 16) + 1;
++        }
+         server->listener_ready = 1;
+ 
+         do {
+diff --git a/lib/pdu.c b/lib/pdu.c
+index 47faa95..b2c73fe 100644
+--- a/lib/pdu.c
++++ b/lib/pdu.c
+@@ -672,6 +672,11 @@ smb2_correlate_reply(struct smb2_context *smb2, struct smb2_pdu *pdu)
+                  * the reply has the new tree-id and request was 0)
+                  */
+                 pdu->header.message_id = req_pdu->header.message_id;
++                /* the request's session; a session setup reply carries the
++                 * session it makes, which the request (SessionId 0) has not */
++                if (pdu->header.command != SMB2_SESSION_SETUP) {
++                        pdu->header.session_id = req_pdu->header.session_id;
++                }
+                 if (pdu->header.command != SMB2_TREE_CONNECT) {
+                         pdu->header.sync.tree_id = req_pdu->header.sync.tree_id;
+                 }
+@@ -704,8 +709,31 @@ smb2_correlate_reply(struct smb2_context *smb2, struct smb2_pdu *pdu)
+         return ret;
+ }
+ 
++static void
++smb2_queue_pdu_selected(struct smb2_context *smb2, struct smb2_pdu *pdu);
++
++/*
++ * A server signs and encrypts a reply with the keys of its session, which
++ * need not be the selected one (an interim reply is sent while a request is
++ * worked on, see smb2_server_select_session()). The session selected before
++ * is selected again afterwards.
++ */
+ void
+ smb2_queue_pdu(struct smb2_context *smb2, struct smb2_pdu *pdu)
++{
++        uint64_t selected;
++
++        if (!smb2_is_server(smb2)) {
++                smb2_queue_pdu_selected(smb2, pdu);
++                return;
++        }
++        selected = smb2->session_id;
++        smb2_queue_pdu_selected(smb2, pdu);
++        smb2_server_select_session(smb2, selected);
++}
++
++static void
++smb2_queue_pdu_selected(struct smb2_context *smb2, struct smb2_pdu *pdu)
+ {
+         struct smb2_pdu *p;
+         uint64_t prev_compound_mid = 0;
+@@ -737,6 +765,7 @@ smb2_queue_pdu(struct smb2_context *smb2, struct smb2_pdu *pdu)
+ 
+                         smb2_correlate_reply(smb2, p);
+                         /* TODO - care about check reply failures? */
++                        smb2_server_select_session(smb2, p->header.session_id);
+                 }
+                 smb2_encode_header(smb2, &p->out.iov[0], &p->header);
+                 if (!smb2_is_server(smb2)) {
+@@ -768,6 +797,9 @@ smb2_queue_pdu(struct smb2_context *smb2, struct smb2_pdu *pdu)
+                 }
+         }
+ 
++        if (smb2_is_server(smb2)) {
++                smb2_server_select_session(smb2, pdu->header.session_id);
++        }
+         if (smb3_encrypt_pdu(smb2, pdu) < 0) {
+                 /*
+                  * The whole chain is about to be freed without ever being
+diff --git a/lib/socket.c b/lib/socket.c
+index 63daef1..cbd9f0f 100644
+--- a/lib/socket.c
++++ b/lib/socket.c
+@@ -610,6 +610,10 @@ read_more_data:
+                                 th_flags = le16toh(th_flags);
+                                 memcpy(&th_session, &th[44], 8);
+                                 th_session = le64toh(th_session);
++                                /* a server decrypts with the keys of the session it names */
++                                if (smb2_is_server(smb2)) {
++                                        smb2_server_select_session(smb2, th_session);
++                                }
+                                 if (!smb2->enc_keys_ready) {
+                                         smb2_set_error(smb2, "Transform header "
+                                                        "received before the "
+@@ -687,6 +691,12 @@ read_more_data:
+                                        "header: %s", smb2_get_error(smb2));
+                         return -1;
+                 }
++                /* a server checks a request, and works on it, with the keys and
++                 * state of its session; an unknown one stays unselected and is
++                 * answered STATUS_USER_SESSION_DELETED */
++                if (smb2_is_server(smb2)) {
++                        smb2_server_select_session(smb2, smb2->hdr.session_id);
++                }
+                 /* if serving, and this is an smb1 negotiate, just short-circuit and flush
+                  * any remaining data on input and call the callback */
+                 if (smb2_is_server(smb2) && smb2->hdr.command == SMB1_NEGOTIATE) {
+@@ -837,6 +847,8 @@ read_more_data:
+                         *  the tree id to the request's tree id
+                         */
+                         pdu->header.message_id = smb2->hdr.message_id;
++                        /* its reply goes to the same session (smb2_correlate_reply) */
++                        pdu->header.session_id = smb2->hdr.session_id;
+                         if (!(smb2->hdr.flags & SMB2_FLAGS_ASYNC_COMMAND)) {
+                                 pdu->header.sync.tree_id = smb2->hdr.sync.tree_id;
+                         }

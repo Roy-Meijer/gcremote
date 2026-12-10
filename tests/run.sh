@@ -8,7 +8,8 @@ PORT=${FTP_PORT:-2121}
 SAN=${SAN:-address,undefined}        # SAN=thread,undefined for the data-race run
 SSHLIB=$HERE/libgcssh_host.a; [ "$SAN" = address,undefined ] || SSHLIB=$HERE/libgcssh_host_tsan.a
 [ -f "$SSHLIB" ] || SAN=$SAN "$HERE/build_ssh_host.sh" || exit 2
-[ -f "$HERE/libsmb2_host.a" ] || "$HERE/build_smb_host.sh" || exit 2
+# rebuilt when a libsmb2 patch changed
+[ -f "$HERE/libsmb2_host.a" ] && [ -z "$(find "$HERE/../tools/patches" -name 'libsmb2-*.patch' -newer "$HERE/libsmb2_host.a")" ] || "$HERE/build_smb_host.sh" || exit 2
 rm -f "$HERE/gcremote_host"
 export LSAN_OPTIONS=suppressions=$HERE/lsan.supp     # a small leak inside libsmb2 on repeated logins
 python3 "$HERE/mk_config_c.py" "$HERE/../package/config-example.ini" "$HERE/config_example_host.c" || exit 2
@@ -36,6 +37,7 @@ FTP_PORT=$PORT python3 "$HERE/test_sftp.py" "$RUN" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_memcard.py" "$RUN" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_net.py" "$RUN" || RC=1
 FTP_PORT=$PORT python3 "$HERE/test_smb.py" "$RUN" || RC=1
+FTP_PORT=$PORT python3 "$HERE/test_smb_sessions.py" "$RUN" || RC=1
 "$HERE/check_tvscreen.sh" "$PARENT" || RC=1
 "$HERE/check_logfmt.sh" || RC=1
 "$HERE/check_logstyle.sh" || RC=1
