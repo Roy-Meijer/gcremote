@@ -80,8 +80,8 @@ Network speeds measured on a PAL GameCube with a Broadband Adapter, from a wired
 
 | Protocol | Download from SD card | Upload to SD card | Download from FlippyDrive | Upload to FlippyDrive |
 |----------|----------|--------|----------|--------|
-| FTP | 1.74 MiB/s | 1.29 MiB/s | 2.16 MiB/s | 0.87 MiB/s |
-| SMB | 1.69 MiB/s | 1.10 MiB/s | 2.08 MiB/s | 0.73 MiB/s |
+| FTP | 1.83 MiB/s | 1.29 MiB/s | 2.16 MiB/s | 0.87 MiB/s |
+| SMB | 1.76 MiB/s | 1.10 MiB/s | 2.08 MiB/s | 0.73 MiB/s |
 | SFTP | 1.09 MiB/s | 0.70 MiB/s | 1.24 MiB/s | 0.14 MiB/s |
 | SCP | 1.13 MiB/s | 0.82 MiB/s | 1.29 MiB/s | 1.03 MiB/s |
 

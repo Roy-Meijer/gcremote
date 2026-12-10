@@ -11,6 +11,11 @@ it was made for; when a submodule is updated, check each one still applies (and 
   segments. 704 bytes plus headers fit 3 pages of the network adapter's 4 KB receive memory, so 5 segments are in
   flight instead of 2 full size ones: uploads from a PC on Wi-Fi 15-20 % faster, the same on a wired PC (10 December
   2026, all transfers md5 checked). Sent segments keep the full size.
+- `libogc2-sd-immread.patch` (libogc2 831e0ba): an SD card in immediate mode (the SD2SP2, which cannot use DMA:
+  the data comes out damaged) reads its data blocks 4 bytes at a time straight through the EXI registers, instead of
+  through `EXI_ImmEx`, which sets up and syncs every word (1.77 us per word, the wire takes 1.19). SD downloads from a
+  wired PC 1.74 to 1.83 MiB/s over FTP, 1.68 to 1.76 over SMB; the FlippyDrive unchanged (10 December 2026, md5 checked,
+  SD2SP2 and slot B).
 - `libsmb2-sessions.patch` (libsmb2 7f8698d): the server keeps up to four sessions on one connection, each with its
   own keys, selected by the SessionId of every request and reply. Windows opens one per logon session on the client
   (the user's, an elevated one, SYSTEM's), and before this each new one ended the one before, so its next request
