@@ -41,6 +41,8 @@ typedef struct {
 	int copy_dev;
 	int copy_logged;
 	int made;                 /* its CREATE made the file or emptied it: a dropped connection deletes what arrived */
+	int eof_set;              /* the client announced the final size (END_OF_FILE, as Windows and macOS do before the data): eof_to */
+	u64 eof_to, got;          /* the announced size; the end of the furthest write that arrived. got >= eof_to means all data is there */
 	int staged;               /* 1 the target of a disc to FlippyDrive copy, 2 a write kept on an SD card while the disc is read (stage_impl.h): its close starts the move */
 	u64 copy_save_key;       /* buffered save imports must receive the whole file, in order */
 	u32 copy_save_size;
@@ -348,7 +350,8 @@ static int smb_release(smb_open *h, int abort)
 	if (h->staged && stage_end(h->path, !abort && !h->delete_on_close && !r, 0)) smb_dc_forget();   /* the background thread moves it to the FlippyDrive */
 	if (virtual) smb_dc_forget();
 	if (r > 0 && (virtual || devices[h->vf.dev].kind == DEV_MEMCARD)) log_info(LS_SMB, "%s not imported: %s", h->path, upload_reason(r));
-	if (abort && h->made && !h->isdir && !h->delete_on_close && h->staged != 2 && !virtual && leftover_deletable(h->path)) {
+	int complete = h->eof_set && h->got >= h->eof_to;           /* all announced data arrived, only the CLOSE is missing: the file stays */
+	if (abort && h->made && !complete && !h->isdir && !h->delete_on_close && h->staged != 2 && !virtual && leftover_deletable(h->path)) {
 		int d = leftover_delete(h->path, (s64)h->size);       /* the connection dropped before the client closed it */
 		char sz[24];
 		if (d == FLIPPY_RESULT_LOCKED) log_info(LS_SMB, "%s %s broken off after %s, deleted when the FlippyDrive is free", LV_UPLOAD, h->path, fmt_size(sz, h->size));
@@ -803,6 +806,7 @@ static int smb_write_run(struct smb2_server *srv, struct smb2_context *smb2, str
 		return smb_fail(smb2, SMB2_WRITE, SMB2_STATUS_DISK_FULL);
 	}
 	if (req->offset + req->length > h->size) h->size = req->offset + req->length;
+	if (req->offset + req->length > h->got) h->got = req->offset + req->length;
 	h->mtime = time(NULL);
 	smb_dc_forget();
 	rep->count = req->length;
@@ -1071,6 +1075,7 @@ static int smb_set_info(struct smb2_server *srv, struct smb2_context *smb2, stru
 		u64 eof = smb_le32(in) | (u64)smb_le32(in + 4) << 32;
 		if (h->copy_save_key && eof != h->copy_save_size)
 			return smb_fail(smb2, SMB2_SET_INFO, SMB2_STATUS_INVALID_PARAMETER);
+		h->eof_set = 1; h->eof_to = eof;
 		if (eof == h->size) return 0;
 		int r = smb_io_open(h, 1, eof == 0);
 		if (r) return smb_fail(smb2, SMB2_SET_INFO, smb_status(r));
