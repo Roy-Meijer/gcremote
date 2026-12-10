@@ -1,0 +1,59 @@
+diff --git a/lwip/core/tcp.c b/lwip/core/tcp.c
+index 89dfd24..778c387 100644
+--- a/lwip/core/tcp.c
++++ b/lwip/core/tcp.c
+@@ -451,8 +451,8 @@ tcp_connect(struct tcp_pcb *pcb, struct ip_addr *ipaddr, u16_t port,
+   /* Build an MSS option */
+   optdata = htonl(((u32_t)2 << 24) | 
+       ((u32_t)4 << 16) | 
+-      (((u32_t)pcb->mss / 256) << 8) |
+-      (pcb->mss & 255));
++      (((u32_t)TCP_RCV_MSS / 256) << 8) |
++      (TCP_RCV_MSS & 255));
+ 
+   ret = tcp_enqueue(pcb, NULL, 0, TCP_SYN, 0, (u8_t *)&optdata, 4);
+   if (ret == ERR_OK) { 
+diff --git a/lwip/core/tcp_in.c b/lwip/core/tcp_in.c
+index f6a3b87..12b38bd 100644
+--- a/lwip/core/tcp_in.c
++++ b/lwip/core/tcp_in.c
+@@ -398,8 +398,8 @@ tcp_listen_input(struct tcp_pcb_listen *pcb)
+     /* Build an MSS option. */
+     optdata = htonl(((u32_t)2 << 24) |
+         ((u32_t)4 << 16) |
+-        (((u32_t)npcb->mss / 256) << 8) |
+-        (npcb->mss & 255));
++        (((u32_t)(npcb->mss < TCP_RCV_MSS ? npcb->mss : TCP_RCV_MSS) / 256) << 8) |
++        ((npcb->mss < TCP_RCV_MSS ? npcb->mss : TCP_RCV_MSS) & 255));
+     /* Send a SYN|ACK together with the MSS option. */
+     tcp_enqueue(npcb, NULL, 0, TCP_SYN | TCP_ACK, 0, (u8_t *)&optdata, 4);
+     return tcp_output(npcb);
+diff --git a/lwip/core/tcp_out.c b/lwip/core/tcp_out.c
+index 1d94b84..ceef9ba 100644
+--- a/lwip/core/tcp_out.c
++++ b/lwip/core/tcp_out.c
+@@ -529,7 +529,7 @@ tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb)
+   seg->tcphdr->ackno = htonl(pcb->rcv_nxt);
+ 
+   /* silly window avoidance */
+-  if (pcb->rcv_wnd < pcb->mss) {
++  if (pcb->rcv_wnd < TCP_RCV_MSS) {
+     seg->tcphdr->wnd = 0;
+   } else {
+     /* advertise our receive window size in this TCP segment */
+diff --git a/lwip/include/lwip/lwipopts.h b/lwip/include/lwip/lwipopts.h
+index ce9b123..2d6c5b7 100644
+--- a/lwip/include/lwip/lwipopts.h
++++ b/lwip/include/lwip/lwipopts.h
+@@ -115,7 +115,10 @@ a lot of data that needs to be copied, this should be set high. */
+ #define TCP_SND_QUEUELEN        (36*TCP_SND_BUF/TCP_MSS)
+ 
+ /* TCP receive window. */
+-#define TCP_WND                 (2*TCP_MSS)
++/* gcremote: the MSS we announce (incoming segments) is smaller than TCP_MSS: 704 + headers + descriptor
++   fit 3 BBA pages, so 5 segments fit the 4 KB receive memory of the adapter (uploads from Wi-Fi +15-20 %) */
++#define TCP_RCV_MSS             704
++#define TCP_WND                 (5*TCP_RCV_MSS)
+ 
+ /* Maximum number of retransmissions of data segments. */
+ #define TCP_MAXRTX              12
