@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-10h"
+#define BUILD         "2026-12-10i"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */

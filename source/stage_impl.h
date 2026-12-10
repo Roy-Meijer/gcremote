@@ -14,7 +14,9 @@
  * Two kinds of copies use it:
  * - A copy the server does itself (one at a time, one disc read). FTP SITE CPTO and the shell copy and move
  *   (copy_file_run) read the disc and move the file in the same call. An SMB copy is driven by the client's CopyChunk
- *   requests (smb_copy_chunks); when it closes the target, the file is moved (stage_tick).
+ *   requests (smb_copy_chunks). When they come in order (Explorer, the Finder, smbclient) the move runs inside the
+ *   last of them, so the client's progress bar covers both halves (smb_copy_split); else the file is moved when the
+ *   client closes the target (stage_tick).
  * - A client that copies through the PC (the Mac Finder: it reads the disc file and writes it back) opens a file on
  *   the FlippyDrive for writing while the disc is read, when every FlippyDrive call answers "busy". Such a write
  *   (SMB, FTP STOR) goes to a temp file as well (stage_plain_begin) and is moved when its writers are done.

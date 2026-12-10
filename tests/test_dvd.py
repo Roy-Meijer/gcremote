@@ -2,7 +2,7 @@
 """Disc drive tests (fake drive: "dvddrive" and "disc.iso" in the run dir). usage: test_dvd.py <host binary> <parent dir>"""
 import devnames as D
 import ftplib, io, os, random, socket, struct, subprocess, sys, tempfile, threading, time
-from smb_copy import signed_copy, watched_smbclient
+from smb_copy import signed_copy, timed_copy, watched_smbclient
 BIN, PARENT = sys.argv[1:3]
 PORT = int(os.environ.get("FTP_PORT", "2121"))
 passes, fails = 0, []
@@ -147,17 +147,15 @@ try:
           s.logged(D.SDCARD_A + ": deleted /.gcremote/disc-copy.tmp, left by a disc copy that did not finish", timeout=4)
           and s.logged(D.SDCARD_A + ": deleted /.gcremote/disc-copy-3.tmp, left by a disc copy that did not finish") and not temp_left(s))
     check("staging: disc is ready", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+    # an SMB copy in order is answered when the file is on the FlippyDrive (the move runs inside its requests, smb_copy_split)
     p, transferred = signed_copy(PORT + 3, D.DISC + r"\Ikaruga [GIKP70].iso", D.FLIPPY + r"\staged.iso")
     check("staging: the SMB copy is done", p.returncode == 0, p.stdout + p.stderr)
-    f = ftp()
-    check("staging: before the move the target is listed, as big as the disc", ls(f, "/" + D.FLIPPY).get("staged.iso") == len(d), ls(f, "/" + D.FLIPPY))
-    b = io.BytesIO(); f.retrbinary("RETR /" + D.FLIPPY + "/staged.iso", b.write)
-    check("staging: before the move the target is read from the SD card", b.getvalue() == d and temp_left(s)
-          and (not os.path.exists(flippy_file(s, "staged.iso")) or os.path.getsize(flippy_file(s, "staged.iso")) == 0))
-    check("staging: then it is moved to the FlippyDrive and the temp file goes",
-          until(lambda: not temp_left(s) and os.path.exists(flippy_file(s, "staged.iso")) and open(flippy_file(s, "staged.iso"), "rb").read() == d, 15))
+    check("staging: when it is answered the file is on the FlippyDrive and the temp file is gone",
+          not temp_left(s) and os.path.exists(flippy_file(s, "staged.iso")) and open(flippy_file(s, "staged.iso"), "rb").read() == d)
     check("staging: the move is logged", s.logged("disc: read to /" + D.SDCARD_A + "/.gcremote/disc-copy-1.tmp in")
           and s.logged("disc: /" + D.FLIPPY + "/staged.iso copied (8 MiB in"))
+    check("staging: the background thread did not move it", not s.logged("no thread free for the move"))
+    f = ftp()
     check("staging: after the move the target is listed once, as big as the disc",
           ls(f, "/" + D.FLIPPY).get("staged.iso") == len(d) and sum(1 for l in f.nlst("/" + D.FLIPPY) if l.endswith("staged.iso")) == 1)
     r = cpto(f, DISCF, "/" + D.FLIPPY + "/ftp.iso")
@@ -168,35 +166,6 @@ try:
 finally:
     s.stop()
 
-# The move after an SMB copy runs on a thread of its own, or (no thread free) in slices on the background thread:
-# either way other clients get answers and cards are still found while it runs (move made slow on purpose)
-for label, extra in (("thread", {}), ("slices", {"GCREMOTE_TEST_NO_THREAD": "1"})):
-    env = {"GCREMOTE_TEST_MOVE_SLOW": "300"}; env.update(extra)
-    s = Server(data=d, shared_bus=True, env_extra=env)
-    try:
-        check("move %s: disc is ready" % label, s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
-        p, transferred = signed_copy(PORT + 3, D.DISC + r"\Ikaruga [GIKP70].iso", D.FLIPPY + r"\moved.iso")
-        check("move %s: the SMB copy is done" % label, p.returncode == 0, p.stdout + p.stderr)
-        check("move %s: the move starts" % label, s.logged("disc: read to /" + D.SDCARD_A + "/.gcremote/disc-copy-1.tmp in", timeout=5))
-        if label == "slices":
-            check("move slices: the log says it runs in parts", s.logged("disc: no thread free for the move, it runs in parts between the other background work"))
-        else:
-            check("move thread: no slices", not s.logged("no thread free for the move"))
-        f = ftp()
-        t0 = time.monotonic(); names = ls(f, "/" + D.SDCARD_A); took = time.monotonic() - t0
-        check("move %s: a listing during the move answers within 1 s" % label, took < 1.0 and temp_left(s), (took, names))
-        os.mkdir(os.path.join(s.run, "sdb:"))
-        check("move %s: an SD card put in during the move is found within 3 s" % label,
-              s.logged(D.SDCARD_B + ": found", timeout=3) and temp_left(s))
-        check("move %s: the move ends with the file on the FlippyDrive" % label,
-              until(lambda: not temp_left(s) and os.path.exists(flippy_file(s, "moved.iso")) and open(flippy_file(s, "moved.iso"), "rb").read() == d, 30)
-              and s.logged("disc: /" + D.FLIPPY + "/moved.iso copied (8 MiB in", timeout=3))
-        f.quit()
-    finally:
-        s.stop()
-
-# A client that copies through the PC (the Mac Finder reads the disc file and writes it back) writes to the FlippyDrive
-# while the disc is read: the write is kept on an SD card and moved when the disc lets go (same setting as the copies)
 def smb_cmd(cmd, timeout=60):
     return subprocess.run(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gamecube", "-U", "gc%gamecube", "-m", "SMB3",
                            "--client-protection=sign", "-c", cmd], capture_output=True, timeout=timeout)
@@ -213,6 +182,74 @@ def reading(s, f):
     th = threading.Thread(target=run); th.start()
     return th, out
 
+# The progress of an SMB copy from the disc to the FlippyDrive: each answered request moves the client's bar on, the
+# first half while the disc is read to the SD card, the second half while it is moved to the FlippyDrive (move made
+# slow: 25 ms a 256 KiB block, so 16 MiB take 1.6 s). 48 MiB are 3 requests of 16 MiB: the first is answered once
+# 32 MiB are read, the second once all is read and 16 MiB moved, the last once the other 32 MiB are moved.
+big = disc(size=48 << 20)
+s = Server(data=big, shared_bus=True, env_extra={"GCREMOTE_TEST_MOVE_SLOW": "25"})
+try:
+    check("split: disc is ready", s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+    p, timed = timed_copy(PORT + 3, D.DISC + r"\Ikaruga [GIKP70].iso", D.FLIPPY + r"\split.iso")
+    check("split: the SMB copy is done, byte equal, no temp file", p.returncode == 0 and not temp_left(s)
+          and open(flippy_file(s, "split.iso"), "rb").read() == big, p.stdout + p.stderr)
+    done = [t for t, h in timed if h["command"] == 11 and h["status"] == 0]
+    pending = [t for t, h in timed if h["command"] == 11 and h["status"] == 0x103]
+    gaps = [b - a for a, b in zip(done, done[1:])]
+    check("split: three copy requests answered: the second after 16 MiB moved, the last after 32 MiB more",
+          len(done) == 4 and gaps[1] > 1.4 and gaps[2] > 2.8, (done, gaps))   # the first IOCTL is the resume key
+    check("split: the long waits are kept alive with interim answers", len(pending) >= 2, pending)
+    check("split: the move ran in the copy's requests, before the client closed it",
+          s.logged("disc: /" + D.FLIPPY + "/split.iso copied (48 MiB in") and not s.logged("no thread free for the move"))
+    # the client goes away during the move: the move stops, and neither the temp file nor a half file is kept
+    c = subprocess.Popen(["smbclient", "-p", str(PORT + 3), "//127.0.0.1/gamecube", "-U", "gc%gamecube", "-m", "SMB3",
+                          "--client-protection=sign", "-c", 'scopy "%s\\Ikaruga [GIKP70].iso" "%s\\cut.iso"' % (D.DISC, D.FLIPPY)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    started = s.logged("disc: read to /" + D.SDCARD_A + "/.gcremote/disc-copy-1.tmp in", timeout=20, count=2)
+    time.sleep(1)
+    c.kill(); c.wait()
+    check("split cut: the move had started", started)
+    check("split cut: the client gone during the move keeps nothing", until(lambda: not temp_left(s) and not os.path.exists(flippy_file(s, "cut.iso")), 10),
+          (temp_left(s), os.listdir(os.path.join(s.run, "flippyroot"))))
+    check("split cut: it is logged", s.logged("cut.iso cancelled: ", timeout=3) or s.logged("cut.iso broken off before it was done"))
+finally:
+    s.stop()
+
+# The move of a write kept on an SD card (the client copied through the PC, or not in order) runs after the close on a
+# thread of its own, or (no thread free) in slices on the background thread: either way other clients get answers and
+# cards are still found while it runs (move made slow on purpose)
+up8 = random.Random(5).randbytes(8 << 20)
+src8 = os.path.join(PARENT, "plain-up8.bin"); open(src8, "wb").write(up8)
+for label, extra in (("thread", {}), ("slices", {"GCREMOTE_TEST_NO_THREAD": "1"})):
+    env = {"GCREMOTE_TEST_MOVE_SLOW": "300", "GCREMOTE_TEST_DISC_SLOW": "80"}; env.update(extra)
+    s = Server(data=d, shared_bus=True, env_extra=env)
+    try:
+        check("move %s: disc is ready" % label, s.logged("disc: disc Ikaruga [GIKP70].iso", timeout=4))
+        f1 = ftp(); th, out = reading(s, f1)
+        time.sleep(0.5)
+        p = smb_cmd('put "%s" "%s\\moved.iso"' % (src8, D.FLIPPY))
+        check("move %s: the SMB upload is done" % label, p.returncode == 0, p.stdout + p.stderr)
+        th.join(60)
+        check("move %s: the move starts" % label, s.logged("disc: read to /" + D.SDCARD_A + "/.gcremote/disc-copy-1.tmp in", timeout=5))
+        if label == "slices":
+            check("move slices: the log says it runs in parts", s.logged("disc: no thread free for the move, it runs in parts between the other background work"))
+        else:
+            check("move thread: no slices", not s.logged("no thread free for the move"))
+        f = ftp()
+        t0 = time.monotonic(); names = ls(f, "/" + D.SDCARD_A); took = time.monotonic() - t0
+        check("move %s: a listing during the move answers within 1 s" % label, took < 1.0 and temp_left(s), (took, names))
+        os.mkdir(os.path.join(s.run, "sdb:"))
+        check("move %s: an SD card put in during the move is found within 3 s" % label,
+              s.logged(D.SDCARD_B + ": found", timeout=3) and temp_left(s))
+        check("move %s: the move ends with the file on the FlippyDrive" % label,
+              until(lambda: not temp_left(s) and os.path.exists(flippy_file(s, "moved.iso")) and open(flippy_file(s, "moved.iso"), "rb").read() == up8, 30)
+              and s.logged("disc: /" + D.FLIPPY + "/moved.iso copied (8 MiB in", timeout=3))
+        f.quit(); f1.quit()
+    finally:
+        s.stop()
+
+# A client that copies through the PC (the Mac Finder reads the disc file and writes it back) writes to the FlippyDrive
+# while the disc is read: the write is kept on an SD card and moved when the disc lets go (same setting as the copies)
 up = random.Random(9).randbytes(3 << 20)
 src = os.path.join(PARENT, "plain-up.bin"); open(src, "wb").write(up)
 s = Server(data=d, shared_bus=True, env_extra={"GCREMOTE_TEST_DISC_SLOW": "80"})

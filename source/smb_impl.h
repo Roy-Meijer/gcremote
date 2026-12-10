@@ -44,6 +44,10 @@ typedef struct {
 	int eof_set;              /* the client announced the final size (END_OF_FILE, as Windows and macOS do before the data): eof_to */
 	u64 eof_to, got;          /* the announced size; the end of the furthest write that arrived. got >= eof_to means all data is there */
 	int staged;               /* 1 the target of a disc to FlippyDrive copy, 2 a write kept on an SD card while the disc is read (stage_impl.h): its close starts the move */
+	u64 split_read;           /* staged copy in order (smb_copy_split): the disc is on the SD card up to here */
+	int split_move, split_xf; /* its move to the FlippyDrive, begun in the copy's requests: the slot + 1 (0 none), its transfer */
+	int split_done;           /* that move is over: the file is on the FlippyDrive */
+	int split_off;            /* a request came out of order: the rest of the copy goes the plain way */
 	u64 copy_save_key;       /* buffered save imports must receive the whole file, in order */
 	u32 copy_save_size;
 	int mode;                 /* 0 closed, 1 reading, 2 writing */
@@ -341,8 +345,15 @@ static int smb_io_open(smb_open *h, int write, int truncate)
 	return 0;
 }
 
+static int smb_split_end(smb_open *h, int result);
+
 static int smb_release(smb_open *h, int abort)
 {
+	if (h->split_move) {                  /* closed before the copy's last answer: the client gave up on it (Explorer's Cancel) */
+		log_info(LS_SMB, LV_COPY " to %s broken off before it was done", h->path);
+		smb_split_end(h, COPY_RESULT_GONE);   /* the half file on the FlippyDrive goes with it */
+		h->made = h->delete_on_close = 0;
+	}
 	int cart = h->mode == 2 && devices[h->vf.dev].kind == DEV_GBA;
 	int virtual = h->mode == 2 && (buffered_card_upload(&h->vf) || h->copy_save_key || cart);
 	int dolphin_delete = h->delete_on_close && v_dolphin_save(h->path);
@@ -1264,6 +1275,96 @@ static int smb_copy_read(smb_open *src, u32 off, u32 len)
 	return r;
 }
 
+/* the move of a split copy is over (result: why it was stopped, 0 when it ran to its end): 0 when the file is on the FlippyDrive */
+static int smb_split_end(smb_open *h, int result)
+{
+	stage_slot *sl = &stage[h->split_move - 1];
+	if (result && !sl->result) sl->result = result;
+	int r = stage_move_end(sl);
+	xfer_end(h->split_xf);
+	h->split_move = 0;
+	h->split_done = !r;
+	return r;
+}
+
+/* a client gone in the middle of a long request: asked every 500 ms */
+static int smb_copy_gone(struct smb2_context *ctx, u32 *checked)
+{
+	if (now_ms() - *checked < 500) return 0;
+	*checked = now_ms();
+	return conn_broken(smb2_get_fd(ctx));
+}
+
+/* A copy from the disc to the FlippyDrive whose requests come in order (the file from the start, each source offset
+ * the same as its target offset: Windows Explorer, the Mac Finder, smbclient and the Linux kernel send it so). A
+ * client's progress bar moves with each answered request, and the work is done twice: the disc to an SD card, then
+ * the SD card to the FlippyDrive. So a request that ends at byte `end` is answered once half of what was read plus half
+ * of what was moved reaches it: the disc is read ahead to 2 x end, and once all of it is on the SD card the move starts
+ * inside the requests that follow. The bar shows 0-50 % for the disc and 50-100 % for the move, and the last request is
+ * answered when the file is on the FlippyDrive. */
+static int smb_copy_split(struct smb2_context *ctx, const struct smb2_ioctl_request *req, smb_open *src, smb_open *dst,
+                          u32 count, u32 total, u64 end)
+{
+	u8 out[12] = {0};
+	u64 size = src->size, goal = 2 * end < size ? 2 * end : size;
+	u32 status = SMB2_STATUS_SUCCESS, checked = now_ms();
+	int r = 0;
+	if (!dst->split_move && !dst->split_done && dst->split_read < goal) {
+		r = smb_io_open(src, 0, 0);
+		if (!r) r = smb_io_open(dst, 1, 0);
+		if (r) return smb_copy_fail(ctx, req, smb_status(r));
+		smb_ra_drop(src);
+		while (dst->split_read < goal) {
+			u32 at = (u32)dst->split_read, n = goal - at > IO_SIZE ? IO_SIZE : (u32)(goal - at);
+			if (smb_copy_read(src, at, n) || v_write(&dst->vf, smb_sess.buf, n, at)) { status = SMB2_STATUS_IO_DEVICE_ERROR; goto reply; }
+			dst->split_read += n;
+			if (dst->split_read > dst->size) dst->size = dst->split_read;
+			xfer_touch(src->xfer);
+			xfer_touch(dst->xfer);
+			smb_wait_tick();
+			if (smb_copy_gone(ctx, &checked)) { status = SMB2_STATUS_CANCELLED; goto reply; }
+		}
+	}
+	if (2 * end > size && !dst->split_done) {
+		if (!dst->split_move) {
+			u64 key = src->copy_key;
+			smb_io_close(src, 0);                         /* no disc file open: the drive lets go of the bus for the move */
+			src->copy_key = key;
+			r = smb_io_close(dst, 1);                     /* the temp file, complete */
+			int k = stage_end(dst->path, !r, 1);
+			if (!k) { status = SMB2_STATUS_IO_DEVICE_ERROR; goto reply; }
+			dst->split_move = k;
+			dst->split_xf = xfer_begin();
+			stage_move_begin(&stage[k - 1], dst->split_xf);   /* a failure here ends the first step */
+		}
+		stage_slot *sl = &stage[dst->split_move - 1];
+		for (u64 need = 2 * end - size;;) {
+			int s = stage_move_step(sl, 250);
+			if (!s) {
+				if (smb_split_end(dst, 0)) status = SMB2_STATUS_IO_DEVICE_ERROR;
+				break;
+			}
+			if (sl->off >= need) break;
+			if (s == 2) usleep(50000);                    /* the FlippyDrive is not free yet */
+			smb_wait_tick();
+			if (smb_copy_gone(ctx, &checked)) { smb_split_end(dst, COPY_RESULT_GONE); status = SMB2_STATUS_CANCELLED; goto reply; }
+		}
+	}
+reply:
+	if (status == SMB2_STATUS_CANCELLED) log_smb(ctx, LV_COPY " %s -> %s cancelled: %s", src->path, dst->path, reason_text(COPY_RESULT_GONE));
+	if (status == SMB2_STATUS_SUCCESS) {
+		put_le32(out, count);
+		put_le32(out + 8, total);
+		dst->mtime = time(NULL);
+		smb_dc_forget();
+		if (!dst->copy_logged) {
+			log_smb(ctx, LV_COPY " on the console: %s -> %s", src->path, dst->path);
+			dst->copy_logged = 1;
+		}
+	}
+	return smb_copy_reply(ctx, req, dst, status, out, sizeof(out));
+}
+
 static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_request *req)
 {
 	const u8 *in = req->input;
@@ -1292,7 +1393,7 @@ static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_req
 	if (to < 0 || !strcasecmp(src->path, dst->path))
 		return smb_copy_fail(ctx, req, SMB2_STATUS_INVALID_DEVICE_REQUEST);
 	if (devices[to].kind == DEV_DVD) return smb_copy_fail(ctx, req, SMB2_STATUS_MEDIA_WRITE_PROTECTED);
-	if (devices[from].kind == DEV_DVD && devices[to].kind == DEV_FLIPPY && !stage_owns(dst->path)) {
+	if (devices[from].kind == DEV_DVD && devices[to].kind == DEV_FLIPPY && !dst->split_move && !dst->split_done && !stage_owns(dst->path)) {
 		/* The drive and the FlippyDrive share a bus: the disc is read to an SD card first and the file moved when the
 		 * client closes the target (stage_impl.h). The target, opened on the FlippyDrive by the client, stands for
 		 * the temp file from now on. A refusal is an error, not NOT_SUPPORTED, which would invite the client to send
@@ -1303,8 +1404,9 @@ static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_req
 			log_smb(ctx, LV_COPY " %s -> %s refused: %s", src->path, dst->path, reason_text(r));
 			return smb_copy_fail(ctx, req, r == STAGE_RESULT_ROOM ? SMB2_STATUS_DISK_FULL : SMB2_STATUS_IO_DEVICE_ERROR);
 		}
-		dst->size = 0;
+		dst->size = dst->split_read = 0;
 		dst->staged = 1;
+		dst->split_off = 0;
 		stage_wait_disc();
 	}
 
@@ -1349,6 +1451,19 @@ static int smb_copy_chunks(struct smb2_context *ctx, const struct smb2_ioctl_req
 		/* FAT short names can alias long names. Equal offsets cannot overwrite a different source range. */
 		if (from == to && target != off) return smb_copy_fail(ctx, req, SMB2_STATUS_NOT_SUPPORTED);
 		if (target + len > end) end = target + len;
+	}
+
+	if (dst->staged == 1 && !dst->split_off && !save) {
+		u64 at = smb_le64(in + 32);
+		int in_order = at <= dst->split_read;
+		for (u32 i = 0; i < count && in_order; i++) {
+			const u8 *chunk = in + 32 + i * 24;
+			in_order = smb_le64(chunk) == at && smb_le64(chunk + 8) == at;
+			at += smb_le32(chunk + 16);
+		}
+		if (in_order) return smb_copy_split(ctx, req, src, dst, count, total, at);
+		if (dst->split_move || dst->split_done) return smb_copy_fail(ctx, req, SMB2_STATUS_IO_DEVICE_ERROR);   /* the temp file is gone */
+		dst->split_off = 1;
 	}
 
 	u32 done = 0, part = 0, written = 0, status = SMB2_STATUS_SUCCESS;

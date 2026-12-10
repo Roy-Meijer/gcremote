@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import selectors
 import socket
 import subprocess
+import time
 
 
 def signed_copy(port, source, target):
@@ -90,3 +91,53 @@ def watched_smbclient(port, cmds, extra=(), timeout=60):
                                 capture_output=True, timeout=timeout + 30)
         proxy.result()
     return result, smb2_headers(bytes(sent))
+
+
+def timed_copy(port, source, target, stall=60):
+    """smbclient scopy through a relay that notes when each SMB2 message from the server arrived:
+    (result, [(seconds since the start, header dict)])"""
+    t0 = time.monotonic()
+    got, timed = bytearray(), []
+
+    def take():
+        pos = 0
+        while pos + 4 <= len(got):
+            n = int.from_bytes(got[pos + 1:pos + 4], "big")
+            if pos + 4 + n > len(got): break
+            pos += 4 + n
+        if pos:
+            now = time.monotonic() - t0
+            timed.extend((now, h) for h in smb2_headers(bytes(got[:pos])))
+            del got[:pos]
+
+    def relay(listener):
+        with listener.accept()[0] as client, socket.create_connection(("127.0.0.1", port), timeout=5) as server:
+            with selectors.DefaultSelector() as ready:
+                ready.register(client, selectors.EVENT_READ, (server, 0))
+                ready.register(server, selectors.EVENT_READ, (client, 1))
+                while True:
+                    events = ready.select(timeout=stall)
+                    if not events:
+                        raise TimeoutError("SMB test connection stalled")
+                    for key, _ in events:
+                        destination, direction = key.data
+                        try: data = key.fileobj.recv(65536)
+                        except OSError: return
+                        if not data:
+                            return
+                        if direction:
+                            got.extend(data)
+                            take()
+                        try: destination.sendall(data)
+                        except OSError: return
+
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as pool:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(5)
+        proxy = pool.submit(relay, listener)
+        result = subprocess.run(["smbclient", "-p", str(listener.getsockname()[1]), "//127.0.0.1/gamecube",
+                                 "-U", "gc%gamecube", "-m", "SMB3", "--client-protection=sign",
+                                 "-c", f'scopy "{source}" "{target}"'], capture_output=True, timeout=stall + 30)
+        proxy.result()
+    return result, timed
