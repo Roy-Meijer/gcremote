@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-09n"
+#define BUILD         "2026-12-10a"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -2513,7 +2513,7 @@ static void cmd_retr(session *s, const char *arg)
 	u32 partial = 0;                            /* bytes of the block that broke that the network did take */
 	if (xf >= 0 && off < vf.size) atomic_store(&xfer_progress[xf], 1);
 	u32 card_ms = 0, n = 0;                     /* card_ms: time spent waiting for the card */
-	int read_ahead = devices[vf.dev].kind != DEV_FLIPPY;
+	int read_ahead = 1;                         /* the next block is read while this one is sent, also on the FlippyDrive: its reads use the disc bus, not the network's */
 	u8 *b[2] = { s->buf, s->buf2 };
 	aio_req rq;
 	if (off < vf.size) {
@@ -2538,10 +2538,6 @@ static void cmd_retr(session *s, const char *arg)
 		}
 		int sent = 0;
 		if (send_all_n(d, b[cur], (int)got, &sent) < 0) { partial = (u32)sent; fail = 1; break; }
-		if (!read_ahead && next < vf.size) {
-			aio_start(&rq, &vf, b[cur ^ 1], n, (u32)next, 0);
-			pending = 1;
-		}
 		xfer_touch(xf);
 		off = next;
 		if (xf >= 0 && vf.size > start) atomic_store(&xfer_progress[xf], 1 + (int)((off - start) * 100 / (vf.size - start)));

@@ -761,7 +761,7 @@ static int smb_read_run(struct smb2_server *srv, struct smb2_context *smb2, stru
 	}
 	u64 next = req->offset + len, ra_len = next + len > h->size ? h->size - next : len;
 	/* no read ahead on a cartridge (its reads are done by the caller, the answer would wait for two) nor past 4 GiB */
-	if (h->mode == 1 && devices[h->vf.dev].kind != DEV_FLIPPY && devices[h->vf.dev].kind != DEV_GBA &&
+	if (h->mode == 1 && devices[h->vf.dev].kind != DEV_GBA &&
 	    next < h->size && next + ra_len <= 0x100000000ULL && atomic_load(&smb_ra_active) < SMB_RA_MAX && (h->ra_buf = memalign(32, (len + 31) & ~31))) {
 		h->ra_off = (u32)next;
 		h->ra_len = (u32)ra_len;
