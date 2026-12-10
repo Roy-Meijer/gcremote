@@ -75,13 +75,19 @@ Most changes take effect after a restart.
 
 ## Speeds
 
-Network speeds measured on a PAL GameCube with a Broadband Adapter:
+Network speeds measured on a PAL GameCube with a Broadband Adapter, from a wired Linux PC on the same network
+(24 MiB files, every transfer checked with md5, 10 December 2026):
 
-| Protocol | Download | Upload |
-|----------|----------|--------|
-| FTP | 18 Mbps | 12 Mbps |
-| SMB | 18 Mbps | 9 Mbps |
-| SFTP and SCP | 7 Mbps | 6 Mbps |
+| Protocol | Download from SD card | Upload to SD card | Download from FlippyDrive | Upload to FlippyDrive |
+|----------|----------|--------|----------|--------|
+| FTP | 1.74 MiB/s | 1.29 MiB/s | 2.16 MiB/s | 0.87 MiB/s |
+| SMB | 1.69 MiB/s | 1.10 MiB/s | 2.08 MiB/s | 0.73 MiB/s |
+| SFTP | 1.09 MiB/s | 0.70 MiB/s | 1.24 MiB/s | 0.14 MiB/s |
+| SCP | 1.13 MiB/s | 0.82 MiB/s | 1.29 MiB/s | 1.03 MiB/s |
+
+The SD card is the one in the SD2SP2. A whole disc downloads over FTP at 2.1 MiB/s. Copied to the FlippyDrive on the
+console (SMB from Explorer, or FTP `SITE CPFR`/`CPTO`) a 1.4 GiB disc takes about 40 minutes: about 14 to read it to
+an SD card, the rest to write it to the FlippyDrive. Over Wi-Fi a PC gets less, mostly for uploads.
 
 | Device | Reading | Writing |
 |--------|---------|---------|
