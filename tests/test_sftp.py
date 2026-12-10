@@ -199,6 +199,57 @@ check("sftp: an empty write at the very end of the offset range is refused too",
 code, msg = swrite(7, 2, b"still ok")
 check("sftp: and the connection still works", code == 0, (code, msg))
 p.kill()
+# ---- SFTP reads by hand: the read ahead must give the same bytes as plain reads, whatever order they come in ----
+ra = os.urandom(5 * 32768 + 777)
+open(disk(D.FLIPPY, "ra.bin"), "wb").write(ra)
+p = raw_ssh("sftp", subsystem=True)
+p.stdin.write(pkt(1, struct.pack(">I", 3))); p.stdin.flush()
+sread(p)
+rid = [10]
+def sreq(t, body):
+    rid[0] += 1
+    p.stdin.write(pkt(t, struct.pack(">I", rid[0]) + body)); p.stdin.flush()
+    return sread(p)
+def sopen(name):
+    t, b = sreq(3, sstr(name) + struct.pack(">II", 1, 0))
+    return b[8:8 + struct.unpack(">I", b[4:8])[0]] if t == 102 else None
+def sget(h, off, n):
+    t, b = sreq(5, sstr(h) + struct.pack(">QI", off, n))
+    if t == 103: return b[8:8 + struct.unpack(">I", b[4:8])[0]]
+    return struct.unpack(">I", b[4:8])[0] if b else -1                    # a status code
+h = sopen(b"/" + D.FLIPPY.encode() + b"/ra.bin")
+check("sftp read ahead: opened", h is not None)
+got = b""
+while len(got) < len(ra):
+    d = sget(h, len(got), 32768)
+    if not isinstance(d, bytes): break
+    got += d
+check("sftp read ahead: a sequential read gives the same bytes", got == ra, (len(got), len(ra)))
+check("sftp read ahead: a read at the end is EOF", sget(h, len(ra), 32768) == 1)
+check("sftp read ahead: a read past the end is EOF", sget(h, len(ra) + 100000, 32768) == 1)
+check("sftp read ahead: a random read afterwards is right", sget(h, 40000, 5000) == ra[40000:45000])
+check("sftp read ahead: and the one after it, a different length than the prefetch", sget(h, 45000, 100) == ra[45000:45100])
+check("sftp read ahead: and a jump back", sget(h, 0, 32768) == ra[:32768])
+check("sftp read ahead: then the next block as prefetched", sget(h, 32768, 32768) == ra[32768:65536])
+t, b = sreq(8, sstr(h))
+check("sftp read ahead: an fstat with a read ahead running is answered", t == 105, (t,))
+check("sftp read ahead: and the read after it is right", sget(h, 65536, 32768) == ra[65536:98304])
+check("sftp read ahead: the last block is short, then EOF", sget(h, 4 * 32768, 32768) == ra[4 * 32768:5 * 32768] and sget(h, 5 * 32768, 32768) == ra[5 * 32768:] and sget(h, len(ra), 32768) == 1)
+check("sftp read ahead: the same offset twice", sget(h, 100, 1000) == ra[100:1100] and sget(h, 100, 1000) == ra[100:1100])
+sget(h, 0, 4096)                                                          # leaves a read ahead running
+t, b = sreq(4, sstr(h))
+check("sftp read ahead: a close with a read ahead running is fine", t == 101 and struct.unpack(">I", b[4:8])[0] == 0, (t, b[:8]))
+check("sftp read ahead: the handle is gone after the close", sget(h, 0, 10) == 4)
+h = sopen(b"/" + D.FLIPPY.encode() + b"/ra.bin")
+check("sftp read ahead: a new handle reads the same", sget(h, 0, 32768) == ra[:32768])
+p.kill()                                                                  # the client drops with a read ahead running
+import time
+time.sleep(1)
+p = raw_ssh("sftp", subsystem=True)
+p.stdin.write(pkt(1, struct.pack(">I", 3))); p.stdin.flush()
+check("sftp read ahead: the server answers a new session after a dropped one", sread(p) is not None)
+p.kill()
+os.remove(disk(D.FLIPPY, "ra.bin"))
 for n in ("big4g.bin", "after.txt"):
     if os.path.exists(disk(D.FLIPPY, n)): os.remove(disk(D.FLIPPY, n))
 shutil.rmtree(LOCAL, ignore_errors=True)

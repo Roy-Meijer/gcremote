@@ -7,6 +7,7 @@
 #define SFTP_MAX_PACKET   (256 * 1024 + 64)
 #define SFTP_MAX_HANDLES  8
 #define SFTP_READ_MAX     (64 * 1024)
+#define SFTP_RA_MAX       4                   /* reads ahead at once: each holds one of libogc2's 64 semaphores, which the network stack shares */
 
 enum {
 	SSH_FXP_INIT = 1, SSH_FXP_VERSION = 2, SSH_FXP_OPEN = 3, SSH_FXP_CLOSE = 4, SSH_FXP_READ = 5,
@@ -29,6 +30,10 @@ typedef struct {
 	char path[PATH_MAX_LEN];
 	dirlist dl;
 	int dirpos;
+	aio_req ra;                  /* read-ahead: the block after the last read, read while that one is sent */
+	u8 *ra_buf;                  /* 32-byte aligned, ra_cap bytes, kept between reads */
+	u32 ra_cap, ra_off, ra_len;
+	int ra_pending;
 } sftp_handle;
 
 typedef struct {
@@ -191,9 +196,20 @@ static int sftp_lookup(const char *path, int *isdir, u64 *size, u32 *mtime)
 	return 1;
 }
 
+/* a read ahead still running is waited for; the handle's file is only touched again after this */
+static atomic_int sftp_ra_active;
+static void ra_drop(sftp_handle *h)
+{
+	if (h->ra_pending) { aio_finish(&h->ra); atomic_fetch_sub(&sftp_ra_active, 1); }
+	h->ra_pending = 0;
+}
+
 static int close_handle(sftp_ctx *c, sftp_handle *h)
 {
 	int r = 0;
+	ra_drop(h);
+	free(h->ra_buf);
+	h->ra_buf = NULL;
 	if (!h->used) return 0;
 	if (h->isdir) free(h->dl.e);
 	else { r = v_close(&h->vf); xfer_end(h->xfer); }
@@ -240,6 +256,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 	case SSH_FXP_FSTAT: {
 		sftp_handle *h = get_handle(c, r);
 		if (!h) return send_status(c, id, FX_FAILURE, "bad handle");
+		ra_drop(h);
 		o_begin(c, SSH_FXP_ATTRS, id);
 		o_attrs(c, h->isdir, h->vf.size, 0);
 		return o_send(c);
@@ -329,8 +346,32 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		o_begin(c, SSH_FXP_DATA, id);
 		o_u32(c, len);
 		if (c->olen + len > SFTP_MAX_PACKET) return send_status(c, id, FX_FAILURE, "too big");
-		if (v_read(&h->vf, c->out + c->olen, len, (u32)off)) return send_status(c, id, FX_FAILURE, "read error on the device");
+		int have = 0;
+		if (h->ra_pending && h->ra_off == (u32)off && h->ra_len == len) {   /* read ahead already */
+			h->ra_pending = 0;
+			int ra_bad = aio_finish(&h->ra);
+			atomic_fetch_sub(&sftp_ra_active, 1);
+			if (!ra_bad) { memcpy(c->out + c->olen, h->ra_buf, len); have = 1; }
+		} else ra_drop(h);
+		if (!have && v_read(&h->vf, c->out + c->olen, len, (u32)off)) return send_status(c, id, FX_FAILURE, "read error on the device");
 		c->olen += len;
+		u64 next = off + len, ra_len = next + len > h->vf.size ? h->vf.size - next : len;
+		/* no read ahead on a cartridge (its reads are done by the caller, the answer would wait for two), nor on a file being written, nor past 4 GiB */
+		if (!h->write && devices[h->vf.dev].kind != DEV_GBA && len && next < h->vf.size && next + ra_len <= 0x100000000ULL &&
+		    atomic_load(&sftp_ra_active) < SFTP_RA_MAX) {
+			if (h->ra_cap < len) {
+				free(h->ra_buf);
+				h->ra_buf = memalign(32, (len + 31) & ~31);
+				h->ra_cap = h->ra_buf ? len : 0;
+			}
+			if (h->ra_buf) {
+				h->ra_off = (u32)next;
+				h->ra_len = (u32)ra_len;
+				aio_start(&h->ra, &h->vf, h->ra_buf, h->ra_len, h->ra_off, 0);
+				atomic_fetch_add(&sftp_ra_active, 1);
+				h->ra_pending = 1;
+			}
+		}
 		xfer_touch(h->xfer);
 		return o_send(c);
 	}
@@ -341,6 +382,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		u32 len;
 		const u8 *data = r_bytes(r, &len);
 		if (!h || h->isdir || !h->write || r->bad) return send_status(c, id, FX_FAILURE, "bad handle");
+		ra_drop(h);
 		if (off > 0xFFFFFFFFULL || len > 0xFFFFFFFFULL - off) return send_status(c, id, FX_FAILURE, "file too big: gcremote writes up to 4 GiB");
 		if (len && v_write(&h->vf, data, len, (u32)off)) return send_status(c, id, FX_FAILURE, "write error on the device");
 		if (off + len > h->vf.size) h->vf.size = off + len;
@@ -418,6 +460,7 @@ static void sftp_serve(term *t)
 	}
 	for (int i = 0; i < SFTP_MAX_HANDLES; i++) {                /* the session ended with these still open: the uploads broke off */
 		sftp_handle *h = &c->h[i];
+		ra_drop(h);
 		if (whole_save_upload(&h->vf)) h->vf.virtual_failed = 1;
 		int drop = h->used && h->write && h->fresh && !buffered_card_upload(&h->vf) && leftover_deletable(h->path);
 		char path[PATH_MAX_LEN];
