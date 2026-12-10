@@ -89,9 +89,13 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 	int xf = xfer_begin();
 	u64 off = 0;
 	int bad = 0;
+	u8 *b[2] = { c->buf, t->s->buf2 };                    /* with the second block: written while the next one arrives */
+	aio_req rq;
+	int cur = 0, pending = 0;
 	while (off < size) {
 		u32 n = size - off > IO_SIZE ? IO_SIZE : (u32)(size - off);
-		if (scp_read(t, c->buf, n)) {                         /* the connection dropped: a save is not written from part of its data */
+		if (scp_read(t, b[cur], n)) {                         /* the connection dropped: a save is not written from part of its data */
+			if (pending) aio_finish(&rq);
 			if (whole_save_upload(&vf)) vf.virtual_failed = 1;
 			v_close(&vf);
 			xfer_end(xf);
@@ -104,9 +108,13 @@ static int scp_receive_file(scp_ctx *c, const char *path, u64 size)
 			return -1;
 		}
 		xfer_touch(xf);
-		if (!bad && v_write(&vf, c->buf, n, (u32)off)) bad = 1;
+		if (b[1]) {
+			if (pending) { if (aio_finish(&rq)) bad = 1; pending = 0; }
+			if (!bad) { aio_start(&rq, &vf, b[cur], n, (u32)off, 1); pending = 1; cur ^= 1; }
+		} else if (!bad && v_write(&vf, b[cur], n, (u32)off)) bad = 1;
 		off += n;
 	}
+	if (pending && aio_finish(&rq)) bad = 1;
 	if (bad && whole_save_upload(&vf)) vf.virtual_failed = 1;
 	r = v_close(&vf);
 	xfer_end(xf);
@@ -197,6 +205,34 @@ static int scp_send_path(scp_ctx *c, const char *path, const char *name, int top
 	term_write(t, head, n);
 	int r = scp_ack(t);
 	int xf = xfer_begin();
+	u8 *b[2] = { c->buf, t->s->buf2 };
+	if (b[1]) {                                          /* the next block is read while this one is sent */
+		aio_req rq;
+		int cur = 0, pending = 0;
+		u64 off = 0;
+		u32 k = 0;
+		if (!r && vf.size) {
+			k = vf.size > IO_SIZE ? IO_SIZE : (u32)vf.size;
+			aio_start(&rq, &vf, b[0], k, 0, 0);
+			pending = 1;
+		}
+		while (pending && !t->closed) {
+			pending = 0;
+			if (aio_finish(&rq)) { r = -1; break; }
+			u32 got = k;
+			u64 next = off + got;
+			if (next < vf.size) {
+				k = vf.size - next > IO_SIZE ? IO_SIZE : (u32)(vf.size - next);
+				aio_start(&rq, &vf, b[cur ^ 1], k, (u32)next, 0);
+				pending = 1;
+			}
+			term_write(t, b[cur], got);
+			xfer_touch(xf);
+			off = next;
+			cur ^= 1;
+		}
+		if (pending) aio_finish(&rq);
+	} else
 	for (u64 off = 0; !r && off < vf.size && !t->closed; ) {
 		u32 k = vf.size - off > IO_SIZE ? IO_SIZE : (u32)(vf.size - off);
 		if (v_read(&vf, c->buf, k, (u32)off)) { r = -1; break; }

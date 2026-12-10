@@ -385,6 +385,7 @@ static int ssh_start_now(void)
 		s->svc = "SSH";
 		s->pasv = -1;
 		s->buf = memalign(32, IO_SIZE);
+		s->buf2 = memalign(32, IO_SIZE);                       /* the second block of an SCP transfer: read or written while the first is sent or received */
 		s->fi = memalign(32, sizeof(flippyfileinfo));
 		s->fi2 = memalign(32, sizeof(flippyfileinfo));
 		LWP_SemInit(&s->wake, 0, 1);
