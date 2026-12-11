@@ -34,6 +34,9 @@ typedef struct {
 	u8 *ra_buf;                  /* 32-byte aligned, ra_cap bytes, kept between reads */
 	u32 ra_cap, ra_off, ra_len;
 	int ra_pending;
+	u8 *wb;                      /* a write handle: requests that follow each other are gathered here and written as one block of IO_SIZE */
+	u32 wb_off, wb_len;
+	int wb_bad;                  /* a gathered block failed to write: the next request or the close says so */
 } sftp_handle;
 
 typedef struct {
@@ -204,6 +207,18 @@ static void ra_drop(sftp_handle *h)
 	h->ra_pending = 0;
 }
 
+/* The Flippy and the cards write a block of IO_SIZE much faster than the 32 KB requests of most SFTP clients (0.14 against
+ * 0.9 MiB/s on the FlippyDrive): the data of requests that follow each other is gathered and written at 64 KB. 0 or 1 (failed) */
+static int wb_flush(sftp_handle *h)
+{
+	if (h->wb && h->wb_len) {
+		if (v_write(&h->vf, h->wb, h->wb_len, h->wb_off)) h->wb_bad = 1;
+		h->wb_off += h->wb_len;
+		h->wb_len = 0;
+	}
+	return h->wb_bad;
+}
+
 static int close_handle(sftp_ctx *c, sftp_handle *h)
 {
 	int r = 0;
@@ -212,7 +227,14 @@ static int close_handle(sftp_ctx *c, sftp_handle *h)
 	h->ra_buf = NULL;
 	if (!h->used) return 0;
 	if (h->isdir) free(h->dl.e);
-	else { r = v_close(&h->vf); xfer_end(h->xfer); }
+	else {
+		if (wb_flush(h)) { h->vf.virtual_failed = 1; r = -1; }
+		int cr = v_close(&h->vf);
+		if (!r) r = cr;
+		xfer_end(h->xfer);
+	}
+	free(h->wb);
+	h->wb = NULL;
 	if (h->write) { char sz[24]; log_c(c->s, "%s %s (%s)", LV_UPLOAD, h->path, fmt_size(sz, h->vf.size)); }
 	free(h->fi);
 	memset(h, 0, sizeof(*h));
@@ -339,6 +361,7 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		u64 off = r_u64(r);
 		u32 len = r_u32(r);
 		if (!h || h->isdir || r->bad) return send_status(c, id, FX_FAILURE, "bad handle");
+		if (h->write && wb_flush(h)) return send_status(c, id, FX_FAILURE, "write error on the device");   /* what was written is read back */
 		if (off >= h->vf.size) return send_status(c, id, FX_EOF, "");
 		if (off > 0xFFFFFFFFULL) return send_status(c, id, FX_FAILURE, "file too big: gcremote reads the first 4 GiB only");
 		if (len > SFTP_READ_MAX) len = SFTP_READ_MAX;
@@ -384,7 +407,19 @@ static int sftp_handle_packet(sftp_ctx *c, u8 type, rd *r)
 		if (!h || h->isdir || !h->write || r->bad) return send_status(c, id, FX_FAILURE, "bad handle");
 		ra_drop(h);
 		if (off > 0xFFFFFFFFULL || len > 0xFFFFFFFFULL - off) return send_status(c, id, FX_FAILURE, "file too big: gcremote writes up to 4 GiB");
-		if (len && v_write(&h->vf, data, len, (u32)off)) return send_status(c, id, FX_FAILURE, "write error on the device");
+		if (h->wb_bad) return send_status(c, id, FX_FAILURE, "write error on the device");
+		if (!h->wb) h->wb = memalign(32, IO_SIZE);
+		if (len && h->wb && len < IO_SIZE && !whole_save_upload(&h->vf)) {
+			if (h->wb_len && (h->wb_off + h->wb_len != (u32)off || h->wb_len + len > IO_SIZE)) wb_flush(h);
+			if (h->wb_bad) return send_status(c, id, FX_FAILURE, "write error on the device");
+			if (!h->wb_len) h->wb_off = (u32)off;
+			memcpy(h->wb + h->wb_len, data, len);
+			h->wb_len += len;
+			if (h->wb_len == IO_SIZE) wb_flush(h);
+			if (h->wb_bad) return send_status(c, id, FX_FAILURE, "write error on the device");
+		} else {
+			if (wb_flush(h) || (len && v_write(&h->vf, data, len, (u32)off))) return send_status(c, id, FX_FAILURE, "write error on the device");
+		}
 		if (off + len > h->vf.size) h->vf.size = off + len;
 		xfer_touch(h->xfer);
 		return send_status(c, id, FX_OK, "");
