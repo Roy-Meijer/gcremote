@@ -3,13 +3,13 @@
 Network access to a GameCube's SD cards, memory cards, discs and cartridges. Start it on the console, then open it in
 Windows Explorer (SMB) or use any FTP, SFTP or SSH client.
 
-New to this? Read the [user manual](docs/MANUAL.md).
+You can find the [user manual here](docs/MANUAL.md).
 
 ![gcremote](package/hero.png)
 
 ## Install
 
-With a Broadband Adapter connected, copy `apps/gcremote/` from the release zip to an SD card and start
+With an ethernet adapter connected, copy `apps/gcremote/` from the release zip to an SD card and start
 `default.dol` from a loader such as Swiss.
 
 ## Connect
@@ -20,42 +20,40 @@ With a Broadband Adapter connected, copy `apps/gcremote/` from the release zip t
 | FTP | `ftp://gamecube` | no password |
 | SSH, SFTP and SCP | `ssh gamecube@gamecube` | no password |
 
-If `gamecube` doesn't work, use the IP address on the TV. `passwd` in the SSH shell sets one password for all protocols.
+If the host name `gamecube` doesn't work, use the IP address on the TV. `passwd` in the SSH shell sets one password for all protocols.
 
 ## Folders
 
 | Folder | Device |
 |--------|--------|
-| `/disc` | the disc in the disc drive, as `<title> [<ID>].iso` (read only) |
+| `/disc` | the game disc in the disc drive, as `<title> [<ID>].iso` (read only) |
 | `/gcloader` | GC Loader |
 | `/flippy` | FlippyDrive |
 | `/memcard-a`, `/memcard-b` | memory card in slot A or B |
 | `/sdcard-a`, `/sdcard-b` | SD card adapter (such as SD Gecko) in slot A or B |
 | `/mmce-a`, `/mmce-b` | MMCE (such as MemCard PRO GC) in slot A or B; its current virtual card shows as `/memcard-a` or `/memcard-b` |
 | `/sdcard-sp2`, `/mmce-sp2` | SD2SP2 or MMCE in serial port 2 |
-| `/gbplayer` | a Game Boy or Game Boy Advance cartridge in the Game Boy Player (no Player disc needed) |
+| `/gbplayer` | a Game Boy or Game Boy Advance cartridge in the Game Boy Player (no disc needed) |
 | `/gbalink-2` to `/gbalink-4` | a Game Boy Advance connected by a GameCube Game Boy Advance Link Cable in controller port 2, 3 or 4 |
 
 ## What you can do
 
-- **File transfers:** Copy files over the network, or use `cp` in the SSH shell to copy between GameCube devices.
-- **Rip discs:** Download an ISO from `/disc`, or copy it to an SD card. Copied to the FlippyDrive, it goes through an SD card by itself (the disc is read there in one go, then moved).
-- **Memory cards:** Copy `.gci` saves in or out, or download `card.raw` for the whole card. Supported card images
-  show their saves in `<name>.raw.contents`.
-- **Game Boy cartridges:** Copy the ROM or `.sav` from the cartridge folder. Copy a compatible `.sav` back to restore it.
-  - **Game Boy Player:** Insert the cartridge when Status says `Insert cartridge`.
-  - **Game Boy Advance Link Cable:** Back up your save first. With the cable connected, turn on the handheld with
-    the slot empty, then insert the cartridge.
-  - Leave the cartridge in until the save finishes writing.
-  - With ROM caching on (the default) a cartridge is read onto the card in the background as soon as it is in, so
-    a copy later comes from the card. A copy started meanwhile follows the same read.
-- **Backups:** By default, gcremote keeps the last 20 backups per save in `.gcremote/backups/`.
-- **SSH shell:** Run `help` for commands or `man <command>` for details.
+- **File transfers:** Copy files over the network with SMB (Windows network share) or FTP, or use `cp` in the SSH shell to copy between GameCube devices
+- **Rip discs:** Copy an ISO from `/disc`, or copy it to an SD card
+- **Memory cards:** Copy individual save files using the `.gci` file, or the whole memory card using `card.raw`. Emulated memory cards
+  show the same structure in a folder called `<name>.raw.contents`
+- **Game Boy cartridges:** Copy a ROM or save file from the cartridge. Copy a compatible save file back to write it to the cartridge
+  - **Game Boy Player:** Insert the cartridge when the Status shows `Insert cartridge`, then a `/gbplayer` folder will appear. This supports Game Boy, Game Boy Color and Game Boy Advance games
+  - **Game Boy Advance Link Cable:** With the cable connected, turn on the handheld with the slot empty, then when the Game Boy Advance screen says so, insert a Game Boy Advance cartridge. Then a `/gbalink-X` folder will be created. This only supports Game Boy Advance games
+  - With the setting ROM caching on (default) a cartridge is read onto your SD card in the background as soon as it is inserted, so
+    a copy later comes from the SD card
+- **Backups:** With the setting Auto backup saves on (default), save file backups be created automatically on your SD card before writing it to the Memory Card or Game Boy cartridge, making sure you can always recover your old save files. By default, the last 20 save files are backed up
+- **SSH shell:** Connect with your favourite SSH client and run `help` to see all commands
+
 
 ## On the TV
-
-- **X** opens Status; press it again for the full log. **Y** opens Setup. Navigate with the **D-pad**.
-- **START** quits after active transfers and save writes finish. **B** cancels quitting.
+- **X** opens Status. Press **X** again to see the full log. **Y** opens Setup in which you can change settings
+- **START** quits the app after active transfers and save writes finish.
 
 ![Home at 480p showing connection details, devices and recent activity.](docs/screenshots/home.png)
 
@@ -70,13 +68,11 @@ If `gamecube` doesn't work, use the IP address on the TV. `passwd` in the SSH sh
 
 ## Settings
 
-Use Setup (**Y**) or edit `.gcremote/config.ini`. See [config-example.ini](package/config-example.ini) for options.
-Most changes take effect after a restart.
+You can change all settings in the Setup (**Y**) menu or by editing `.gcremote/config.ini`. [config-example.ini](package/config-example.ini) is the default config file, you can create a copy and change the settings to your preference before starting the app for the first time (if needed). If the tool cannot find any config file, it will create the default one. Some settings changes take effect after restarting the app.
 
 ## Speeds
 
-Network speeds measured on a PAL GameCube with a Broadband Adapter, from a wired Linux PC on the same network
-(24 MiB files, every transfer checked with md5, 10 December 2026):
+Network speeds measured on a PAL GameCube with a Broadband Adapter, from a wired Linux PC on the same network:
 
 | Protocol | Download from SD card | Upload to SD card | Download from FlippyDrive | Upload to FlippyDrive |
 |----------|----------|--------|----------|--------|
@@ -85,11 +81,7 @@ Network speeds measured on a PAL GameCube with a Broadband Adapter, from a wired
 | SFTP | 1.12 MiB/s | 0.70 MiB/s | 1.24 MiB/s | 0.72 MiB/s |
 | SCP | 1.16 MiB/s | 0.82 MiB/s | 1.29 MiB/s | 1.03 MiB/s |
 
-The SD card is the one in the SD2SP2. A whole disc downloads over FTP at 2.1 MiB/s. Copied to the FlippyDrive on the
-console (SMB from Explorer, or FTP `SITE CPFR`/`CPTO`) a 1.4 GiB disc takes about 40 minutes: about 14 to read it to
-an SD card, the rest to write it to the FlippyDrive. Over Wi-Fi a PC gets less, mostly for uploads.
-
-The FlippyDrive hardware can return a wrong byte now and then (about once per 3 GiB); the server re-reads such bytes, but large downloads are best checked with md5.
+Device speeds on the console, reading into RAM and writing from RAM:
 
 | Device | Reading | Writing |
 |--------|---------|---------|
@@ -103,14 +95,16 @@ The FlippyDrive hardware can return a wrong byte now and then (about once per 3 
 
 \* Uploads to an SD card in slot A reached 0.25 MiB/s in these tests. Slot A shares its bus with the Broadband Adapter.
 
-Device speeds were measured on the console. Cartridge write speeds include save verification.
+Game boy cartridge write speeds include save verification.
 
-## Not tested on a console yet
+## Not yet tested on real hardware
 
 - GC Loader and MMCE
 - The disc drive without a FlippyDrive, and starting gcremote from a burned GameCube disc (miniDVD)
-- `update` on the console, backups to a PC or NAS share
+- Backups to a PC or NAS share
 - Network adapters other than the Broadband Adapter
+
+If someone tests one of these, I'm happy to learn about the result 🙂
 
 ## Developing
 
