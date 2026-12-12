@@ -59,25 +59,20 @@ reset), the copy stops at its next part, at most 16 MiB further.
 
 ### Game Boy Player
 
-You can read a Game Boy, Game Boy Color or Game Boy Advance cartridge in a Game Boy Player. You do not need the
-Player disc.
+You can read a Game Boy, Game Boy Color or Game Boy Advance cartridge in a Game Boy Player. You do not need the Player disc.
 
-- A Game Boy Advance cartridge shows as `<title> [<ID><maker>].gba` (the ROM) and `<title> [<ID><maker>].sav`
-  (the save). It also shows `gba_bios.bin`, the BIOS of the console
+- A Game Boy Advance cartridge shows as `<title> [<ID><maker>].gba` (the ROM) and `<title> [<ID><maker>].sav` (the save). It also shows `gba_bios.bin`, the BIOS of the console
 - A Game Boy or Game Boy Color cartridge shows as `<title>.gb` and `<title>.sav`
 - Insert the cartridge when the Status page says `Insert cartridge`
-- The first time, gcremote reads the whole ROM and keeps a copy on your SD card (`.gcremote/gba` or
-  `.gcremote/gb`). A Game Boy cartridge takes a few minutes. The next time, the ROM comes from the copy
-- Copy a `.sav` back to write the save to the cartridge. gcremote checks it after writing. Some Game Boy
-  cartridge types can only be read. You cannot write their save, and gcremote tells you
+- The first time, gcremote reads the whole ROM and keeps a copy on your SD card (`.gcremote/gba` or `.gcremote/gb`). A Game Boy cartridge takes a few minutes. The next time, the ROM comes from the copy
+- Copy a `.sav` back to write the save to the cartridge. gcremote checks it after writing. Some Game Boy cartridge types can only be read. You cannot write their save, and gcremote tells you
 
-### GBA link cable
+### GameCube Game Boy Advance Link Cable
 
-A Game Boy Advance on the GameCube link cable works the same way. It is slower.
+This works the same as the Game Boy Player, but it is slower. Also it does not support Game Boy and Game Boy Color games.
 
-- Back up the save first
-- With the cable connected, switch on the Game Boy Advance with the cartridge slot empty. Then insert the
-  cartridge
+- With the cable connected, switch on the Game Boy Advance with the cartridge slot empty
+- Wait until the software has started, then insert the cartridge
 
 For both, **leave the cartridge in until the save has finished writing.**
 
@@ -201,7 +196,7 @@ If there is no picture after you change the screen mode, change it back over the
 
 ### Advanced
 
-Only change these if you know what they do.
+Change these settings with caution
 
 | Name | What it does | Default | Key |
 |------|--------------|---------|-----|
@@ -383,16 +378,3 @@ the console off and on, and update by hand. Your settings and backups in `.gcrem
 - **Do not format by accident.** The `format` command and the FTP `SITE FORMAT` command erase a whole card
 - **Other people on your network.** With no password, anyone on your network has the same access you have. Set
   a password (section 7) unless you trust everyone there
-
-## Things I noticed
-
-- Section 11 says "last 20 copies per save", but `backup.save_backups_kept` can be changed (default 20, `0` or `all` keeps every one).
-- Home says "Setup" (Y), but the section and page are called Settings. Check which name the TV shows.
-- Section 11 writes `Saves  none pending` with two spaces, section 5 writes `none pending` with one.
-- Section 3 now says `\\gamecube\gamecube` (your edit). The NetBIOS row, section 7 (SMB) and section 9 still say `\\gamecube`.
-- The Update default is written "Ask (`prompt`)". The config value is `prompt`, the TV says Ask.
-- Section 9 says START at the Checking screen leaves to the loader, but START on Home asks you to wait when transfers run. Check both behave the same.
-- The source had "The setting" twice in the disc part (typo). I wrote it once.
-- Folder `sdcard-sp2` in section 4, but "SD card in SP2" in section 6. Same thing, different wording.
-- I shortened the heading "The login, and why it is open" to "The login", and renamed "Only back up what you can find again" to "Where the backups are".
-- I changed "Windows Explorer" to "Windows File Explorer" and "fixed address" to "static IP address" to match your edits.
