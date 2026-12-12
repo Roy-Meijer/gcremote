@@ -72,8 +72,8 @@ Each device shows up as a folder. A folder only shows up when the device is ther
 ### SD cards and FlippyDrive
 
 These are normal folders. Copy, rename and delete files like on any drive. Do not remove the card while
-something is copying (see section 11). Slot A shares its bus with the Broadband Adapter, so an SD card there
-is slow for uploads.
+something is copying (see section 11). If an SD card in slot A and the Broadband Adapter are both connected, they
+share the same connection. Uploads to that SD card are then slow.
 
 ### Memory cards
 

@@ -93,7 +93,7 @@ Device speeds on the console, reading into RAM and writing from RAM:
 | Game Boy cartridge in the Game Boy Player | 15.5 KiB/s | 0.8 KiB/s |
 | Game Boy Advance on the GameCube Game Boy Advance Link Cable | 14 KiB/s | 0.6 KiB/s |
 
-\* Uploads to an SD card in slot A reached 0.25 MiB/s in these tests. Slot A shares its bus with the Broadband Adapter.
+\* Uploads to an SD card in slot A reached 0.25 MiB/s in these tests. If an SD card in slot A and the Broadband Adapter are both connected, they share the same connection.
 
 Game boy cartridge write speeds include save verification.
 
