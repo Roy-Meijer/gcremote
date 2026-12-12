@@ -54,7 +54,7 @@ static u32 di_take_back(void);
 #include "devnames.h"
 #include "logfmt.h"
 
-#define BUILD         "2026-12-10l"
+#define BUILD         "2026-12-12h"
 #if defined(__has_include)
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"                   /* VERSION, GIT_HASH and BUILD_MARK, written by the Makefile (tools/version.sh decides them) */
@@ -1194,6 +1194,35 @@ static int x_open(const char *path, vfile *vf, flippyfileinfo *fi, int write, u3
 
 static int x_last;                         /* the last FlippyDrive result or errno behind a failed read/write */
 
+/* The FlippyDrive now and then hands back a 0 instead of the real first byte of a 16 KiB piece of a read (seen about
+ * once per 3 GiB, always one byte, always 0, at 0, 16 or 32 KiB into a 64 KiB read; the data on it is right and
+ * a second read gives it). So every byte that starts such a piece and reads as 0 is read once more on its own. */
+static u32 flippy_zero_fixes;                /* shown in SITE INFO */
+static void flippy_zero_check(flippyfileinfo *fi, u8 *buf, u32 p, u32 off)
+{
+	u8 again;
+	if (buf[p]) return;
+	if (flippy_pread(fi, &again, 1, off + p) != FLIPPY_RESULT_OK || !again) return;
+	buf[p] = again;
+	flippy_zero_fixes++;
+	log_info(DEVN_FLIPPY, "a read gave 0 instead of %02X at byte %u, read it again", again, (unsigned)(off + p));
+}
+
+static flippyresult flippy_pread_checked(flippyfileinfo *fi, u8 *buf, u32 len, u32 off)
+{
+	flippyresult r = flippy_pread(fi, buf, len, off);
+	if (r != FLIPPY_RESULT_OK || !len) return r;
+	u32 body = len > 32 ? -(u32)(uintptr_t)buf & 31 : 0;          /* where flippy_pread's main transfer starts */
+	flippy_zero_check(fi, buf, 0, off);
+	for (u32 p = (16384 - off % 16384) % 16384; p < len; p += 16384)              /* pieces of the file */
+		if (p) flippy_zero_check(fi, buf, p, off);
+	for (u32 p = body; p < len; p += 16384)                                      /* pieces of the transfer */
+		if (p && (off + p) % 16384) flippy_zero_check(fi, buf, p, off);
+	u32 tail = body + ((len - body) & ~31);                                      /* the short last transfer */
+	if (len > 32 && tail < len && tail && (off + tail) % 16384 && (tail - body) % 16384) flippy_zero_check(fi, buf, tail, off);
+	return FLIPPY_RESULT_OK;
+}
+
 static int x_read_file(vfile *vf, void *buf, u32 len, u32 off)
 {
 	if (devices[vf->dev].kind == DEV_GBA) return gba_read(vf, buf, len, off);
@@ -1204,7 +1233,7 @@ static int x_read_file(vfile *vf, void *buf, u32 len, u32 off)
 	}
 	if (devices[vf->dev].kind == DEV_DVD) return dvd_read(buf, len, off) ? -1 : 0;
 	if (devices[vf->dev].kind == DEV_FLIPPY)
-		return (x_last = flippy_pread(vf->fi, buf, len, off)) == FLIPPY_RESULT_OK ? 0 : -1;
+		return (x_last = flippy_pread_checked(vf->fi, buf, len, off)) == FLIPPY_RESULT_OK ? 0 : -1;
 	if (lseek(vf->fd, off, SEEK_SET) != (off_t)off) { x_last = 100 + errno; return -1; }
 	u8 *p = buf;
 	while (len) {
@@ -2732,6 +2761,7 @@ static void site_info(session *s)
 	if (update_offer[0]) reply(s, " update %s is available (this is v%s%s)", update_offer, VERSION, BUILD_MARK);
 	reply(s, " sessions %d of %d, you are %d", n, MAX_SESSIONS, s->id);
 	{ char sz[24]; reply(s, " free memory %s", fmt_size(sz, (u32)SYS_GetArena1Size())); }
+	if (flippy_zero_fixes) reply(s, " flippy bytes read again %u", flippy_zero_fixes);
 	reply(s, "211 End");
 }
 

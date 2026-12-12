@@ -89,6 +89,8 @@ The SD card is the one in the SD2SP2. A whole disc downloads over FTP at 2.1 MiB
 console (SMB from Explorer, or FTP `SITE CPFR`/`CPTO`) a 1.4 GiB disc takes about 40 minutes: about 14 to read it to
 an SD card, the rest to write it to the FlippyDrive. Over Wi-Fi a PC gets less, mostly for uploads.
 
+The FlippyDrive hardware can return a wrong byte now and then (about once per 3 GiB); the server re-reads such bytes, but large downloads are best checked with md5.
+
 | Device | Reading | Writing |
 |--------|---------|---------|
 | FlippyDrive | 8 MiB/s | 4 MiB/s |

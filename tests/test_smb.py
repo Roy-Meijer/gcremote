@@ -46,6 +46,12 @@ check("a failed SMB login is not logged as connected", sum(e == "connected as" f
 rc, out = smb("ls", user=None)
 check("guest allowed while no password is set", rc == 0 and (" " + D.FLIPPY + " ") in out, out)
 
+zf = bytes(b or 1 for b in random.Random(8).randbytes(200_000))
+open(os.path.join(FL, "zerofault.bin"), "wb").write(zf)
+rc, out = smb("get %s\\zerofault.bin %s" % (D.FLIPPY, os.path.join(W, "zerofault.bin")))
+check("FlippyDrive bytes that read as 0 at the start of a 16 KiB piece are read again (SMB)", rc == 0 and open(os.path.join(W, "zerofault.bin"), "rb").read() == zf, out)
+os.remove(os.path.join(FL, "zerofault.bin"))
+
 data = random.Random(7).randbytes(3_300_000)
 open(os.path.join(W, "big.bin"), "wb").write(data)
 for card, disk in ((D.FLIPPY, FL), (D.SDCARD_A, SDA)):

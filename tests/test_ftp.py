@@ -542,6 +542,20 @@ def test_big_files(f):
             if os.path.exists(p): os.remove(p)
 
 
+def test_flippy_zero_bytes(f):
+    """the FlippyDrive sometimes reads 0 for the first byte of a 16 KiB piece: such a byte is read again (the fake drive does it on every piece of a file named zerofault)"""
+    import random
+    data = bytes(b or 1 for b in random.Random(7).randbytes(300000))   # no 0 except the run below
+    data = data[:100000] + bytes(40000) + data[140000:]          # real zeros at piece starts stay zeros
+    with open(disk(D.FLIPPY, "zerofault.bin"), "wb") as h: h.write(data)
+    try:
+        check("a FlippyDrive read with zeroed piece starts comes back right", get(f, "/" + D.FLIPPY + "/zerofault.bin") == data)
+        for rest in (1, 16383, 16385, 70000, 299990):
+            check("the same from offset %d" % rest, get(f, "/" + D.FLIPPY + "/zerofault.bin", rest=rest) == data[rest:])
+    finally:
+        os.remove(disk(D.FLIPPY, "zerofault.bin"))
+
+
 PART = ".gcremote-part"
 
 
@@ -753,6 +767,7 @@ def main():
     test_many(f)
     test_copy_format(f)
     test_big_files(f)
+    test_flippy_zero_bytes(f)
     test_stor_without_data_connection(f)
     test_stor_part_file(f)
     test_stor_reset_ends_nothing(f)

@@ -23,7 +23,7 @@
 
 #define ROOT "flippyroot"
 
-static struct { int used; int fd; DIR *dir; } H[FLIPPY_MAX_HANDLES + 1];
+static struct { int used; int fd; DIR *dir; int zerofault; } H[FLIPPY_MAX_HANDLES + 1];
 static int open_count, max_open, problems;
 
 static void report(void)
@@ -45,6 +45,7 @@ static int alloc_handle(void)
 			H[i].used = 1;
 			H[i].fd = -1;
 			H[i].dir = NULL;
+			H[i].zerofault = 0;
 			if (++open_count > max_open) max_open = open_count;
 			return i;
 		}
@@ -116,6 +117,7 @@ flippyresult flippy_open(flippyfileinfo *info, const char *path, u32 flags)
 	int h = alloc_handle();
 	if (!h) { close(fd); return f->result = FLIPPY_RESULT_TOO_MANY_OPEN_FILES; }
 	H[h].fd = fd;
+	H[h].zerofault = strstr(path, "zerofault") != NULL;   /* like the real drive at its worst: 0 for the first byte of every 16 KiB of a transfer */
 	fstat(fd, &st);
 	f->size = st.st_size;
 	f->handle = h;
@@ -140,6 +142,13 @@ flippyresult flippy_pread(flippyfileinfo *info, void *buf, u32 len, u32 offset)
 	const char *delay = getenv("GCREMOTE_TEST_FLIPPY_READ_US");
 	if (delay && len >= 32768) usleep(atoi(delay));
 	ssize_t n = pread(H[h].fd, buf, len, offset);
+	if (H[h].zerofault && len > 32 && n == (ssize_t)len) {
+		u32 body = -(uintptr_t)buf & 31;                /* flippy.c sends the unaligned head on its own */
+		((u8 *)buf)[0] = 0;
+		for (u32 p = body; p < len - 32; p += 16384) ((u8 *)buf)[p] = 0;
+		u32 tail = body + ((len - body) & ~31u);
+		if (tail < len) ((u8 *)buf)[tail] = 0;
+	}
 	return info->file.result = (n == (ssize_t)len ? FLIPPY_RESULT_OK : FLIPPY_RESULT_DISK_ERR);
 }
 
