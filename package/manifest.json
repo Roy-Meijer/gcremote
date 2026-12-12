@@ -5,7 +5,7 @@
   "description_long": "Access your GameCube's SD cards, memory cards, discs and Game Boy cartridges via the network from Windows Explorer (SMB), or with any FTP, SFTP, SCP or SSH client. Transfer files, rip discs, and back up or restore GameCube and Game Boy saves. Supports FlippyDrive, the Game Boy Player and the GameCube Game Boy Advance Link Cable. GC Loader and MMCE have not been tested on a console. See the GitHub repository for the manual.",
   "category": "utilities",
   "platforms": ["gamecube"],
-  "peripherals": ["bba", "controller", "flippydrive", "gcloader", "sd_gecko", "sd2sp2", "mmce", "memory_card", "disc", "gb_player", "gba_link_cable"],
+  "peripherals": ["bba", "controller", "flippydrive", "sd_gecko", "sd2sp2", "memory_card", "disc", "gb_player", "gba_link_cable"],
   "license": {
     "spdx": "GPL-3.0-or-later",
     "url": "https://github.com/Roy-Meijer/gcremote/blob/main/LICENSE"
