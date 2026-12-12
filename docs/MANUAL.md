@@ -9,13 +9,12 @@ over your home network.
 You need:
 
 - A GameCube with a **Broadband Adapter** (the network adapter that goes in the serial port on the bottom).
-  Other network adapters have not been tested.
-- A network cable from the adapter to your router. The router should hand out addresses (DHCP, the default).
-- A way to start homebrew (a program that is not a game). This can be a FlippyDrive, an SD card adapter with
-  Swiss, or another loader. gcremote is one file, `default.dol`, that the loader starts.
-- An SD card for gcremote's own files (settings, backups, copies of cartridge ROMs). The card you start from is
-  used. Without a card for it, gcremote still runs, but it cannot save settings or make backups.
-- A PC with Windows (Explorer is enough to start with).
+  Other network adapters should also work but have not been tested.
+- A network cable from the adapter to your router. The router should hand out IP addresses (DHCP, the default), or you can set a static IP address.
+- A way to start homebrew.
+- An SD card for gcremote's own files (settings, backups, copies of cartridge ROMs). The device that gcloader starts from is
+  used for these files. Without such an SD card, gcremote still runs, but it cannot save settings or make backups.
+- Any device running a SSH, SMB or FTP client which is connected to the same network. For example a Windows PC with File Explorer, a Linux PC, an Android phone with RS File Manager, ... There are many options
 
 Not tested on a console yet: GC Loader, MMCE (MemCard PRO GC), the disc drive without a FlippyDrive, starting
 from a burned miniDVD, and the backup copy to a PC or NAS share.
@@ -25,42 +24,39 @@ from a burned miniDVD, and the backup copy to a PC or NAS share.
 ### With Dolphin Depot
 
 gcremote is in the Dolphin Depot catalog. Install it from the Depot app like any other app; it ends up in
-`apps/gcremote/` on the card the Depot app uses.
+`apps/gcremote/` on the SD card.
 
 ### By hand
 
-1. Download `gcremote-<version>.zip` from the GitHub releases page of Roy-Meijer/gcremote.
+1. Download `gcremote-<version>.zip` from the releases page.
 2. Unpack it on your PC. It holds a folder `apps/gcremote/` with three files:
    - `default.dol` is the program.
    - `opening.bnr` is the picture and name some loaders show.
    - `config-example.ini` is a list of all settings with their defaults. You do not have to use it.
-3. Copy the whole `apps/gcremote/` folder to your SD card, so you get `apps/gcremote/default.dol` on the card.
-4. Put the card in the console, plug in the Broadband Adapter and the network cable, and start `default.dol`
+3. Copy the whole `apps/gcremote/` folder to your SD card, so you have `apps/gcremote/default.dol` on your SD card.
+4. Put the SD card in the console, plug in the network adapter and the network cable, and start `default.dol`
    from a loader such as Swiss.
 
 ## 3. First start
 
-1. Switch on the GameCube and start gcremote. For a moment the TV says `Checking <device>` and a number of
-   seconds. gcremote is looking at each card slot, the disc drive and the cartridge devices. This takes a few
-   seconds, longer with a FlippyDrive or an empty disc drive.
+1. Switch on the GameCube and start gcremote. For a moment, it will show `Checking <device>` and a number of seconds. gcremote is searching for devices. This takes a few seconds.
 2. Then the **Home** page appears. It shows:
-   - `Host`: the name of the console (`gamecube`).
-   - `SMB`, `FTP` and `SSH`: the addresses to use from your PC.
-   - `Devices`: everything gcremote found, with free space.
-   - `Clients`: how many PCs are connected.
-   - `Activity`: what happened recently.
-3. If the TV says `Network` and a message instead, the network is not up. Check the adapter and the cable.
+   - `Host`: the name of the console (default is `gamecube`)
+   - `SMB`, `FTP` and `SSH`: the addresses to use from your PC
+   - `Devices`: every device which gcremote found
+   - `Clients`: how many clients are connected
+   - `Activity`: what happened recently
+3. If the TV shows a network message instead of the addresses, the network is not upf the TV shows a network message instead of the addresses, the network is not up.
 
-**Finding the address.** Read the `SMB`, `FTP` and `SSH` lines on the TV. They show the exact address. If you
-set a fixed IP address, or `\\gamecube` does not work, use the number (like `192.168.1.57`) in its place.
+### Finding the IP address
+Read the `SMB`, `FTP` and `SSH` lines on the TV. They show the current IP address. If you set a static IP address, or `\\gamecube` does not work, use the address itself (like `192.168.1.57`) instead.
 
-**Windows Explorer.** Click the address bar of an Explorer window, type `\\gamecube` and press Enter. Open the
-share `gamecube`. If Windows asks for a login, use the user name `gamecube` and the password `gamecube`
-(or your own password if you set one, see section 7). Inside you see one folder per device.
+### Connecting with Windows File Explorer
+Click the address bar of an Explorer window, type `\\gamecube\gamecube` and press Enter. If Windows asks for a login, use the user name `gamecube` and the password `gamecube` (or your own password if you set one, see section 7). You will see one folder per device
 
 ## 4. What you can reach
 
-Each device is a folder at the top. A folder only shows up when the device is there.
+Each device shows up as a folder. A folder only shows up when the device is there
 
 | Folder | What it is | Read | Write |
 |--------|------------|------|-------|
