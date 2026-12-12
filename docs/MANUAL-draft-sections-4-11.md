@@ -1,6 +1,6 @@
 ## 4. What you can reach
 
-Each device is a folder at the top. A folder only shows up when the device is there.
+Each device shows up as a folder. A folder only shows up when the device is there
 
 | Folder | What it is | Read | Write |
 |--------|------------|------|-------|
@@ -21,14 +21,14 @@ there is slow for uploads.
 
 ### Memory cards
 
-The folder shows each save as a `.gci` file. There is also one file `card.raw`. This is the whole card as an
-image.
+The folder shows each save as a `.gci` file. There is also one file called `card.raw`, which is the whole card as
+an image.
 
-- Copy a `.gci` out to back up one save. Copy a `.gci` in to add a save.
-- Copy `card.raw` out to back up the whole card. You cannot delete `card.raw`.
-- Copy a `.raw` image in to import the saves in it. A save with the same name is replaced, after a backup.
-- For supported card images, the saves also show in a folder called `<name>.raw.contents`.
-- Memory cards are slow, especially when writing. A save takes a few seconds and a full card takes minutes.
+- Copy a `.gci` out to back up one save. Copy a `.gci` in to add a save
+- Copy `card.raw` out to back up the whole card. You cannot delete `card.raw`
+- Copy a `.raw` image in to import the saves in it. A save with the same name is replaced, after a backup
+- Supported card images also show their saves in a folder called `<name>.raw.contents`
+- Memory cards are slow, especially when writing. A save takes a few seconds and a full card takes minutes
 
 ### The disc
 
@@ -51,8 +51,8 @@ disc is being read. All writes do this when Where disc copies wait is Off.
 
 When the PC goes away during a copy (the program is closed or the network drops), gcremote notices within a few
 seconds. It stops the copy and frees the disc, the SD card and the FlippyDrive. This works for copies started
-with FTP (SITE CPFR and CPTO), with `cp` in the shell and with an SMB copy (Windows Explorer, the Mac Finder).
-An upload that breaks off (SMB, FTP, SCP, SFTP) is handled the same way. Nothing half done is kept. The
+with FTP (SITE CPFR and CPTO), with `cp` in the shell and with an SMB copy (Windows File Explorer, the Mac
+Finder). An upload that breaks off (SMB, FTP, SCP, SFTP) is handled the same way. Nothing half done is kept. The
 temporary file and the unfinished target file are deleted. When the FlippyDrive is busy at that moment, the
 target is deleted as soon as it is free. An SMB copy whose connection closes cleanly in the middle (not reset)
 is stopped at its next part, at most 16 MiB further.
@@ -63,21 +63,21 @@ You can read a Game Boy, Game Boy Color or Game Boy Advance cartridge in a Game 
 Player disc.
 
 - A Game Boy Advance cartridge shows as `<title> [<ID><maker>].gba` (the ROM) and `<title> [<ID><maker>].sav`
-  (the save). There is also `gba_bios.bin`, which is the BIOS of the console.
-- A Game Boy or Game Boy Color cartridge shows as `<title>.gb` and `<title>.sav`.
-- Put the cartridge in when the Status page says `Insert cartridge`.
-- The first time, gcremote reads the whole ROM and keeps a copy on the card (`.gcremote/gba` or
-  `.gcremote/gb`). A Game Boy cartridge takes a few minutes. The next time it comes from the copy.
+  (the save). There is also `gba_bios.bin`, which is the BIOS of the console
+- A Game Boy or Game Boy Color cartridge shows as `<title>.gb` and `<title>.sav`
+- Insert the cartridge when the Status page says `Insert cartridge`
+- The first time, gcremote reads the whole ROM and keeps a copy on your SD card (`.gcremote/gba` or
+  `.gcremote/gb`). A Game Boy cartridge takes a few minutes. The next time it comes from the copy
 - You can copy a `.sav` back to write the save to the cartridge. It is checked after writing. Some Game Boy
-  cartridge types can only be read. Their save cannot be written, and gcremote tells you.
+  cartridge types can only be read. Their save cannot be written, and gcremote tells you
 
 ### GBA link cable
 
 A Game Boy Advance on the GameCube link cable works the same way, but slower.
 
-- Back up the save first.
-- With the cable connected, switch on the Game Boy Advance with the cartridge slot empty. Then put the
-  cartridge in.
+- Back up the save first
+- With the cable connected, switch on the Game Boy Advance with the cartridge slot empty. Then insert the
+  cartridge
 
 For both, **leave the cartridge in until the save has finished writing.**
 
@@ -89,25 +89,25 @@ There are four pages. The top bar shows the page name on the left and the button
 
 This is the first page. It shows the addresses, devices, clients and recent activity.
 
-- **X** opens Status.
-- **Y** opens Setup (the settings).
-- **START** leaves gcremote (see section 9).
-- When a new version exists, a line `Update <version> available` appears under the title. **B** hides it.
-- When something went wrong, the `X:status` button blinks red (an error) or yellow (a warning).
+- **X** opens Status
+- **Y** opens Setup (the settings)
+- **START** leaves gcremote (see section 9)
+- When a new version exists, a line `Update <version> available` appears under the title. **B** hides it
+- When something went wrong, the `X:status` button blinks red (an error) or yellow (a warning)
 
 ### Status
 
 Press **X** on Home. From top to bottom it shows:
 
 - `Problems`: how many errors and warnings there were since the start, and the last of each with the time.
-  Press **Z** to clear them.
-- `Saves`: `none pending`, `writing now` or `unfinished` with a name.
+  Press **Z** to clear them
+- `Saves`: `none pending`, `writing now` or `unfinished` with a name
 - `Devices`: each device with a bar of used space and the free space (memory cards count in blocks). A star
-  (`*`) marks the card gcremote started from. `Reading ROM 42%` shows that a cartridge is being read.
-- `Services`: FTP, SSH, SMB and NetBIOS, on or off, with how many clients are connected.
-- `Update`: whether you are up to date.
+  (`*`) marks the card gcremote started from. `Reading ROM 42%` shows that a cartridge is being read
+- `Services`: FTP, SSH, SMB and NetBIOS, on or off, with how many clients are connected
+- `Update`: whether you are up to date
 - `Version`, `Uptime`, `Storage` (where settings and backups are kept, `none` means there is no card for them),
-  `SSH key` (the fingerprint of the console's SSH key) and `Started` (where gcremote was started from).
+  `SSH key` (the fingerprint of the console's SSH key) and `Started` (where gcremote was started from)
 
 Scroll with the D-pad or the C-stick. **X** opens the log. **B** goes back to Home.
 
@@ -124,16 +124,16 @@ The log is only kept in memory. It is gone after a restart or when you switch of
 
 Press **Y** on Home. Move with up and down.
 
-- **A** (or left and right) changes the row. That is on or off, or the next choice.
-- On a number row, left and right change the number.
+- **A** (or left and right) changes the row. That is on or off, or the next choice
+- On a number row, left and right change the number
 - On a text row, **A** opens a keyboard. Move over the letters with the D-pad. **A** types the letter and **B**
   erases one. **X** switches between small letters, capitals and symbols, and **Y** shows or hides a password.
-  **START** accepts, and holding **B** cancels.
-- On the screen margin rows, **X** shows a test picture for setting the margin.
+  **START** accepts, and holding **B** cancels
+- On the screen margin rows, **X** shows a test picture for setting the margin
 - **START** saves. The last row says `Save and restart` when the changes need a restart, and `Save` when they
-  do not.
-- **B** goes back without saving.
-- If a new version is available, the first row is `Install <version> available`. Press **A** twice.
+  do not
+- **B** goes back without saving
+- If a new version is available, the first row is `Install <version> available`. Press **A** twice
 
 You cannot save settings when there is no card for gcremote's files. The page then says `no card for settings`.
 
@@ -160,9 +160,9 @@ The first column is the name on the TV. The key is the `section.key` in `config.
 | NetBIOS | Answer to the console's name on the network, so `\\gamecube` works in Windows. Off means you use the IP address. | on | `netbios.enabled` |
 | Time sync | Set the clock from the internet. Off keeps the console's own clock. | on | `clock.sync` |
 | Time zone | `auto` looks it up on the internet. You can also give hours from UTC, like `+1`, `-5` or `+5:30`. Add `eu` for European summer time, like `+1 eu`. | auto | `clock.timezone` |
-| DHCP | On: the router gives the console an address. Off: use the fixed address below. | on | `network.dhcp` |
+| DHCP | On: the router gives the console an IP address. Off: use the static IP address below. | on | `network.dhcp` |
 | Host name | The name of the console on the network. Use letters, digits and hyphens. | gamecube | `network.name` |
-| IP address | The fixed address, only used when DHCP is off. | 192.168.1.250 | `network.address` |
+| IP address | The static IP address, only used when DHCP is off. | 192.168.1.250 | `network.address` |
 | Netmask | Only used when DHCP is off. | 255.255.255.0 | `network.netmask` |
 | Gateway | The router address, only used when DHCP is off. | 192.168.1.1 | `network.gateway` |
 | DNS | The name server. Empty uses the gateway. | empty | `network.dns` |
@@ -178,7 +178,7 @@ The first column is the name on the TV. The key is the `section.key` in `config.
 | Backup share | Also copy each backup to a share on a PC or NAS, like `\\mypc\gamecube-backups`. Empty switches it off. (Not tested on a console.) | empty | `backup.target` |
 | Backup user | Login name for the backup share. | empty | `backup.user` |
 | Backup password | Password for the backup share. | empty | `backup.password` |
-| ROM caching | Keep a copy of cartridge ROMs on the card, so the next download is fast. Off saves space, but then the cartridge is read again each time. | on | `backup.cache_roms` |
+| ROM caching | Keep a copy of cartridge ROMs on your SD card, so the next download is fast. Off saves space, but then the cartridge is read again each time. | on | `backup.cache_roms` |
 
 ### Updates
 
@@ -219,10 +219,10 @@ change everything on every device, including your memory cards. SMB lets guests 
 This is fine on a home network where you trust everyone. It is not fine on a shared or public network.
 **To close it, set a password.** You can do it in three ways.
 
-- On the TV: Y, then the `Password` row.
-- In the SSH shell: type `passwd` and enter the password twice. To remove it again, press Enter twice with
-  nothing typed.
-- Or write `password = ...` in the `[security]` part of `.gcremote/config.ini`.
+- On the TV, press Y and go to the `Password` row
+- In the SSH shell, type `passwd` and enter the password twice. To remove it again, press Enter twice with
+  nothing typed
+- Or write `password = ...` in the `[security]` part of `.gcremote/config.ini`
 
 One password is used for FTP, SSH, SFTP, SCP and SMB, with the user name `gamecube`. A password can be up to 63
 characters. It cannot start or end with a space and cannot contain `;` or a tab. Once a password is set, SMB
@@ -234,13 +234,13 @@ Note that FTP sends the password as plain text. The SSH based protocols (SSH, SF
 
 | Protocol | Address | User | Password |
 |----------|---------|------|----------|
-| SMB (Windows Explorer) | `\\gamecube\gamecube` | `gamecube` | `gamecube`, or your own |
+| SMB (Windows File Explorer) | `\\gamecube\gamecube` | `gamecube` | `gamecube`, or your own |
 | FTP | `ftp://gamecube` | any name | none, or your own |
 | SSH, SFTP, SCP | `gamecube@gamecube` | `gamecube` | none, or your own |
 
 If the name `gamecube` does not work, use the IP address from the TV.
 
-### SMB (Windows Explorer)
+### SMB (Windows File Explorer)
 
 Type `\\gamecube` in the Explorer address bar. To make a drive letter, right click `This PC`, choose `Map network
 drive` and use the folder `\\gamecube\gamecube`. SMB shows `gamecube` as the only share name.
@@ -252,23 +252,23 @@ can also open `ftp://gamecube`, but a real FTP program is better for big files.
 
 ### SFTP, SCP and SSH
 
-With SSH you talk to the console by typing commands, and it is safe. You do not need it for normal copying.
+SSH lets you talk to the console by typing commands, in a safe way. You do not need it for normal copying.
 
-- File copying: in WinSCP or FileZilla choose SFTP, host `gamecube`, user `gamecube`.
-- Command line: Windows 10 and 11 already have `ssh` and `scp`. Open PowerShell and type `ssh gamecube@gamecube`.
+- File copying: in WinSCP or FileZilla choose SFTP, host `gamecube`, user `gamecube`
+- Command line: Windows 10 and 11 already have `ssh` and `scp`. Open PowerShell and type `ssh gamecube@gamecube`
 - The first time, it shows a fingerprint and asks if you trust it. You can compare it with the `SSH key` row on
-  the TV Status page. Type `yes`.
+  the TV Status page. Type `yes`
 - In the shell, `help` lists the commands and `man <command>` explains one. Useful ones are `ls`, `cd`, `cp`,
-  `df` (free space), `devices`, `info`, `log`, `passwd`, `config`, `update` and `restart`.
+  `df` (free space), `devices`, `info`, `log`, `passwd`, `config`, `update` and `restart`
 - `scp` example: `scp gamecube@gamecube:/memcard-a/card.raw .` copies a memory card image to the current folder
-  on your PC.
+  on your PC
 
 ## 8. Typical jobs
 
 ### Back up a memory card
 
 1. Put the card in slot A or B and wait until it shows in `Devices`.
-2. In Explorer open `memcard-a`. Copy `card.raw` to your PC. This is the whole card, with all saves.
+2. In File Explorer, open `memcard-a`. Copy `card.raw` to your PC. This is the whole card, with all saves.
 3. Or copy single `.gci` files for single games.
 4. gcremote also keeps backups itself (section 11).
 
@@ -284,17 +284,18 @@ With SSH you talk to the console by typing commands, and it is safe. You do not 
 
 1. Put the disc in the console. Wait until `disc` shows in `Devices` (press **A** on the Status page if it does
    not).
-2. Open `disc` in Explorer and copy `<title> [<ID>].iso` to your PC. It takes about 12 minutes for a full disc.
+2. Open `disc` in File Explorer and copy `<title> [<ID>].iso` to your PC. It takes about 12 minutes for a full
+   disc.
 3. To put it on an SD card with the SSH shell, type `cp /disc/*.iso /sdcard-b/`. A copy to the FlippyDrive goes
    through an SD card by itself (see section 4).
 
 ### Dump a cartridge and its save
 
-1. Game Boy Player: put the cartridge in when the Status page says `Insert cartridge`. For the link cable, see
+1. Game Boy Player: insert the cartridge when the Status page says `Insert cartridge`. For the link cable, see
    section 4.
 2. Open `gbplayer` (or `gbalink-2`, and so on).
 3. Copy the `.gba` (or `.gb`) file for the ROM and the `.sav` file for the save to your PC.
-4. The first ROM copy is slow, because it is read from the cartridge. After that it is kept on the card.
+4. The first ROM copy is slow, because it is read from the cartridge. After that it is kept on your SD card.
 5. To restore a save, copy the `.sav` back into the same folder, from the same cartridge. It is backed up first
    and checked after writing. If the transfer to the cartridge fails, a copy may be left on the SD card. The TV
    then asks `Retry save?`. **A** retries, **B** asks later and **X** keeps the file and stops asking. Only
@@ -303,8 +304,8 @@ With SSH you talk to the console by typing commands, and it is safe. You do not 
 ### Put games on an SD card
 
 1. Put the SD card in the console (or in the FlippyDrive) and wait until it shows in `Devices`.
-2. Open the folder (`sdcard-b`, `flippy` and so on) in Explorer and copy the ISO files in. Look in the manual of
-   your loader (for example Swiss) for the folder it reads games from.
+2. Open the folder (`sdcard-b`, `flippy` and so on) in File Explorer and copy the ISO files in. Look in the
+   manual of your loader (for example Swiss) for the folder it reads games from.
 3. A GameCube SD card should be FAT32. The SSH command `format` can format an SD card (see its help, it erases
    everything).
 
@@ -313,23 +314,23 @@ With SSH you talk to the console by typing commands, and it is safe. You do not 
 ### At start
 
 - **A device that does not answer** while it says `Checking <device>` is given up after a few seconds. It is
-  left alone until the next start.
-- **Press START** to go back to your loader.
+  left alone until the next start
+- **Press START** to go back to your loader
 
 ### Leaving and switching off
 
-- **START** on the Home page leaves gcremote. If transfers or save writes are running, a box asks you to wait.
+- **START** on the Home page leaves gcremote. If transfers or save writes are running, a box asks you to wait
 - **Hold START for 5 seconds** to leave anyway. A warning in the box says which save may be damaged. **B**
-  closes the box.
-- When you leave, the loader that started gcremote gets control back.
+  closes the box
+- When you leave, the loader that started gcremote gets control back
 
 ### Reading the log
 
-- On the TV: Home, **X** for Status, **X** again for the Log.
+- On the TV: Home, **X** for Status, **X** again for the Log
 - Over FTP: connect to the console and send the command `SITE LOG`. In the Windows command line, type
-  `ftp gamecube` and then `quote site log`. In FileZilla use `Server`, `Enter custom command`.
-- In the SSH shell: `log` (or `log 100` for 100 lines).
-- Remember the log is only in memory. Read it before you restart or switch off.
+  `ftp gamecube` and then `quote site log`. In FileZilla use `Server`, `Enter custom command`
+- In the SSH shell: `log` (or `log 100` for 100 lines)
+- Remember the log is only in memory. Read it before you restart or switch off
 
 ### When you report a problem, send
 
@@ -342,21 +343,21 @@ With SSH you talk to the console by typing commands, and it is safe. You do not 
 ### Common problems
 
 - **`\\gamecube` is not found.** Use the IP address from the TV. Check that NetBIOS is on and that you are on
-  the same network. With a fixed address the TV shows the number.
-- **No picture or bad picture.** Change the screen mode over SSH, see section 6.
+  the same network. With a static IP address the TV shows the number
+- **No picture or bad picture.** Change the screen mode over SSH, see section 6
 - **A card is not shown.** Wait a few seconds. gcremote looks again every few seconds. In SSH, `rescan` looks
-  at once.
+  at once
 
 ## 10. Updating
 
 - **Check:** in the SSH shell, `update` shows the newest version. With the setting `Update` on `Ask` or `Auto`,
-  gcremote checks by itself about a minute after start, and then every day.
+  gcremote checks by itself about a minute after start, and then every day
 - **From the TV:** when an update is offered, Home shows `Update <version> available`. Press **Y**, then press
   **A** twice on the top row `Install <version> available`. With `Auto` it installs without asking. gcremote
   downloads the new version, checks it and restarts. It replaces the old file once the new one has run for a
-  minute.
-- **From the shell:** `update install`.
-- **By hand:** download the new zip and replace `default.dol` on the card. This always works.
+  minute
+- **From the shell:** `update install`
+- **By hand:** download the new zip and replace `default.dol` on the card. This always works
 
 The update from the TV is new. During testing, one TV update froze at `Starting v1.0`. If that happens, switch
 the console off and on and update by hand. Your settings and backups in `.gcremote` stay as they are.
@@ -365,7 +366,7 @@ the console off and on and update by hand. Your settings and backups in `.gcremo
 
 - **What can be overwritten.** Copying a file over an existing one replaces it. This goes for every device,
   also for memory card saves and cartridge saves. A `.sav` you send to a cartridge replaces the save on the
-  cartridge. Deleting is real too. There is no recycle bin.
+  cartridge. Deleting is real too. There is no recycle bin
 - **Automatic backups.** With `Auto backup saves` on (the default), gcremote copies the old save to
   `.gcremote/backups` on the start card before it replaces or deletes a memory card save, Game Boy save or Game
   Boy Advance save. The last 20 copies per save are kept. If gcremote cannot make the backup, for example
@@ -373,24 +374,24 @@ the console off and on and update by hand. Your settings and backups in `.gcremo
   on SD cards or for ISO files. While gcremote's files are on the FlippyDrive and a disc is being read (the
   FlippyDrive is busy then), new backups and copies of cartridge ROMs go to the first SD card that is there
   with room instead. Older backups stay where they are. Without such a card the save is not changed, and the
-  reply says that the FlippyDrive is busy reading the disc.
+  reply says that the FlippyDrive is busy reading the disc
 - **Only back up what you can find again.** The backups sit on the SD card in `.gcremote/backups`. Copy
-  important ones to your PC. You can also set a backup share (section 6).
+  important ones to your PC. You can also set a backup share (section 6)
 - **Never remove a card or cartridge during a transfer.** This goes for memory cards, SD cards, the disc and
   cartridges. Wait until the copy has ended and the TV says `Saves  none pending`. A cartridge save can take a
-  minute or more to write. Pulling a card out in the middle of a write can damage the save, or the card.
-- **Do not format by accident.** The `format` command and the FTP `SITE FORMAT` command erase a whole card.
+  minute or more to write. Pulling a card out in the middle of a write can damage the save, or the card
+- **Do not format by accident.** The `format` command and the FTP `SITE FORMAT` command erase a whole card
 - **Other people on your network.** With no password, anyone on your network has the same access you have. Set
-  a password (section 7) unless you trust everyone there.
+  a password (section 7) unless you trust everyone there
 
 ## Things I noticed
 
-- Original text had a duplicated "The setting" line in the disc section (typo). Fixed in this version, no fact changed.
-- Section 11 says "last 20 copies per save", but `backup.save_backups_kept` can be changed (default 20, `0`/`all` = every one).
-- Section 5 says the Settings page is "Setup" on Home (Y) but the heading says Settings; check which name the TV shows.
-- Section 11 shows the TV text as `Saves  none pending` (two spaces), section 5 shows `none pending` only.
-- Section 3 says open `\\gamecube` and then the share, section 7 uses `\\gamecube\gamecube`. Both work if the share is `gamecube`.
-- Section 6 Update default is written "Ask (`prompt`)": the config value is `prompt`, the TV says Ask.
-- Section 4 calls the SD2SP2 folder `sdcard-sp2`, section 6 says "SD card in SP2". Same thing, different wording.
-- Section 9 "At start" says "Press START" to leave, but section 9 later says START on Home asks you to wait when transfers run. Check it is the same behaviour during the `Checking` screen.
-- I did not check any of this against the code, only against the manual text.
+- Section 11 says "last 20 copies per save", but `backup.save_backups_kept` can be changed (default 20, `0` or `all` keeps every one).
+- Home says "Setup" (Y), but the section and page are called Settings. Check which name the TV shows.
+- Section 11 writes `Saves  none pending` with two spaces, section 5 writes `none pending` with one.
+- Section 3 now says `\\gamecube\gamecube` (your edit). The NetBIOS row, section 7 (SMB) and section 9 still say `\\gamecube`.
+- The Update default is written "Ask (`prompt`)". The config value is `prompt`, the TV says Ask.
+- Section 9 says START at the Checking screen leaves to the loader, but START on Home asks you to wait when transfers run. Check both behave the same.
+- The source had "The setting" twice in the disc part (typo). I wrote it once.
+- Folder `sdcard-sp2` in section 4, but "SD card in SP2" in section 6. Same thing, different wording.
+- I changed "Windows Explorer" to "Windows File Explorer" and "fixed address" to "static IP address" to match your edits.
