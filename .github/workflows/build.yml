@@ -77,7 +77,7 @@ jobs:
 
   tests:
     name: Tests (Linux build with emulated cards)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: dol
     steps:
       - uses: actions/checkout@v7
