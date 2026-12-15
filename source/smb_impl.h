@@ -453,10 +453,26 @@ static int smb_established(struct smb2_server *srv, struct smb2_context *smb2)
 	return 0;
 }
 
+/* True when the share part of \\host\share (UTF-16) is `name`, ignoring case. */
+static int smb_share_is(const u16 *path, int n, const char *name)
+{
+	int s = n;
+	while (s > 0 && path[s - 1] != '\\' && path[s - 1] != '/') s--;
+	int len = (int)strlen(name);
+	if (n - s != len) return 0;
+	for (int i = 0; i < len; i++) if (path[s + i] > 0x7f || tolower((int)path[s + i]) != tolower((unsigned char)name[i])) return 0;
+	return 1;
+}
+
 static int smb_tree_connect(struct smb2_server *srv, struct smb2_context *smb2, struct smb2_tree_connect_request *req, struct smb2_tree_connect_reply *rep)
 {
 	int n = req->path_length / 2;
-	int ipc = n >= 4 && (req->path[n - 4] | 0x20) == 'i' && (req->path[n - 3] | 0x20) == 'p' && (req->path[n - 2] | 0x20) == 'c' && req->path[n - 1] == '$';
+	int ipc = smb_share_is(req->path, n, "IPC$");
+	/* "gamecube" is the only share name; any other name is refused. */
+	if (!ipc && !smb_share_is(req->path, n, "gamecube")) {
+		log_smb(smb2, "refused share name (only \\gamecube\\gamecube exists)");
+		return -1;
+	}
 	rep->share_type = ipc ? SMB2_SHARE_TYPE_PIPE : SMB2_SHARE_TYPE_DISK;
 	rep->maximal_access = ipc ? 0x1f00a9 : 0x1f01ff;
 	return 0;

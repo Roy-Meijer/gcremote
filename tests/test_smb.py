@@ -34,6 +34,11 @@ check("SMB login and disconnect use the same client number", len(events) == 2 an
 p = subprocess.run(["smbclient", "-L", "//127.0.0.1", "-p", PORT, "-U", "gc%gamecube", "-m", "SMB3"], capture_output=True, timeout=60)
 out = p.stdout.decode(errors="replace")
 check("share list (what Explorer shows for \\\\gamecube)", "gamecube" in out and "Disk" in out and "GameCube" in out and "IPC$" in out, out)
+for nm in ("gc", "nope"):
+    p = subprocess.run(["smbclient", "-p", PORT, "//127.0.0.1/" + nm, "-U", "gc%gamecube", "-m", "SMB3", "-c", "ls"], capture_output=True, timeout=60)
+    check("share name %s is refused, only gamecube exists" % nm, p.returncode != 0 and b"blocks of size" not in p.stdout, p.stdout + p.stderr)
+p = subprocess.run(["smbclient", "-p", PORT, "//127.0.0.1/GameCube", "-U", "gc%gamecube", "-m", "SMB3", "-c", "ls"], capture_output=True, timeout=60)
+check("share name GameCube works in any case", p.returncode == 0, p.stdout + p.stderr)
 p = subprocess.run(["rpcclient", "-p", PORT, "127.0.0.1", "-U", "gc%gamecube", "-c", "netshareenumall; netsharegetinfo gamecube 1; netsharegetinfo nope 1; netsharegetinfo gamecube 502"], capture_output=True, timeout=60)
 out = p.stdout.decode(errors="replace")
 check("share list levels 1/2, share info, unknown share and level", out.count("netname: gamecube") == 2 and "NETNAMENOTFOUND" in out and "INVALID_LEVEL" in out, out)
